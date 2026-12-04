@@ -24,11 +24,12 @@ x-env: &env
 
 x-app: &app
   image: parikshahub/app:local
-  build:
-    context: .
+  pull_policy: never
   # Give Node a parent process so a fault-injection SIGKILL terminates the worker.
   init: true
   restart: unless-stopped
+  # A stop lets requests in flight finish and consumers hand back their messages (up to ~15 s) before the pools close.
+  stop_grace_period: 30s
   depends_on:
     postgres: { condition: service_healthy }
     redis: { condition: service_healthy }
@@ -69,6 +70,7 @@ services:
 
   rabbitmq:
     image: rabbitmq:3.13-management-alpine
+    init: true
     restart: unless-stopped
     environment:
       RABBITMQ_DEFAULT_USER: ph
@@ -93,6 +95,9 @@ services:
   # ------------------------------------------------------------------ platform services
   gateway:
     <<: *app
+    # Build the shared runtime once. The other services reuse this image with their own entry points.
+    build:
+      context: .
     command: ["node", "dist/services/gateway/main.js"]
     environment:
       <<: *env
@@ -562,6 +567,7 @@ services:
     entrypoint: ["node", "dist/loadtest/lookup-load.js"]
     environment:
       <<: *toolenv
+      LOOKUP_DATABASE_URL: postgres://svc_lookup:svc_lookup@postgres:5432/lookup
     volumes:
       - ./loadtest/results:/app/loadtest/results
     depends_on:

@@ -3,6 +3,14 @@
 # Adds automatic HTTPS (Caddy), closes every port except 80/443, and requires real secrets.
 # The data stores, broker and object store stay on the private compose network.
 
+x-runtime: &runtime
+  DEMO_MODE: ${DEMO_MODE:-false}
+  CHAOS_ENABLED: ${CHAOS_ENABLED:-false}
+
+x-public-url: &public-url
+  <<: *runtime
+  PUBLIC_BASE_URL: https://${DOMAIN:?set DOMAIN in deploy/.env}
+
 services:
   caddy:
     image: caddy:2-alpine
@@ -19,30 +27,60 @@ services:
   # Close the development port mappings (clear published ports; the overlay re-declares nothing).
   # TRUSTED_PROXY_HOPS=1: Caddy (one hop) overwrites X-Forwarded-For with the real client address; the gateway believes that one entry
   # and nothing a client sends itself, so per-address limits (login, registration, lookups) cannot be dodged by spoofing the header.
-  gateway: { ports: !reset [], environment: { TRUSTED_PROXY_HOPS: "1" } }
+  gateway:
+    ports: !reset []
+    environment:
+      <<: *public-url
+      TRUSTED_PROXY_HOPS: "1"
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in deploy/.env}
+      SERVICE_TOKEN: ${SERVICE_TOKEN:?set SERVICE_TOKEN in deploy/.env}
   postgres: { ports: !reset [] }
   redis: { ports: !reset [] }
   rabbitmq: { ports: !reset [] }
   seaweedfs: { ports: !reset [] }
-  identity: { ports: !reset [] }
-  applications: { ports: !reset [] }
-  payments: { ports: !reset [] }
-  allocation: { ports: !reset [] }
-  admitcards: { ports: !reset [] }
-  scanning: { ports: !reset [] }
-  keys: { ports: !reset [] }
-  scoring: { ports: !reset [] }
-  results: { ports: !reset [] }
-  lookup: { ports: !reset [] }
-  notifications: { ports: !reset [] }
-  departments: { ports: !reset [] }
-  ledger: { ports: !reset [] }
-  payment-gateway: { ports: !reset [] }
-  sms-vendor: { ports: !reset [] }
-  whatsapp-vendor: { ports: !reset [] }
-  scan-hub: { ports: !reset [] }
-  department-endpoint: { ports: !reset [] }
-  legacy-consumer: { ports: !reset [] }
+  identity: { ports: !reset [], environment: *runtime }
+  applications: { ports: !reset [], environment: *runtime }
+  payments:
+    ports: !reset []
+    environment:
+      <<: *runtime
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set WEBHOOK_SECRET in deploy/.env}
+  allocation: { ports: !reset [], environment: *runtime }
+  admitcards:
+    ports: !reset []
+    environment: *public-url
+  cards-worker:
+    environment: *public-url
+  scanning: { ports: !reset [], environment: *runtime }
+  keys: { ports: !reset [], environment: *runtime }
+  scoring: { ports: !reset [], environment: *runtime }
+  results: { ports: !reset [], environment: *runtime }
+  lookup:
+    ports: !reset []
+    environment:
+      <<: *runtime
+      QR_SECRET: ${QR_SECRET:?set QR_SECRET in deploy/.env}
+  notifications:
+    ports: !reset []
+    environment: *public-url
+  notify-worker:
+    environment: *public-url
+  departments: { ports: !reset [], environment: *runtime }
+  ledger: { ports: !reset [], environment: *runtime }
+  payment-gateway: { ports: !reset [], environment: *runtime }
+  sms-vendor: { ports: !reset [], environment: *runtime }
+  whatsapp-vendor: { ports: !reset [], environment: *runtime }
+  scan-hub: { ports: !reset [], environment: *runtime }
+  department-endpoint: { ports: !reset [], environment: *runtime }
+  legacy-consumer: { ports: !reset [], environment: *runtime }
+
+  payments-worker: { environment: *runtime }
+  allocation-worker: { environment: *runtime }
+  scan-worker: { environment: *runtime }
+  scoring-worker: { environment: *runtime }
+  results-worker: { environment: *runtime }
+  dispatch-worker: { environment: *runtime }
+  seed: { environment: *runtime }
 
 volumes:
   caddy_data:

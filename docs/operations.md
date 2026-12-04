@@ -2,14 +2,25 @@
 
 ## Demo deployment
 
-The repository includes a single-VM Compose configuration. Caddy terminates HTTPS and routes requests to the gateway. PostgreSQL, Redis, RabbitMQ, SeaweedFS, simulators and service ports stay on the private network. The Compose template starts with synthetic applications and known demo credentials. The public deployment has yet to be verified. [Deployment guide](../deploy/README.md)
+The repository includes a single-VM Compose configuration. Caddy terminates HTTPS and routes requests to the gateway. PostgreSQL, Redis, RabbitMQ, SeaweedFS, simulators and service ports stay on the private network. The local Compose setup seeds synthetic applications. The production overlay disables demo accounts, test-clock changes and fault injection by default. The public deployment has yet to be verified. [Deployment guide](../deploy/README.md)
+
+The control room opens on an overview: whether anything needs attention (each item names its next step), four figures (components running, work waiting, failed messages, integrity checks), the exam time, a chart of waiting work over the last 15 minutes and the process stage by stage. Components shows every service, worker and simulator with its state and copies running; where fault injection is enabled, an administrator can pause, resume, restart or crash-test one, each behind a confirmation that states the effect. Work queues shows what is waiting, in progress, retrying and failed, and an administrator can read and retry failed messages. Integrity checks reads evidence for the ten rules from the service databases. Diagnostics opens a trace by its reference, lists event versions and, where demo mode is on, offers the simulators. The activity list covers changes made by the current operator in this tab and examination.
 
 Check `/healthz` for process liveness and `/readyz` for service dependencies. Review queue depth, redeliveries, dead letters and worker counts through the control room or RabbitMQ management interface. The gateway and services expose Prometheus metrics. Follow one operation through the ledger using its trace ID.
 
+After restoring a PostgreSQL volume, reapply the service database isolation rules. The script checks database ownership and revokes default public access without changing rows or credentials.
+
+```sh
+docker compose exec -T postgres psql -X -U ph -d postgres -v ON_ERROR_STOP=1 < infra/postgres-permissions.sql
+```
+
 ## Admit card release
+
+If the QR scans but the card is not found, check the token against the public verifier and inspect the lookup service's card projection and signing configuration. For phone testing, use the HTTPS portal. A QR printed with a localhost link can still be read inside the deployed verifier or entered as a code. Browser camera access on a phone requires a secure origin.
 
 - **Traffic.** 900,000 downloads in 48 hours average 5.2 downloads/s. If 10% arrive in five minutes, the download tier must handle 300/s. At 100 kB per PDF, that is about 30 MB/s before retries. The percentage and file size are planning assumptions.
 - **Generation.** Generating 900,000 PDFs in six hours requires 42 completed PDFs/s. Measure the sustained render and write rate with scenario 4, then size `cards-worker` replicas to clear the backlog with headroom. Keep urgent reissues ahead of bulk work and check that their oldest queued job stays within the release target.
+- **Measured locally.** One card worker (the `admitcards` process) issued 3,000 cards in 55 seconds, about 55 cards/s over the run, with three actual SIGKILL and restart cycles: the planner after its commit, a render chunk after its commit and before its acknowledgement, and a `kill -9` in the middle of a chunk. At tiny scale 1,200 cards took 39 to 78 seconds on three seeds (15 to 31 cards/s including the restarts). The scenario verified a sample of 200 to 400 PDFs against object storage and compared the issued event count with the full run. The rate moves with the load on the host, so one worker does not reliably meet the six-hour target of 42 cards/s: run more than one.
 - **Likely limits.** PDF rendering consumes CPU and object writes compete with downloads. Watch the per-minute completion rate and SeaweedFS read/write latency as workers scale. Slow production can increase queue age even while the service reports healthy.
 - **Recovery.** A killed worker leaves unacknowledged work for redelivery. Watch the durable card run’s planned, ready and failed counts. During reissue, verify the previous QR becomes invalid and the current version can download before closing the incident.
 
@@ -24,10 +35,55 @@ To measure the gateway and lookup tier together, use a published exam and run th
 ```sh
 RATE_LIMIT_PER_MIN=250000 LOOKUP_RATE_IP_PER_MIN=250000 \
   docker compose up -d gateway lookup
-docker compose run --rm --build loadtest --exam <published-exam-id> --steps 25,100,250,500 --seconds 8
+docker compose run --rm --build loadtest --exam <published-exam-id> --target gateway --phases ramp --rates 25,100,250,500 --seconds 8
 ```
 
-The report shows completed responses, successful lookups, status codes, latency percentiles and CPU. Treat the first step with 429s, transport failures or p99 over 500 ms as a signal to inspect the bottleneck. Retain the default rate limits on shared deployments.
+The ramp issues requests at the specified arrival rates, measures latency from the scheduled send time, and reports completions, goodput, status codes, percentiles and CPU. The `pre` and `minute` phases move the fixture examination clock to test the publication gate. Run them only on a dedicated synthetic examination. Treat the first step with 429s, transport failures or p99 over 500 ms as a signal to inspect the bottleneck. Retain the default rate limits on shared deployments. The method (open loop, generator processes, `--replicas`, dependency round trips and CPU per request measured beside the load, the knee detector), the numbers measured with the final tool and the extrapolation to 20 lakh lookups in the first hour are in [Load test](loadtest.md); on the shared laptop the limit was the round trip of Redis and Postgres through the Docker VM, not the lookup process.
+
+A local Compose run against a published 200-candidate exam used one gateway, one lookup process and a shared Docker Desktop VM. Each step lasted about three seconds after warm-up. All 1,973 measured requests returned 200. The gateway was near one CPU core at 50 and 150 clients while throughput grew only slightly. Latency exceeded 500 ms at the first step, so this run establishes the cost of the full gateway path under shared load. The target of 556 requests/s was outside the observed range.
+
+| Concurrent clients | Successful lookups/s | p95 | p99 |
+| --- | --- | --- | --- |
+| 10 | 67 | 454 ms | 648 ms |
+| 50 | 235 | 469 ms | 576 ms |
+| 150 | 252 | 1,827 ms | 1,878 ms |
+
+An initial scenario 12 run returned 28 HTTP 503s in 1,458 requests after lookup database connection timeouts. With batched cold reads and the cache recovery checks in place, the final run passed all 43 checks. The 1,339-request release burst returned zero 5xx responses. All 200 candidate results matched the oracle with scoring and results offline. The observed p99 was 12.7 s for direct crowd lookups and 5.4 s on the two paced gateway streams. Monitor connection acquisition and tail latency during a release rehearsal.
+
+The lookup service now groups concurrent cold reads by exam and visible revision set. On a real PostgreSQL fixture, 150 concurrent candidate lookups plus an unknown roll were served with three indexed result queries. The regression check also exercised a wrong date of birth and confirmed that it returned no candidate result.
+
+An eight-second open-loop run offered 556 lookups/s to the gateway on the same shared 10-core host. It completed 907 successful responses, or 113.4/s, with a p99 of 16.9 seconds and 341 timeouts. The generator and services contended for the same machine. This run failed the latency and completion targets. Measure again on dedicated infrastructure before claiming the two-million-lookup hour.
+
+The synthetic sheet-plan check generated 900,000 answer records in about 29 seconds. Splitting them into 120 hub jobs kept the largest JSON request to 1,594,227 bytes, below the simulator's 2 MiB limit. This check covers fixture generation and request sizing. Upload, OMR and scoring throughput require separate measurements.
+
+## What scales, what breaks first
+
+Every process is one image started with a different command, so any of them can be run in more copies (`docker compose up -d --scale cards-worker=3 cards-worker`) and each worker kind drains its own queue. The first limit is usually the database connection pool, then the object store, and the vendor limit last because it is a fixed 100 a second.
+
+| Part | How it scales | What limits it first | What you see |
+| --- | --- | --- | --- |
+| Gateway, lookup | Stateless copies behind the load balancer; Redis in front of the read model | CPU of the proxy hop, then database connections on cold reads | Rising p99 and 503 answers with `Retry-After`; the lookup keeps serving the sealed result with scoring and results stopped (scenario 12) |
+| Admit card workers | More `cards-worker` copies; urgent reissues use the priority queue | Object-store writes and database connections. Rendering itself costs about 4 to 5 ms of CPU a card | The durable run's ready count and the oldest queued job |
+| Seat allocation | One run at a time per examination by design (determinism); a copy elsewhere takes over after a crash | Memory: 9 lakh applicants need a 2 GB heap, and a full run took 83 to 125 s | The run state; a killed run is re-run to an identical result |
+| Scan intake and OMR | More `scan-worker` copies; uploads resume by offset | Hub network and database writes; decoding a clean sheet takes under a millisecond of CPU | Batch progress per hub, the review queue |
+| Scoring and normalisation | Chunked jobs across `scoring-worker` copies; the normalisation run is exact integer arithmetic | The slowest chunk | Run progress; a crashed chunk is redelivered and scores are unique per sheet and key version |
+| Result staging | One staging job per revision; the lookup acknowledges when every row has arrived | Memory and the batch size: 9 lakh rows took 176 s and 1.5 GB | A revision is READY only when the row count and digest agree |
+| Notifications | More `notify-worker` copies sharing Redis token buckets | The vendor: SMS is capped at 100 a second, so most of 9 lakh goes by WhatsApp | Per-channel queue age and receipt lag |
+| PostgreSQL | One database and role per service; bigger instance, a pooler and read replicas for the lookup in production | Connection acquisition under concurrent bulk work | "busy" answers (503) instead of errors; nothing is lost because work waits in queues |
+| RabbitMQ | Bulk work is batch shaped (about 2,000 messages, not 9 lakh), so depth stays small | Memory when a consumer is gone for hours; retry tiers and dead letters keep poison messages out of the way | Work queues tab: waiting, retrying, failed |
+| Redis | Caches, the exam clock, rate buckets and trace spans; spans are bounded (below) | Memory (`maxmemory` is set with `volatile-lru`) | Evictions in `INFO` |
+
+**How queues drain.** Each queue has a bounded prefetch, so a slow worker is never flooded; a failed message goes through delay tiers (1 s, 5 s, 20 s, 60 s, 300 s) and then to a dead-letter queue that an administrator can read and redrive once the cause is fixed. Urgent work uses a priority queue and overtakes bulk work. When a vendor or a downstream service slows down, messages wait in the broker instead of being dropped.
+
+**How marks and money stay correct.** The checks live in the database, not only in code: unique references make a second charge, refund or score impossible, ledger rows are append-only, status moves only along legal transitions, and a result is visible only when the sealed revision is READY and the exam clock has reached its minute. The control room's integrity checks read the evidence for each of the ten rules from the service databases.
+
+## Monitoring, tracing and restarts
+
+Every service answers `/healthz` and `/readyz` and exposes Prometheus metrics at `/metrics`. Alert on: queue depth that does not fall, any message in a dead-letter queue, the oldest urgent card job, p99 and 5xx on public lookups, vendor rejection and receipt lag, an outbox with rows older than two minutes, and a failed integrity check.
+
+Tracing is bounded so that it never costs more than the work it describes. One trace id follows a request, job or event through every service. Whether a trace is kept is decided from the id itself, so every service keeps or drops the same traces and a kept trace is whole. Faults and signed-in changes are always kept; reads, public lookups and a client's own mistakes are sampled at 2%; each process writes at most `SPAN_MAX_PER_SEC` spans a second (20) and a span lives `SPAN_TTL_SEC` (six hours) in Redis. The business history is in the ledger and does not depend on spans.
+
+A stop (`SIGTERM`) first refuses new requests with a retryable 503, lets the requests in flight finish, then hands unacknowledged messages back and closes the database pool. Compose allows 30 seconds for this. A killed process (`SIGKILL`) loses nothing: unacknowledged messages are redelivered and every handler is safe to run twice.
 
 ## Queues, correctness and alerts
 
