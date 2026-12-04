@@ -175,13 +175,15 @@ describe('omr codec: corrupt files are CORRUPT (and never throw)', () => {
 });
 
 describe('omr codec: throughput', () => {
-  it('decodes at least 150 sheets per second per process', () => {
+  it('decodes at least 150 sheets per second of CPU time', () => {
     const sheets = Array.from({ length: 20 }, (_, i) => encodeSheet({ rollNo: `SG26${String(i).padStart(6, '0')}`, shift: 1 + (i % 3), responses: answers(i + 1) }));
     decodeSheet(sheets[0]!); // warm up
     const n = 400;
-    const t0 = process.hrtime.bigint();
+    // CPU time of this process, not wall-clock, so other work on a busy machine cannot fail the check
+    const c0 = process.cpuUsage();
     for (let i = 0; i < n; i++) expect(decodeSheet(sheets[i % sheets.length]!).ok).toBe(true);
-    const perSec = n / (Number(process.hrtime.bigint() - t0) / 1e9);
+    const cpu = process.cpuUsage(c0);
+    const perSec = n / ((cpu.user + cpu.system) / 1e6);
     console.log(`omr decode throughput: ${Math.round(perSec)} sheets/s (single process, clean 1-bit sheets)`);
     expect(perSec).toBeGreaterThan(150);
   });

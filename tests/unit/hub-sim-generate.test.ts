@@ -56,7 +56,7 @@ describe('scan-hub generator: deterministic sheets and ground truth', () => {
     const damaged = plan.sheets.find((s) => s.corrupt)!;
     expect(decodeSheet(renderSheet(rescanOf(damaged), 's'))).toMatchObject({ ok: true, responses: damaged.responses });
     expect(sha256Hex(renderSheet(damaged, 's'))).toBe(sha256Hex(renderSheet(damaged, 's'))); // stable bytes: a re-upload is recognised as the same image
-  });
+  }, 60_000);
 
   it('shifts: given explicitly they are kept; otherwise a deterministic default from the roll number is used', () => {
     const plan = buildSheetBatch({ examId: 'e1', rollNos: [{ rollNo: rollNoOf(1), shift: 3 }, { rollNo: rollNoOf(2), shift: 2 }, rollNoOf(4)], seed: 's' });

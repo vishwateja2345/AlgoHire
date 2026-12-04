@@ -23,6 +23,7 @@
     "test:integration": "vitest run --project integration",
     "test:scenarios": "vitest run --project scenarios",
     "test:all": "vitest run",
+    "bench:allocation": "ALLOC_PERF_N=900000 vitest run --project unit tests/unit/allocation-perf.test.ts",
     "scenario": "tsx scenarios/cli.ts",
     "seed": "tsx scenarios/seed-demo.ts",
     "loadtest": "tsx loadtest/lookup-load.ts",

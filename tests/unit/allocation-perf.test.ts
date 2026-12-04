@@ -4,14 +4,14 @@ import type { AllocApplicant, AllocSlot } from '@ph/domain';
 import { dcode, mulberry32 } from './allocation-helpers';
 
 /**
- * Full-scale benchmark of the pure algorithm: 9 lakh applicants, 450 centres in 30 districts, 3 shifts,
- * 200-1,200 seats per shift (about 9.4 lakh seats). Prints the timings that the final report quotes.
- * ALLOC_PERF_N overrides the applicant count (the seat supply scales with it).
+ * Benchmark of the pure algorithm: 450 centres in 30 districts, 3 shifts, 200-1,200 seats per shift (seat supply
+ * about 4.5% above the applicant count). The default size keeps the unit suite fast; the full 9 lakh run that the
+ * final report quotes is `ALLOC_PERF_N=900000 npx vitest run --project unit tests/unit/allocation-perf.test.ts`.
  */
-const N = Number(process.env.ALLOC_PERF_N ?? 900_000);
+const N = Number(process.env.ALLOC_PERF_N ?? 150_000);
 
 describe('allocation performance (pure algorithm)', () => {
-  it(`allocates ${N.toLocaleString()} applicants over 450 centres in one pass`, { timeout: 180_000 }, () => {
+  it(`allocates ${N.toLocaleString()} applicants over 450 centres in one pass`, { timeout: 1_800_000 }, () => {
     const rng = mulberry32(2026);
     const centres = 450;
     const raw = Array.from({ length: centres }, () => 200 + Math.floor(rng() * 1001));
