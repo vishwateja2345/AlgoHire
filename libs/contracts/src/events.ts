@@ -298,9 +298,20 @@ export const eventTable = {
   'seat.released': defineEvent({
     type: 'seat.released',
     producer: 'allocation',
-    description: 'A seat was freed (withdrawal).',
+    description: 'A seat was freed (withdrawal, or the candidate could not be re-seated after a centre cancellation / full replacement).',
     bulk: true,
-    schema: batch(z.object({ candidateId: z.string(), rollNo: z.string(), centreId: z.string(), shift: Shift, seatNo: z.number().int(), reason: z.string() })),
+    schema: batch(
+      z.object({
+        candidateId: z.string(),
+        rollNo: z.string(),
+        centreId: z.string(),
+        shift: Shift,
+        seatNo: z.number().int(),
+        reason: z.string(),
+        /** version of the released assignment: a consumer ignores a release older than the assignment it holds (reordering) */
+        assignmentVersion: z.number().int().optional(),
+      }),
+    ),
     subjects: candidateIds,
   }),
   'centre.cancelled': defineEvent({
@@ -424,14 +435,32 @@ export const eventTable = {
     description: 'A hub batch has every declared sheet stored.',
     schema: z.object({ hubId: z.string(), batchId: z.string(), expected: z.number().int(), stored: z.number().int(), duplicatesIgnored: z.number().int() }),
   }),
+  /*
+   * sheet.* events (producer: scanning) - how a consumer (scoring) must read them
+   * ----------------------------------------------------------------------------
+   * Every sheet.read / sheet.flagged / sheet.cleared / sheet.voided of one sheet (same sheetId) carries `rev`: a
+   * per-sheet revision that only ever increases and is shared by those four types. Events can arrive duplicated, late
+   * or out of order, so a consumer keeps the highest `rev` it has applied per sheet and ignores anything lower:
+   *   - the reading (responses, shift, imageSha256...) is the sheet.read with the highest rev;
+   *   - sheet.flagged / sheet.cleared are ONE register: the one with the highest rev decides "flagged" vs "clear",
+   *     independently of the reading (a sheet can be read first and flagged right after, or flagged before it is read);
+   *   - sheet.voided is final;
+   *   - a sheet is scorable only while it has a reading AND its flag register is not "flagged" AND it is not voided.
+   * The same sheetId may be announced by sheet.read again with a higher rev: when a reviewer replaces the working image
+   * (keep SECOND), or when the candidate became known after the sheet was read (late seat allocation). Upsert by sheetId.
+   * `rev` is optional in the schema only so that events written before it existed still validate; without it fall back
+   * to arrival order. sheet.unreadable / sheet.corrupt do not carry it (they never make a sheet scorable).
+   */
   'sheet.read': defineEvent({
     type: 'sheet.read',
     producer: 'scanning',
-    description: 'A sheet was decoded by machine or transcribed by a human. Source of truth for scoring.',
+    description:
+      'A sheet was decoded by machine or transcribed by a human. Source of truth for scoring. `rev` (optional) is the per-sheet revision shared with sheet.flagged/cleared/voided: apply an event only if its rev is higher than the last one applied for that sheet.',
     schema: z.object({
       sheetId: z.string(),
       candidateId: z.string(),
       rollNo: z.string(),
+      /** the shift printed on the sheet (the paper that was answered); allocation may differ - scanning records the mismatch */
       shift: Shift,
       responses: z.string(),
       imageKey: z.string(),
@@ -439,6 +468,12 @@ export const eventTable = {
       readBy: z.enum(['OMR', 'HUMAN']),
       hubId: z.string(),
       reviewId: z.string().nullable(),
+      /**
+       * Per-sheet event revision, shared by sheet.read / sheet.flagged / sheet.cleared / sheet.voided (see the note above):
+       * strictly increases with every announcement about this sheet. Apply an event only when `rev` is higher than the
+       * last one applied for the same sheetId; absent (older producers / replays) means "use arrival order".
+       */
+      rev: z.number().int().optional(),
     }),
     subjects: (p) => [p.candidateId],
   }),
@@ -464,6 +499,8 @@ export const eventTable = {
       rollNo: z.string(),
       reason: z.enum(['ABSENT_CONFLICT', 'CONFLICTING_UPLOAD', 'NOT_ALLOCATED']),
       detail: z.string(),
+      /** per-sheet revision, see the note above sheet.read; the highest rev among flagged/cleared decides whether the sheet is flagged */
+      rev: z.number().int().optional(),
     }),
     subjects: (p) => [p.candidateId],
   }),
@@ -471,14 +508,16 @@ export const eventTable = {
     type: 'sheet.cleared',
     producer: 'scanning',
     description: 'A flag was resolved in favour of the sheet; it may be scored again.',
-    schema: z.object({ sheetId: z.string(), candidateId: z.string(), rollNo: z.string() }),
+    /** `rev`: per-sheet revision, see the note above sheet.read */
+    schema: z.object({ sheetId: z.string(), candidateId: z.string(), rollNo: z.string(), rev: z.number().int().optional() }),
     subjects: (p) => [p.candidateId],
   }),
   'sheet.voided': defineEvent({
     type: 'sheet.voided',
     producer: 'scanning',
     description: 'A sheet is permanently excluded from scoring.',
-    schema: z.object({ sheetId: z.string(), candidateId: z.string(), rollNo: z.string(), reason: z.string() }),
+    /** `rev`: per-sheet revision, see the note above sheet.read */
+    schema: z.object({ sheetId: z.string(), candidateId: z.string(), rollNo: z.string(), reason: z.string(), rev: z.number().int().optional() }),
     subjects: (p) => [p.candidateId],
   }),
   'attendance.recorded': defineEvent({
@@ -669,6 +708,8 @@ export const eventTable = {
       kind: z.enum(['INITIAL', 'REVISION']),
       reason: z.string(),
       digest: z.string(),
+      /** exam-clock instant the revision was recorded as published (same value as result.published.publishedAt); optional addition by results/departments */
+      publishedAt: z.string().optional(),
       posts: z.array(
         z.object({
           postId: z.string(),
