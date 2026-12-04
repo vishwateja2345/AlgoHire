@@ -1,0 +1,153 @@
+/* /portal/notifications */
+.msg {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 16px;
+}
+.msg-intro {
+  margin: 0;
+  max-width: 70ch;
+  color: var(--ink-2);
+}
+.msg-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.msg-filter button {
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  cursor: pointer;
+}
+.msg-filter button:hover {
+  background: var(--bg);
+}
+.msg-filter button[aria-pressed='true'] {
+  background: var(--navy-800);
+  border-color: var(--navy-800);
+  color: #fff;
+}
+
+/* by day */
+.msg-day h2 {
+  margin: 4px 0 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.msg-day > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+}
+.msg-item {
+  padding: 14px 20px 14px;
+  border-bottom: 1px solid var(--line-2);
+}
+.msg-item:last-child {
+  border-bottom: 0;
+}
+.msg-item .top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 16px;
+  flex-wrap: wrap;
+}
+.msg-item h3 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+.msg-item .text {
+  margin: 6px 0 6px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  max-width: 72ch;
+}
+.msg-item .reached {
+  margin: 0 0 6px;
+  font-weight: 600;
+}
+.msg-item .attn,
+.msg-item li.attn span {
+  color: var(--amber-800);
+}
+.msg-item .ch {
+  list-style: none;
+  margin: 0 0 4px;
+  padding: 0;
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+.msg-item .ch li {
+  display: flex;
+  gap: 4px 14px;
+  flex-wrap: wrap;
+  padding: 2px 0;
+}
+.msg-item .ch b {
+  min-width: 5.6rem;
+  color: var(--ink);
+}
+.msg-item .fb {
+  margin: 4px 0 0;
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+.msg-item .go {
+  margin: 8px 0 0;
+}
+
+.msg-empty {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  padding: 20px 24px;
+}
+.msg-empty h2 {
+  margin: 0 0 6px;
+  font-size: 1.15rem;
+}
+.msg-empty p {
+  margin: 0 0 8px;
+  max-width: 66ch;
+  color: var(--ink-2);
+}
+
+/* is this SMS genuine? */
+.msg-genuine {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  padding: 18px 22px 20px;
+}
+.msg-genuine h2 {
+  margin: 0 0 6px;
+  font-size: 1.15rem;
+}
+.msg-genuine > p {
+  margin: 0;
+  max-width: 70ch;
+  color: var(--ink-2);
+}
+@media (max-width: 560px) {
+  .msg-item,
+  .msg-genuine,
+  .msg-empty {
+    padding-left: 14px;
+    padding-right: 14px;
+  }
+}

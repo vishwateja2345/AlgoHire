@@ -1,0 +1,217 @@
+/* Calm building blocks shared by the Scanning, Answer keys and Results desks. Classes are cm-*. */
+
+/* a note: one thin border, white, an icon in grey. Amber only when it states a real problem. */
+.cm-note {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 8px 12px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+.cm-note > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--ink-3);
+}
+.cm-note b {
+  color: var(--ink);
+}
+.cm-note.warn {
+  border-color: #dfc27a;
+}
+.cm-note.warn > svg {
+  color: var(--amber-800);
+}
+.cm-note.bad {
+  border-color: #e0a3a8;
+}
+.cm-note.bad > svg {
+  color: var(--red-700);
+}
+.cm-note-t {
+  display: block;
+  color: var(--ink);
+}
+
+/* figures as a list */
+.cm-sum {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 0 36px;
+  margin: 0;
+}
+.cm-sum > div {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 14px;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+.cm-sum dt {
+  margin: 0;
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+.cm-sum dd {
+  margin: 0;
+  text-align: right;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+.cm-sum dd small {
+  display: block;
+  font-size: 0.76rem;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+/* a checklist in words */
+.cm-gate {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--line-2);
+}
+.cm-gate > li {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr) auto;
+  gap: 4px 14px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line-2);
+  align-items: start;
+}
+.cm-state {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-3);
+  padding-top: 1px;
+}
+.cm-gate > li.bad .cm-state {
+  color: var(--red-700);
+  font-weight: 700;
+}
+.cm-gate-title {
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.cm-gate > li.bad .cm-gate-title {
+  color: var(--red-700);
+}
+.cm-gate-ev {
+  margin-top: 3px;
+  font-size: 0.86rem;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+.cm-gate-ev p {
+  margin: 0 0 4px;
+}
+.cm-gate-act {
+  align-self: center;
+}
+@media (max-width: 700px) {
+  .cm-gate > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cm-gate-act {
+    align-self: start;
+  }
+}
+
+/* a state written as a plain word */
+.cm-tag {
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.cm-tag.warn {
+  color: var(--amber-800);
+}
+.cm-tag.bad {
+  color: var(--red-700);
+}
+
+/* detail behind a disclosure */
+.cm-more > summary {
+  cursor: pointer;
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--navy-700);
+  padding: 2px 0;
+}
+.cm-more > summary::-webkit-details-marker {
+  display: none;
+}
+.cm-more > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(-45deg);
+  margin-right: 3px;
+}
+.cm-more[open] > summary::before {
+  transform: rotate(45deg);
+}
+.cm-more > summary:focus-visible {
+  outline: 3px solid var(--sun-500);
+  outline-offset: 2px;
+}
+.cm-more-in {
+  margin-top: 8px;
+}
+
+.cm-dismiss {
+  display: block;
+  margin-top: 4px;
+}
+/* empty states are plain text in these desks: no large glyph, little air */
+.scan-desk .empty,
+.keys-desk .empty,
+.rd-desk .empty {
+  padding: 16px 12px;
+}
+.scan-desk .empty svg,
+.keys-desk .empty svg,
+.rd-desk .empty svg {
+  display: none;
+}
+.cm-h {
+  margin: 0 0 6px;
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+
+/* a job being followed */
+.cm-track {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 8px 0;
+}
+.cm-track > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+}
+.cm-track-body {
+  margin-top: 6px;
+  font-size: 0.9rem;
+}
+.cm-track-body p {
+  margin: 4px 0 0;
+}

@@ -1,7 +1,9 @@
-import { Link, useParams } from 'react-router-dom';
+import { useEffect, useRef } from 'react';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import { fmtDay, fmtStamp } from '../../lib/format';
 import { useApi, useDocTitle } from '../../lib/hooks';
+import { humanise } from '../../lib/labels';
 import { districtName } from '../../lib/reference';
 import { Accordion, Alert, Btn, LinkBtn } from '../../ui/comp';
 import { Icon } from '../../ui/Icon';
@@ -28,7 +30,8 @@ const REASON: Record<string, string> = {
   WITHDRAWN: 'the application was withdrawn',
   REISSUED: 'the card was re-issued',
 };
-const reasonText = (r?: string): string => (r ? (REASON[r] ?? r.toLowerCase().replace(/_/g, ' ')) : 'a newer card was issued');
+const reasonText = (r?: string): string => (r ? (REASON[r] ?? humanise(r).toLowerCase()) : 'a newer card was issued');
+const missingCard = (error: unknown): boolean => error instanceof ApiError && (error.status === 404 || error.status === 400);
 
 interface Verdict {
   tone: Tone;
@@ -37,25 +40,20 @@ interface Verdict {
   sub: string;
   say: string;
   next: string[];
-  checks: [Check, Check, Check];
 }
-type Check = { ok: boolean | null; label: string; text: string };
 
 /** The status block, in plain words: what the card is, what that means, and what to do next. */
 function verdictOf(d: VerifyDoc): Verdict {
   const v = d.cardVersion ? `version ${d.cardVersion}` : 'this version';
   const when = d.invalidatedAt ? ` on ${fmtStamp(d.invalidatedAt)}` : '';
-  const genuine: Check = { ok: true, label: 'Genuine', text: 'The code carries the Board’s signature, so the Board issued it and it has not been altered.' };
-  const onRecord: Check = { ok: true, label: 'On record', text: 'The Board’s records contain this exact card.' };
-  if (d.valid || d.status === 'VALID') {
+  if (d.status === 'VALID' ? d.valid !== false : !d.status && d.valid === true) {
     return {
       tone: 'ok',
       icon: 'shield-check',
       word: 'VALID',
-      sub: `Admit card ${v}, current`,
-      say: 'This is the current admit card for this seat. It has not been replaced or withdrawn since it was issued.',
-      next: ['Match the photograph and the roll number printed on the card with the candidate in front of you. This page shows neither, on purpose.'],
-      checks: [genuine, onRecord, { ok: true, label: 'Current', text: 'No newer version has been issued and the application has not been withdrawn.' }],
+      sub: d.cardVersion ? `Card verified · Version ${d.cardVersion}` : 'Card verified',
+      say: 'This admit card is current.',
+      next: ['Compare the photograph and roll number on the admit card with the candidate’s details.'],
     };
   }
   if (d.status === 'SUPERSEDED') {
@@ -66,7 +64,6 @@ function verdictOf(d: VerifyDoc): Verdict {
       sub: 'A newer admit card exists',
       say: `This card (${v}) was replaced${when} because ${reasonText(d.reason)}. Only the newest version admits a candidate; this one does not.`,
       next: ['Do not admit on this card.', 'Ask the candidate to open the latest card in their account and show its QR code, then check that code here.', `If they cannot, refer them to the helpdesk on ${HELPLINE}.`],
-      checks: [genuine, onRecord, { ok: false, label: 'Current', text: 'A newer version of this card has been issued, so this one is no longer valid.' }],
     };
   }
   if (d.status === 'WITHDRAWN') {
@@ -77,7 +74,6 @@ function verdictOf(d: VerifyDoc): Verdict {
       sub: 'This admit card has been cancelled',
       say: `The application behind this card was withdrawn${when}. The card is not valid at any centre.`,
       next: ['Do not admit on this card.', `If the candidate disputes this, refer them to the helpdesk on ${HELPLINE} with their roll number.`],
-      checks: [genuine, onRecord, { ok: false, label: 'Current', text: 'The application behind this card was withdrawn.' }],
     };
   }
   return {
@@ -85,71 +81,98 @@ function verdictOf(d: VerifyDoc): Verdict {
     icon: 'help',
     word: 'NOT FOUND',
     sub: 'No admit card matches this code',
-    say: 'The code could not be matched to any card issued by the Board. It may be damaged, mistyped, or not from the Board’s portal.',
-    next: ['Do not rely on this card yet.', 'Scan the QR code again, or type the code printed under it into the check.', `If it still fails, check the candidate’s roll number with the helpdesk on ${HELPLINE}.`],
-    checks: [
-      { ok: null, label: 'Genuine', text: 'The signature or the record could not be confirmed.' },
-      { ok: null, label: 'On record', text: 'No card with this code was found.' },
-      { ok: null, label: 'Current', text: 'Not checked.' },
-    ],
+    say: 'Verification failed. Use the QR code or the verification code on the candidate’s latest admit card.',
+    next: ['Ask the candidate to open their latest admit card and scan its QR code again.', `If the new check fails, contact the helpdesk on ${HELPLINE} with the candidate’s roll number.`],
   };
 }
 
-const mark = (ok: boolean | null): { icon: IconName; word: string } => (ok === true ? { icon: 'check-circle', word: 'Passed' } : ok === false ? { icon: 'x-circle', word: 'Failed' } : { icon: 'minus', word: 'Not confirmed' });
-
 export default function Verify() {
-  useDocTitle('Admit card check');
   const { token = '' } = useParams();
-  const q = useApi<VerifyDoc>(`/api/v1/verify/${encodeURIComponent(token)}`, { anonymous: true, pollMs: (d, e) => (e && !d ? 10_000 : null) });
+  return <CardVerification key={token} token={token} />;
+}
+
+function CardVerification({ token }: { token: string }) {
+  useDocTitle('Admit card check');
+  const scanned = (useLocation().state as { scanned?: boolean } | null)?.scanned === true;
+  const resultRef = useRef<HTMLDivElement>(null);
+  const q = useApi<VerifyDoc>(`/api/v1/verify/${encodeURIComponent(token)}`, { anonymous: true, pollMs: (d, e) => (e && !d && !missingCard(e) ? 10_000 : null) });
   const d = q.data;
-  const notFound = q.error instanceof ApiError && (q.error.status === 404 || q.error.status === 400);
+  const notFound = missingCard(q.error);
   const doc: VerifyDoc | undefined = d ?? (notFound ? { valid: false, status: 'UNKNOWN' } : undefined);
   const v = doc ? verdictOf(doc) : null;
   const invalidAt = doc?.invalidatedAt;
+  const verifiedScan = scanned && v?.tone === 'ok';
+  const phase = v?.tone ?? (q.error ? 'error' : 'checking');
+
+  useEffect(() => {
+    const frame = window.requestAnimationFrame(() => {
+      const result = resultRef.current;
+      result?.focus({ preventScroll: true });
+      result?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [phase]);
 
   return (
     <>
       <PageHead title="Admit card verification" crumbs={[{ label: 'Verify document', to: '/verify' }, { label: 'Result' }]} />
       <div className="wrap verify-page">
-        {!doc && q.error ? (
-          <Alert tone="warn" title="Verification is temporarily unavailable">
-            <p>We could not reach the Board’s verification service. This does not mean the card is invalid, and nothing about the card has changed.</p>
-            <p>This page tries again every ten seconds. If it keeps failing, note the roll number printed on the card and refer the candidate to the helpdesk on {HELPLINE}.</p>
-            <Btn size="sm" variant="outline" icon="refresh" onClick={() => void q.reload()}>
-              Try again now
-            </Btn>
-            {q.error instanceof ApiError && q.error.traceId ? <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem', marginTop: 6 }}>Reference {q.error.traceId}</span> : null}
-          </Alert>
-        ) : null}
+        <div ref={resultRef} className="vresult" role="region" aria-label="Verification result" tabIndex={-1}>
+          {!doc && q.error ? (
+            <Alert tone="warn" title="Verification is temporarily unavailable">
+              <p>We could not reach the Board’s verification service. This does not mean the card is invalid, and nothing about the card has changed.</p>
+              <p>This page tries again every ten seconds. If it keeps failing, note the roll number printed on the card and refer the candidate to the helpdesk on {HELPLINE}.</p>
+              <Btn size="sm" variant="outline" onClick={() => void q.reload()}>
+                Try again now
+              </Btn>
+              {q.error instanceof ApiError && q.error.traceId ? <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem', marginTop: 6 }}>Reference {q.error.traceId}</span> : null}
+            </Alert>
+          ) : null}
 
-        {!doc && !q.error ? (
-          <div className="vstat vstat-wait" role="status" aria-live="polite">
-            <span className="spinner" aria-hidden="true" />
-            <div>
-              <b>Checking with the Board’s server…</b>
-              <span>The signature, the record and whether a newer card exists.</span>
+          {!doc && !q.error ? (
+            <div className={`vstat vstat-wait${scanned ? ' vscan-captured' : ''}`} role="status" aria-live="polite">
+              <span className="spinner" aria-hidden="true" />
+              <div>
+                <b>Checking the admit card…</b>
+                <span>{scanned ? 'QR code scanned. Waiting for the Board’s verification result.' : 'Waiting for the Board’s verification result.'}</span>
+              </div>
             </div>
-          </div>
-        ) : null}
+          ) : null}
+
+          {v ? (
+            <>
+              <section className={`vstat${verifiedScan ? ' vverified' : ''}`} data-tone={v.tone} role="status" aria-live="polite" aria-label={`${v.word}. ${v.sub}`}>
+                <div className="vstat-top">
+                  <Icon name={verifiedScan ? 'check' : v.icon} className={verifiedScan ? 'vverified-tick' : undefined} size={64} stroke={verifiedScan ? 2.2 : 1.6} />
+                  <div>
+                    <span className="vstat-word">{v.word}</span>
+                    <span className="vstat-sub">{v.sub}</span>
+                  </div>
+                </div>
+                <p className="vstat-say">{v.say}</p>
+              </section>
+              {q.error && d ? (
+                <Alert tone="warn" className="reconnect">
+                  Could not re-check just now; this is the last answer received.
+                </Alert>
+              ) : null}
+
+              <div className="vactions">
+                <LinkBtn to="/verify" state={{ openScanner: true }} size="lg">
+                  {v.tone === 'unknown' ? 'Scan again' : 'Scan next card'}
+                </LinkBtn>
+                {v.tone === 'unknown' ? (
+                  <LinkBtn to="/verify" variant="outline" size="lg">Enter a code</LinkBtn>
+                ) : (
+                  <Btn variant="outline" size="lg" busy={q.refreshing} onClick={() => void q.reload()}>Check this card again</Btn>
+                )}
+              </div>
+            </>
+          ) : null}
+        </div>
 
         {doc && v ? (
           <>
-            <section className="vstat" data-tone={v.tone} role="status" aria-live="polite" aria-label={`${v.word}. ${v.sub}`}>
-              <div className="vstat-top">
-                <Icon name={v.icon} size={64} stroke={1.6} />
-                <div>
-                  <span className="vstat-word">{v.word}</span>
-                  <span className="vstat-sub">{v.sub}</span>
-                </div>
-              </div>
-              <p className="vstat-say">{v.say}</p>
-            </section>
-            {q.error ? (
-              <Alert tone="warn" icon="wifi" className="reconnect">
-                Could not re-check just now; this is the last answer received.
-              </Alert>
-            ) : null}
-
             <section className="vcard" aria-labelledby="v-next">
               <h2 id="v-next">What to do</h2>
               <ul className="vnext">
@@ -206,42 +229,17 @@ export default function Verify() {
                       <dt>{doc.status === 'WITHDRAWN' ? 'Withdrawn' : 'Replaced'}</dt>
                       <dd className="num">
                         {fmtStamp(invalidAt)}
-                        <span className="vsub">Because {reasonText(doc.reason)}</span>
+                        {doc.reason ? <span className="vsub">Because {reasonText(doc.reason)}</span> : null}
                       </dd>
                     </div>
                   ) : null}
+                  <div>
+                    <dt>Checked</dt>
+                    <dd className="num">{q.updatedAt ? fmtStamp(q.updatedAt, true) : '—'}</dd>
+                  </div>
                 </dl>
               </section>
             ) : null}
-
-            <section className="vcard" aria-labelledby="v-checks">
-              <h2 id="v-checks">What was checked</h2>
-              <ol className="vchecks">
-                {v.checks.map((c) => {
-                  const m = mark(c.ok);
-                  return (
-                    <li key={c.label} data-ok={c.ok === null ? 'na' : c.ok ? 'yes' : 'no'}>
-                      <Icon name={m.icon} size={22} />
-                      <div>
-                        <b>
-                          {c.label} <span className="sr-only">{m.word}</span>
-                        </b>
-                        <span>{c.text}</span>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            </section>
-
-            <div className="vactions">
-              <LinkBtn to="/verify" size="lg" icon="qr">
-                Scan another
-              </LinkBtn>
-              <Btn variant="outline" size="lg" icon="refresh" busy={q.refreshing} onClick={() => void q.reload()}>
-                Check this card again
-              </Btn>
-            </div>
           </>
         ) : null}
 

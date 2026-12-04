@@ -1,0 +1,215 @@
+/* /portal (dashboard): plain white blocks, thin grey rules, navy text. Saffron marks only "you are here". */
+.hm {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding-top: 16px;
+}
+
+/* the next step */
+.hm-next {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  padding: 20px 24px 22px;
+}
+.hm-next .top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+.hm-next .k {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.hm-next h2 {
+  margin: 0 0 10px;
+  font-size: clamp(1.25rem, 2.6vw, 1.5rem);
+}
+.hm-next p {
+  margin: 0 0 8px;
+  max-width: 66ch;
+  color: var(--ink-2);
+}
+.hm-next .go {
+  margin-top: 14px;
+}
+
+/* the six steps */
+.hm-steps {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+}
+.hm-steps header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 22px 11px;
+  border-bottom: 1px solid var(--line);
+}
+.hm-steps h2 {
+  margin: 0;
+  font-size: 1.15rem;
+}
+.hm-steps header p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.hm-steps ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hm-steps li {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding: 13px 22px 13px;
+  border-bottom: 1px solid var(--line-2);
+}
+.hm-steps li:last-child {
+  border-bottom: 0;
+}
+.hm-steps li.here {
+  box-shadow: inset 4px 0 0 var(--sun-500);
+}
+.hm-steps .what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hm-steps .name {
+  font-weight: 700;
+  font-size: 1.02rem;
+  overflow-wrap: anywhere;
+}
+.hm-steps span.name {
+  color: var(--ink-2);
+}
+.hm-steps .why {
+  color: var(--ink-2);
+  font-size: 0.92rem;
+  max-width: 64ch;
+  overflow-wrap: anywhere;
+}
+.hm-steps .ptag {
+  flex: none;
+  margin-top: 2px;
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .hm-next {
+    padding: 16px 16px 18px;
+  }
+  .hm-steps header,
+  .hm-steps li {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .hm-steps li {
+    flex-direction: column;
+  }
+}
+
+/* dates, messages, what happens next, what the status means */
+.hm-more {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+}
+.hm-more > .tabs {
+  padding: 0 14px;
+  margin: 0;
+  overflow-x: auto;
+}
+.hm-more .panel-body {
+  padding: 16px 22px 18px;
+}
+.hm-more .panel-body:focus-visible {
+  outline-offset: -3px;
+}
+.hm-dates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hm-dates li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 24px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+.hm-dates li:last-child {
+  border-bottom: 0;
+}
+.hm-dates li.done .l {
+  color: var(--ink-3);
+}
+.hm-dates li.now {
+  box-shadow: inset 4px 0 0 var(--sun-500);
+  padding-left: 14px;
+}
+.hm-dates .w {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.hm-msgs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.hm-msgs li {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--line-2);
+}
+.hm-msgs li:first-child {
+  padding-top: 0;
+}
+.hm-msgs .txt {
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.hm-msgs .attn {
+  color: var(--amber-800);
+}
+.hm-all {
+  margin: 12px 0 0;
+}
+.hm-stages {
+  margin: 0;
+  padding-left: 22px;
+}
+.hm-stages li {
+  margin: 0 0 12px;
+  padding-left: 4px;
+}
+.hm-stages li:last-child {
+  margin-bottom: 0;
+}
+.hm-stages b {
+  display: block;
+}
+.hm-stages span {
+  color: var(--ink-2);
+  max-width: 68ch;
+  display: block;
+}
+.hm-more .pp-status table {
+  border: 0;
+}

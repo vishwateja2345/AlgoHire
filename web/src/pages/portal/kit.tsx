@@ -7,6 +7,7 @@ import { useExam, useExamPath } from '../../lib/exam';
 import type { Exam, ShiftInfo } from '../../lib/exam';
 import { fmtDay, fmtHm, splitMs } from '../../lib/format';
 import { useApi, useBlobUrl, useNow } from '../../lib/hooks';
+import type { CardStatus } from '../../lib/portal';
 import { Alert, Btn, CopyButton } from '../../ui/comp';
 import { Icon } from '../../ui/Icon';
 import './portal.css';
@@ -49,6 +50,48 @@ export const useExamShifts = (): { exam: Exam | null; first: number | null; last
   }, [exam]);
 };
 
+/* ------------------------------------------------------------------ the candidate's own shift */
+interface TimelineEntry {
+  at?: string;
+  kind: string;
+  detail?: { shift?: number | { id?: number; label?: string; date?: string; startTime?: string }; assignmentVersion?: number };
+}
+export interface OwnShift {
+  shift: ShiftInfo | undefined;
+  /** where we learned it: the READY admit card, the timeline of seat allotments, or an objection already filed */
+  source: 'card' | 'timeline' | 'objection' | undefined;
+  loading: boolean;
+}
+
+/**
+ * Which paper (shift) is the candidate's. The admit-card status carries the shift only while the card is READY; the keys
+ * service takes the paper from the seat allotment, so when the card cannot tell, the candidate's own timeline (seat allotted /
+ * seat moved) does. Asked only when needed.
+ */
+export function useOwnShift(card: CardStatus | undefined, opts: { enabled?: boolean; objectionShift?: number } = {}): OwnShift {
+  const { exam } = useExam();
+  const ex = useExamPath();
+  const fromCard = resolveShift(exam, card?.shift);
+  const fromObjection = opts.objectionShift !== undefined ? exam?.shifts.find((s) => s.id === opts.objectionShift) : undefined;
+  const need = (opts.enabled ?? true) && !fromCard && !fromObjection;
+  const tl = useApi<{ entries?: TimelineEntry[] }>(need ? ex('/timeline/me') : null, { pollMs: need ? 60_000 : null });
+  return useMemo<OwnShift>(() => {
+    if (fromCard) return { shift: fromCard, source: 'card', loading: false };
+    if (fromObjection) return { shift: fromObjection, source: 'objection', loading: false };
+    const seats = (tl.data?.entries ?? []).filter((e) => e.kind === 'SEAT_ASSIGNED' || e.kind === 'SEAT_MOVED');
+    let best: { v: number; at: string; shift: ShiftInfo } | undefined;
+    for (const e of seats) {
+      const raw = e.detail?.shift;
+      const shift = typeof raw === 'number' ? exam?.shifts.find((s) => s.id === raw) : resolveShift(exam, raw);
+      if (!shift) continue;
+      const v = e.detail?.assignmentVersion ?? 0;
+      const at = e.at ?? '';
+      if (!best || v > best.v || (v === best.v && at >= best.at)) best = { v, at, shift };
+    }
+    return { shift: best?.shift, source: best ? 'timeline' : undefined, loading: need && tl.loading };
+  }, [exam, fromCard, fromObjection, tl.data, tl.loading, need]);
+}
+
 /** When the helpline answers (the same line the site footer prints). */
 export const HOURS = 'Monday to Saturday, 9:00 to 18:00 IST';
 
@@ -88,7 +131,7 @@ export function StatusTag({ tone, children }: { tone: TagTone; children: ReactNo
 /** What each payment-intent status means to a candidate, in the words the page uses everywhere. */
 export const INTENT_STATUS: Record<string, { label: string; tone: TagTone; plain: string }> = {
   CREATED: { label: 'Waiting at the bank', tone: 'doing', plain: 'The bank has an order for this payment. It is waiting for you to pay.' },
-  PENDING: { label: 'Pending verification', tone: 'warn', plain: 'We are confirming this payment with the bank. Do not pay again.' },
+  PENDING: { label: 'Not confirmed yet', tone: 'warn', plain: 'The bank has not confirmed this payment to the Board yet.' },
   CAPTURED: { label: 'Paid', tone: 'done', plain: 'The bank confirmed the payment and it is recorded in the ledger.' },
   WAIVED: { label: 'Waived', tone: 'done', plain: 'No payment was due; the fee was waived.' },
   FAILED: { label: 'Failed', tone: 'bad', plain: 'The bank reported that this payment did not go through. Nothing was charged.' },
@@ -100,6 +143,23 @@ export const intentStatus = (s: string): { label: string; tone: TagTone; plain: 
 
 /* ------------------------------------------------------------------ errors */
 
+/** Field names of the applications service, in the words the form uses. */
+const FIELD_WORDS: Record<string, string> = {
+  name: 'Full name',
+  dob: 'Date of birth',
+  phone: 'Mobile number',
+  email: 'Email address',
+  category: 'Category',
+  needs: 'Access arrangements',
+  districtPrefs: 'District preferences',
+  postPrefs: 'Post preferences',
+  waiverClaim: 'Fee waiver',
+  'waiverClaim.category': 'Fee waiver category',
+  'waiverClaim.certificateNo': 'Certificate number',
+  photo: 'Photograph',
+};
+const fieldWords = (path: string): string => FIELD_WORDS[path] ?? FIELD_WORDS[path.replace(/\.\d+/g, '').replace(/\[\d+\]/g, '')] ?? FIELD_WORDS[path.split('.')[0] ?? ''] ?? '';
+
 type Detail = { path?: string; message?: string };
 function detailLines(d: unknown): string[] {
   if (!Array.isArray(d)) return [];
@@ -107,12 +167,14 @@ function detailLines(d: unknown): string[] {
     .map((x: unknown) => {
       if (typeof x === 'string') return x;
       const r = x as Detail;
-      return r?.message ? (r.path ? `${r.path}: ${r.message}` : r.message) : '';
+      if (!r?.message) return '';
+      const where = r.path ? fieldWords(r.path) : '';
+      return where ? `${where}: ${r.message}` : r.message;
     })
     .filter(Boolean);
 }
 
-/** The server's own words, untouched, with its error code and the trace id a helpdesk can look up. */
+/** The server's own words, untouched, and the reference a helpdesk can look up. Codes and status numbers stay out of sight. */
 export function ServerError({ error, title = 'The request did not go through', onRetry, children }: { error: unknown; title?: string; onRetry?: () => void; children?: ReactNode }) {
   const e = error instanceof ApiError ? error : null;
   const message = e ? e.message : error instanceof Error ? error.message : String(error ?? '');
@@ -128,20 +190,14 @@ export function ServerError({ error, title = 'The request did not go through', o
         </ul>
       ) : null}
       {children}
-      <p className="pp-err-ref">
-        {e && e.status ? (
-          <>
-            <span>HTTP {e.status}</span>
-            <span className="mono">{e.code}</span>
-          </>
-        ) : null}
-        {e?.traceId ? (
+      {e?.traceId ? (
+        <p className="pp-err-ref">
           <span className="row" style={{ gap: 4 }}>
             Reference <span className="mono">{e.traceId}</span>
             <CopyButton text={e.traceId} label="Copy" />
           </span>
-        ) : null}
-      </p>
+        </p>
+      ) : null}
       {onRetry ? (
         <Btn size="sm" variant="outline" icon="refresh" onClick={onRetry}>
           Try again
@@ -149,6 +205,29 @@ export function ServerError({ error, title = 'The request did not go through', o
       ) : null}
     </Alert>
   );
+}
+
+/** A plain notice: white, a thin rule, a bold title. `warn` and `bad` (an amber or red rule) are for a real problem or a deadline only. */
+export function Note({ tone = 'plain', title, children, className, role }: { tone?: 'plain' | 'warn' | 'bad'; title?: ReactNode; children?: ReactNode; className?: string; role?: string }) {
+  return (
+    <div className={`pp-note ${tone === 'plain' ? '' : tone} ${className ?? ''}`} role={role ?? (tone === 'bad' ? 'alert' : undefined)}>
+      {title ? <b className="t">{title}</b> : null}
+      {children}
+    </div>
+  );
+}
+
+/**
+ * A reference a person can read out over the telephone: 12 characters of the identifier in groups of four ("3F9A-21C0-7B14").
+ * The full identifier is never printed; "Copy" buttons carry it for the helpdesk.
+ */
+export function refNo(id: string | null | undefined): string {
+  const s = String(id ?? '')
+    .replace(/^[a-z]+_/i, '')
+    .replace(/[^0-9a-z]/gi, '')
+    .toUpperCase()
+    .slice(0, 12);
+  return s.replace(/(.{4})(?=.)/g, '$1-') || '—';
 }
 
 export interface SummaryItem {
@@ -227,6 +306,9 @@ export const humanize = (s: string): string => s.toLowerCase().replace(/_/g, ' '
 /** ₹500, −₹100 (a real minus sign for money returned). */
 export const fmtMoney = (paise: number): string => (paise < 0 ? `−${fmtInr(-paise)}` : fmtInr(paise));
 
+/** ₹500.00: a receipt writes the paise. */
+export const fmtRs = (paise: number): string => `${paise < 0 ? '−' : ''}₹${(Math.abs(paise) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
 /** "Fri 18 Dec 2026, 10:00 IST": the one way a deadline or an appointment is written on every portal page. */
 export const fmtWhen = (x: string | number | Date | null | undefined): string => (x === null || x === undefined || x === '' ? '—' : `${fmtDay(x)}, ${fmtHm(x)} IST`);
 
@@ -240,17 +322,18 @@ export interface StatusRow {
   means: ReactNode;
   next: ReactNode;
 }
-/** Pair each status with an explanation and the candidate's next step. */
-export function StatusTable({ rows, caption }: { rows: StatusRow[]; caption: string }) {
+/** Pair each status with an explanation and the candidate's next step. `headings` renames the three columns. */
+export function StatusTable({ rows, caption, headings }: { rows: StatusRow[]; caption: string; headings?: [string, string, string] }) {
+  const [h1, h2, h3] = headings ?? ['Status', 'What this means', 'Next step'];
   return (
     <div className="pp-status">
       <table>
         <caption className="sr-only">{caption}</caption>
         <thead>
           <tr>
-            <th scope="col">Status</th>
-            <th scope="col">What this means</th>
-            <th scope="col">Next step</th>
+            <th scope="col">{h1}</th>
+            <th scope="col">{h2}</th>
+            <th scope="col">{h3}</th>
           </tr>
         </thead>
         <tbody>
@@ -260,8 +343,8 @@ export function StatusTable({ rows, caption }: { rows: StatusRow[]; caption: str
                 <span className="k">{r.label}</span>
                 {r.tag}
               </th>
-              <td data-label="What this means">{r.means}</td>
-              <td data-label="Next step">{r.next}</td>
+              <td data-label={h2}>{r.means}</td>
+              <td data-label={h3}>{r.next}</td>
             </tr>
           ))}
         </tbody>
@@ -272,7 +355,3 @@ export function StatusTable({ rows, caption }: { rows: StatusRow[]; caption: str
 
 /** "214" with a thin guard against a missing value; seat numbers are plain integers. */
 export const seatText = (n: number | undefined | null): string => (n === undefined || n === null ? '—' : String(n));
-
-/** Two paragraphs of the same plain wording used for "how a payment is confirmed" on the fee page and the answer-key page. */
-export const HOW_CONFIRMED =
-  'The bank tells us a payment went through in two ways: it sends us a message (a callback) and we ask it directly (a status check). We act only on the status check, so a lost, late or repeated message can neither charge you twice nor leave you marked as unpaid.';

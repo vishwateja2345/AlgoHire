@@ -37,6 +37,20 @@ function loadPay(): string {
   }
 }
 const PAY = loadPay();
+/** `?msgs=rich` puts a spread of delivery outcomes in the inbox (failed then WhatsApp, still waiting, no receipt then in-app); remembered like `?pay=`. */
+const MSGS = ((): string => {
+  try {
+    const q = new URLSearchParams(location.search).get('msgs');
+    if (q !== null) {
+      if (q) sessionStorage.setItem('ph.mock.msgs', q);
+      else sessionStorage.removeItem('ph.mock.msgs');
+      return q;
+    }
+    return sessionStorage.getItem('ph.mock.msgs') ?? '';
+  } catch {
+    return '';
+  }
+})();
 
 type Reason = 'SEAT_CHANGED' | 'PHOTO_UPDATED';
 const X = {
@@ -66,7 +80,11 @@ function seatFor(v: number) {
   const sh = SHIFT_DEFS[ME.shift - 1]!;
   return { centre: { id: ce.centreId, name: ce.name, district: ce.district, address: ce.address }, shift: { ...sh }, seatNo: 214 + idx * 17, accommodations: { groundFloor: !!W.profile?.needs.groundFloor, scribe: !!W.profile?.needs.scribe } };
 }
-const issuedAtOf = (v: number): number => T0 - (v > 1 ? 5 * HOUR + (W.cardVersion - v) * HOUR : 52 * HOUR);
+/* An admit card is issued before the examination it admits to: when a scenario puts the exam a week in the past, the card (and the seat
+   it names) are a week and a bit in the past too. Before the exam the anchor is "now", as before. */
+const FIRST_START = Math.min(...SHIFT_DEFS.map((s) => Date.parse(`${s.date}T${s.startTime}:00+05:30`)));
+const ANCHOR = Math.min(T0, FIRST_START - 12 * HOUR);
+const issuedAtOf = (v: number): number => ANCHOR - (v > 1 ? 5 * HOUR + (W.cardVersion - v) * HOUR : 52 * HOUR);
 
 /* ------------------------------------------------------------------ application */
 function windowOf() {
@@ -162,7 +180,7 @@ reg('GET', '/api/v1/exams/:examId/timeline/me', CAND, () => {
   }
   if (atLeast('seated') && !isWithdrawn()) {
     const first = seatFor(1);
-    add(T0 - 3 * DAY, 'SEAT_ASSIGNED', `Seat assigned: ${first.centre.name} (shift ${ME.shift}, seat ${first.seatNo})`, { shift: ME.shift, seatNo: first.seatNo });
+    add(ANCHOR - 4 * DAY, 'SEAT_ASSIGNED', `Seat assigned: ${first.centre.name} (shift ${ME.shift}, seat ${first.seatNo})`, { shift: ME.shift, seatNo: first.seatNo });
     const issued = atLeast('ready');
     const last = W.cardVersion;
     if (issued) {
@@ -280,6 +298,12 @@ function paymentsView() {
     refunds.push({ refundRef: 'objection:o_seed_41', reason: 'OBJECTION_UPHELD', purpose: 'OBJECTION_FEE', refId: 'b_seed1', objectionId: 'o_seed_41', amountPaise: 10_000, status: pending ? 'PENDING' : 'PROCESSED', requestedAt: daysAgo(6), processedAt: pending ? null : daysAgo(5) });
   }
 
+  // objections seeded by `?obj=filed` (paid, not decided yet): the payment they were filed with
+  if (W.objections.some((o) => o.batchId === 'b_seed2' && o.status !== 'AWAITING_PAYMENT') && !intents.some((i) => i.refId === 'b_seed2')) {
+    intents.push({ id: 'int_obj_seed2', purpose: 'OBJECTION_FEE', refId: 'b_seed2', status: 'CAPTURED', amountPaise: 20_000, attempt: 1, orderId: 'ord_seed2', checkoutUrl: null, capturedAmountPaise: 20_000, failReason: null, createdAt: hoursAgo(2), capturedAt: hoursAgo(2) });
+    ledger.push({ id: 'led_obj_c2', kind: 'CHARGE', amountPaise: 20_000, ref: 'charge:int_obj_seed2', intentId: 'int_obj_seed2', createdAt: hoursAgo(2), purpose: 'OBJECTION_FEE', refId: 'b_seed2', reason: null, seq: 0 });
+  }
+
   ledger.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   ledger.forEach((l, i) => (l.seq = i + 1));
   intents.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -314,10 +338,20 @@ reg('GET', '/api/v1/exams/:examId/notifications/me', CAND, () => {
     out.push({ id, kind, text, state: via ? 'REACHED' : 'PENDING', createdAt: new Date(atMs).toISOString(), reachedAt: via ? new Date(atMs + 90_000).toISOString() : null, reachedChannel: via, channels });
 
   if (atLeast('ready')) {
+    const at1 = issuedAtOf(1) + 20_000;
+    put('n_card_1', 'CARD_READY', at1, `${short}: Your admit card for ${W.rollNo} is ready. Download: ${url}`, [ch('SMS', 'DELIVERED', at1, at1 + 3_000)], 'SMS');
     for (let v = 2; v <= W.cardVersion; v++) {
       const seat = seatFor(v);
       const at = issuedAtOf(v) + 30_000;
       put(`n_card_${v}`, 'CARD_REISSUED', at, `${short}: New card v${v} ${W.rollNo}: ${seat.centre.name}, Shift ${ME.shift} ${seat.shift.date} ${seat.shift.startTime}, seat ${seat.seatNo}. Your earlier card is invalid. ${url}`, [ch('SMS', 'DELIVERED', at, at + 4_000)], 'SMS');
+    }
+    if (MSGS === 'rich') {
+      const a = ANCHOR - 2 * DAY;
+      put('n_x_fb', 'CARD_REISSUED', a, `${short}: New card v1 ${W.rollNo}: your seat was confirmed. Your earlier card is invalid. ${url}`, [ch('SMS', 'FAILED', a), ch('WHATSAPP', 'DELIVERED', a + 95_000, a + 99_000)], 'WHATSAPP');
+      const b = ANCHOR - 30 * HOUR;
+      put('n_x_wait', 'CARD_READY', b, `${short}: Your admit card for ${W.rollNo} is ready. Download: ${url}`, [ch('SMS', 'SENT', b)], null);
+      const c = ANCHOR - 20 * HOUR;
+      put('n_x_inapp', 'CARD_REISSUED', c, `${short}: New card v1 ${W.rollNo}: centre details updated. Your earlier card is invalid. ${url}`, [ch('SMS', 'UNKNOWN', c), ch('WHATSAPP', 'NO_RECEIPT', c + 60_000), { channel: 'INAPP', state: 'DELIVERED', sentAt: null, receiptAt: new Date(c + 400_000).toISOString() }], 'INAPP');
     }
   }
   if (scn.keys === 'final' && atLeast('ready')) {

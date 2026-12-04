@@ -2,6 +2,7 @@
 import { api, ApiError } from '../../lib/api';
 import { asArray, isObj, num } from '../../lib/extract';
 import { useExamPath } from '../../lib/exam';
+import { fmtDay, fmtHm, plural } from '../../lib/format';
 import { useQuery } from '../../lib/hooks';
 import type { Query } from '../../lib/hooks';
 
@@ -195,6 +196,12 @@ export function normaliseSelection(raw: unknown): SelectionDoc {
 /* ------------------------------------------------------------------ data hooks (all paths are the department's own) */
 export const isNotPublished = (e: unknown): boolean => e instanceof ApiError && e.code === 'NOT_PUBLISHED';
 
+/** A failing service names itself in its message; people read this instead (the reference number is kept for the helpdesk). */
+export function plainError(e: unknown): unknown {
+  if (e instanceof ApiError && e.status >= 500) return new ApiError(e.status, e.code, 'The service that holds this information is not answering just now. Nothing has been lost; try again in a minute.', e.details, e.traceId);
+  return e;
+}
+
 /** The current list, or an earlier revision (which the API answers with `valid: false`). */
 export function useSelection(deptId: string | null, o: { revision?: number; enabled?: boolean } = {}): Query<SelectionDoc> {
   const ex = useExamPath();
@@ -202,8 +209,8 @@ export function useSelection(deptId: string | null, o: { revision?: number; enab
   const path = base && o.revision ? `${base}?revision=${o.revision}` : base;
   return useQuery<SelectionDoc>(async (signal) => normaliseSelection(await api(path!, { signal })), [path], {
     enabled: !!path && o.enabled !== false,
-    // before publication the answer is "not yet"; look again every few seconds so the list appears by itself
-    pollMs: (data, error) => (isNotPublished(error) ? 5000 : data ? 20_000 : 10_000),
+    // before publication the answer is "not yet"; look again every few seconds so the list appears by itself. A numbered revision never changes, so it is read once.
+    pollMs: (data, error) => (o.revision ? null : isNotPublished(error) ? 5000 : data ? 20_000 : 10_000),
   });
 }
 
@@ -233,12 +240,107 @@ export function changeCounts(posts: readonly PostList[]): { added: number; remov
 export const selectedTotal = (posts: readonly PostList[]): number => posts.reduce((n, p) => n + p.selected.length, 0);
 export const vacancyTotal = (posts: readonly PostList[]): number => posts.reduce((n, p) => n + p.vacancies, 0);
 
+/** "Fri 4 Dec 2026, 20:48 IST" (the portal writes every date the same way) */
+export const fmtWhen = (x: string | number | Date | null | undefined): string => (x === null || x === undefined || x === '' ? '—' : `${fmtDay(x)}, ${fmtHm(x)} IST`);
+
+/* ------------------------------------------------------------------ comparing a revision with the one before it */
+/** The notification before `revision` that this department received (a revision can be missing from the feed, so "before" means the nearest older one). */
+export const previousBody = (entries: readonly FeedEntry[] | undefined, revision: number): Notification | undefined =>
+  [...(entries ?? [])].filter((e) => e.revision < revision).sort((a, b) => b.revision - a.revision)[0]?.body;
+
+export interface Was {
+  rank: number;
+  marks: number;
+  postId: string;
+  postTitle: string;
+  name: string;
+}
+/**
+ * new     not on this post's list in the revision before
+ * moved   was selected for another post of the same department
+ * marks   still selected for the post, with different normalised marks
+ * rank    still selected for the post, same marks, different rank (others moved)
+ * same    nothing changed
+ * first   there is no earlier revision, every name is new
+ * unknown there is an earlier revision but its list could not be loaded
+ */
+export type RowChange = 'new' | 'moved' | 'marks' | 'rank' | 'same' | 'first' | 'unknown';
+
+export interface RevisionDiff {
+  /** revision compared against; null when this is the first list or the earlier list is not available */
+  against: number | null;
+  was: Map<string, Was>;
+  change: (post: PostList, row: SelectedRow) => RowChange;
+  /** candidates who left a post of this department and are selected for another one of its posts now */
+  movedAway: Set<string>;
+  totals: { added: number; removed: number; changed: number; marks: number; rank: number; moved: number; staying: number };
+}
+
+export function compareRevisions(posts: readonly PostList[], prev: { revision?: number; posts: readonly PostList[] } | undefined, revision: number): RevisionDiff {
+  const was = new Map<string, Was>();
+  for (const p of prev?.posts ?? []) for (const s of p.selected) was.set(s.rollNo, { rank: s.rank, marks: s.normalisedX100, postId: p.postId, postTitle: p.title, name: s.name });
+  const now = new Set(posts.flatMap((p) => p.selected.map((s) => s.rollNo)));
+  const movedAway = new Set(posts.flatMap((p) => p.removed).filter((r) => now.has(r)));
+  const change = (post: PostList, row: SelectedRow): RowChange => {
+    if (!prev) return revision <= 1 ? 'first' : 'unknown';
+    const w = was.get(row.rollNo);
+    if (post.added.includes(row.rollNo) || !w || w.postId !== post.postId) return w ? 'moved' : 'new';
+    if (w.marks !== row.normalisedX100) return 'marks';
+    return w.rank !== row.rank ? 'rank' : 'same';
+  };
+  const totals = { ...changeCounts(posts), marks: 0, rank: 0, moved: 0, staying: 0 };
+  for (const p of posts) {
+    for (const s of p.selected) {
+      const c = change(p, s);
+      if (c === 'marks') totals.marks++;
+      else if (c === 'rank') totals.rank++;
+      else if (c === 'moved') totals.moved++;
+    }
+  }
+  // a rank that only moved because others moved is not a change to the candidate's own result: it is listed, but not counted
+  totals.staying = totals.marks;
+  return { against: prev ? (prev.revision ?? null) : null, was, change, movedAway, totals };
+}
+
 /** "Revision 2: 14 selections changed (9 added, 5 removed)" */
-export function summarise(n: Notification): string {
+export function summarise(n: Notification, prev?: Notification): string {
   const c = changeCounts(n.posts);
-  if (n.kind === 'SELECTION_LIST' || n.revision <= 1) return `Revision ${n.revision}: first selection list, ${selectedTotal(n.posts)} selected for ${n.posts.length} ${n.posts.length === 1 ? 'post' : 'posts'}`;
-  if (c.changed === 0) return `Revision ${n.revision}: your list is unchanged`;
-  return `Revision ${n.revision}: ${c.changed} ${c.changed === 1 ? 'selection' : 'selections'} changed (${c.added} added, ${c.removed} removed)`;
+  if (n.kind === 'SELECTION_LIST' || n.revision <= 1) return `Revision ${n.revision}: first selection list, ${plural(selectedTotal(n.posts), 'candidate')} selected for ${plural(n.posts.length, 'post')}`;
+  const d = prev ? compareRevisions(n.posts, prev, n.revision).totals : null;
+  if (c.changed === 0) {
+    if (!d) return `Revision ${n.revision}: no candidate added or removed`;
+    if (d.staying === 0) return `Revision ${n.revision}: your list is unchanged`;
+    return `Revision ${n.revision}: the same candidates stay selected; marks changed for ${d.staying}`;
+  }
+  const head = `Revision ${n.revision}: ${plural(c.changed, 'selection')} changed (${c.added} added, ${c.removed} removed)`;
+  return d && d.staying ? `${head}; marks changed for ${d.staying} more` : head;
+}
+
+/* ------------------------------------------------------------------ one candidate across the revisions (the audit trail of a row) */
+export interface CandidateStep {
+  revision: number;
+  seq: number;
+  kind: string;
+  reason: string | null;
+  publishedAt: string;
+  selected: boolean;
+  postId?: string;
+  postTitle?: string;
+  rank?: number;
+  marks?: number;
+  name?: string;
+}
+export function candidateHistory(entries: readonly FeedEntry[], rollNo: string): CandidateStep[] {
+  return [...entries]
+    .sort((a, b) => a.revision - b.revision)
+    .map((e) => {
+      const base = { revision: e.revision, seq: e.seq, kind: e.kind, reason: e.reason, publishedAt: e.body.publishedAt || e.createdAt };
+      for (const p of e.body.posts) {
+        const s = p.selected.find((x) => x.rollNo === rollNo);
+        if (s) return { ...base, selected: true, postId: p.postId, postTitle: p.title, rank: s.rank, marks: s.normalisedX100, name: s.name };
+      }
+      return { ...base, selected: false };
+    });
 }
 
 /* ------------------------------------------------------------------ acknowledged / catch-up */
@@ -269,8 +371,36 @@ export function catchUp(headSeq: number, rows: readonly DeliveryRow[]): Catchup 
   let ackSeq = 0;
   while (ackSeq < headSeq && bySeq.get(ackSeq + 1)?.state === 'DELIVERED') ackSeq++;
   const waiting = rows.filter((r) => r.state === 'PENDING');
-  const next = waiting.map((r) => r.nextAttemptAt).filter((x): x is string => !!x).sort()[0] ?? null;
+  // notifications go out in order, so only the oldest waiting one is actually being retried; the others sit behind it
+  const next = waiting[0]?.nextAttemptAt ?? null;
   return { headSeq, ackSeq, waiting, dead: rows.filter((r) => r.state === 'DEAD'), nextRetryAt: next };
+}
+
+/* ------------------------------------------------------------------ delivery wording (screens say words, never codes) */
+/** Neutral for anything that is going to plan; amber only once an attempt has failed; red once the platform has given up. */
+export function deliveryTag(d: { state: string; attempts: number }): { tone: 'ok' | 'warn' | 'bad'; text: string } {
+  if (d.state === 'DELIVERED') return { tone: 'ok', text: 'Delivered' };
+  if (d.state === 'DEAD') return { tone: 'bad', text: 'Stopped retrying' };
+  return d.attempts > 0 ? { tone: 'warn', text: 'Retrying' } : { tone: 'ok', text: 'Waiting' };
+}
+
+/** What a failed attempt means for the department, in words. The raw answer is kept for the technical view. */
+export function explainDeliveryError(error: string | null, status: number | null): string {
+  if (!error) return '';
+  if (error === 'NO_WEBHOOK_URL') return 'No address for your server is on file.';
+  const code = /^HTTP (\d{3})/.exec(error)?.[1] ?? (status && status >= 300 ? String(status) : null);
+  if (code) {
+    const n = Number(code);
+    if (n === 401 || n === 403) return `Your server refused the notification (answer ${code}).`;
+    if (n >= 500) return `Your server answered with an error (answer ${code}).`;
+    if (n >= 400) return `Your server rejected the notification (answer ${code}).`;
+    return `Your server redirected the request (answer ${code}); redirects are not followed.`;
+  }
+  if (/timeout|timed out|aborted/i.test(error)) return 'Your server did not answer within 5 seconds.';
+  if (/ECONNREFUSED|refused/i.test(error)) return 'Your server refused the connection.';
+  if (/ENOTFOUND|getaddrinfo|dns/i.test(error)) return 'The address of your server could not be found.';
+  if (/certificate|ssl|tls/i.test(error)) return 'The secure connection to your server could not be set up.';
+  return 'Your server could not be reached.';
 }
 
 /* ------------------------------------------------------------------ CSV (opens in Excel: UTF-8 BOM, formulas neutralised) */

@@ -1,11 +1,11 @@
-/* /checkout/:orderId: the bank's page. A different look on purpose (system font, slate and teal, square corners), so nobody takes it for the Board's portal. */
+/* /checkout/:orderId: the bank's page. A different look on purpose (system font, slate, square corners), so nobody takes it for the Board's portal. */
 .bank {
   --bk-ink: #1b2430;
   --bk-ink-2: #4a5666;
   --bk-line: #cfd6de;
-  --bk-bg: #edf0f3;
-  --bk-teal: #0e6470;
-  --bk-teal-d: #0a4b54;
+  --bk-bg: #f1f3f5;
+  --bk-slate: #26313f;
+  --bk-slate-d: #151c26;
   min-height: 100vh;
   background: var(--bk-bg);
   color: var(--bk-ink);
@@ -13,53 +13,25 @@
   display: flex;
   flex-direction: column;
 }
-.bank-sim {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  padding: 9px 16px;
-  background: #fff3c4;
-  color: #5b4400;
-  border-bottom: 1px solid #e3cf86;
-  font-size: 0.9rem;
-  text-align: center;
-}
 .bank-top {
-  background: #1f2a37;
+  background: var(--bk-slate);
   color: #fff;
 }
 .bank-top .in {
   max-width: 980px;
   margin: 0 auto;
-  padding: 12px 20px;
-  display: flex;
-  gap: 12px;
-  align-items: center;
+  padding: 14px 20px 14px;
 }
-.bank-top .logo {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  background: var(--bk-teal);
+.bank-top h1 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-family: inherit;
   color: #fff;
 }
-.bank-top b {
-  display: block;
-  line-height: 1.2;
-}
-.bank-top small {
-  color: #aeb9c6;
-}
-.bank-top .lock {
-  margin-left: auto;
-  display: inline-flex;
-  gap: 6px;
-  align-items: center;
-  font-size: 0.84rem;
-  color: #c9d2dc;
+.bank-top p {
+  margin: 2px 0 0;
+  font-size: 0.88rem;
+  color: #d3dae2;
 }
 .bank-main {
   flex: 1;
@@ -84,7 +56,6 @@
   border: 1px solid var(--bk-line);
   padding: 20px 22px 22px;
 }
-.bank-card h1,
 .bank-card h2 {
   margin: 0 0 14px;
   font-size: 0.8rem;
@@ -115,9 +86,8 @@
 }
 .bank .amt {
   margin-top: 14px;
-  padding: 14px 16px;
-  background: #f4f7f9;
-  border: 1px solid var(--bk-line);
+  padding-top: 12px;
+  border-top: 2px solid var(--bk-slate);
   display: flex;
   justify-content: space-between;
   align-items: baseline;
@@ -133,7 +103,7 @@
 }
 .bank-tabs {
   display: flex;
-  border-bottom: 2px solid var(--bk-line);
+  border-bottom: 1px solid var(--bk-line);
   margin-bottom: 16px;
 }
 .bank-tabs button {
@@ -143,13 +113,13 @@
   background: none;
   border: 0;
   border-bottom: 3px solid transparent;
-  margin-bottom: -2px;
+  margin-bottom: -1px;
   color: var(--bk-ink-2);
   cursor: pointer;
 }
 .bank-tabs button[aria-selected='true'] {
-  color: var(--bk-teal);
-  border-bottom-color: var(--bk-teal);
+  color: var(--bk-ink);
+  border-bottom-color: var(--bk-slate);
 }
 .bank-tabs button:focus-visible,
 .bank-btn:focus-visible {
@@ -205,11 +175,11 @@
   cursor: wait;
 }
 .bank-btn.pri {
-  background: var(--bk-teal);
+  background: var(--bk-slate);
   color: #fff;
 }
 .bank-btn.pri:hover:not(:disabled) {
-  background: var(--bk-teal-d);
+  background: var(--bk-slate-d);
 }
 .bank-btn.bad {
   background: #fff;
@@ -231,16 +201,6 @@
   font-size: 0.84rem;
   color: var(--bk-ink-2);
 }
-.bank-state {
-  display: flex;
-  gap: 14px;
-  align-items: flex-start;
-}
-.bank-state svg {
-  flex: none;
-  color: var(--bk-teal);
-  margin-top: 2px;
-}
 .bank-state p {
   margin: 4px 0 14px;
   color: var(--bk-ink-2);
@@ -250,7 +210,6 @@
   text-align: center;
   font-size: 0.78rem;
   color: var(--bk-ink-2);
-  overflow-wrap: anywhere;
 }
 .bank .alert {
   margin-top: 12px;
@@ -265,8 +224,5 @@
   .bank-actions .bank-btn.pri,
   .bank-actions .bank-btn.bad {
     flex: 1 1 100%;
-  }
-  .bank-top .lock {
-    display: none;
   }
 }

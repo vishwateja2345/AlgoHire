@@ -2,10 +2,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../../../lib/api';
 import { fmtBytes, fmtCount } from '../../../lib/format';
 import { useApi } from '../../../lib/hooks';
-import { Alert, Btn, Field, Meter, Panel } from '../../../ui/comp';
-import { DataTable, PanelError, ShortId, StatusTag } from '../kit';
+import { Btn, Field, Panel } from '../../../ui/comp';
+import { DataTable, PanelError } from '../kit';
 import type { Col } from '../kit';
-import { RuleLine, Stamp } from '../deskkit/kit';
+import { Stamp } from '../deskkit/kit';
+import { Callout as Alert, More, Note, Tag } from './calm';
+import { hubName } from './types';
 
 export interface HubSummary {
   hubId: string;
@@ -28,7 +30,6 @@ interface BatchView {
   storedRollsTruncated?: boolean;
 }
 interface UploadView {
-  uploadId: string;
   hubId: string;
   batchId: string;
   rollNo: string;
@@ -40,6 +41,7 @@ interface UploadView {
 
 type HubData = { key: string; batches?: BatchView[]; error?: unknown };
 const keyOf = (h: HubSummary): string => `${h.sheetsStored}:${h.batches}:${h.duplicatesIgnored}`;
+const stateWord = (s: BatchView['state']): string => (s === 'OPEN' ? 'Receiving' : 'Complete');
 
 /** The batch list of every hub, fetched four at a time and again only when that hub's counts change. */
 function useHubBatches(examId: string, hubs: HubSummary[] | undefined): Record<string, HubData> {
@@ -83,7 +85,7 @@ export function HubsPanel({ examId, hubs }: { examId: string; hubs: HubSummary[]
   const [batchId, setBatchId] = useState<string | null>(null);
 
   const cols: Array<Col<HubSummary>> = [
-    { key: 'hub', header: 'Hub', cell: (h) => <b>{h.hubId}</b>, sort: (h) => h.hubId, nowrap: true },
+    { key: 'hub', header: 'Hub', cell: (h) => <b>{hubName(h.hubId)}</b>, sort: (h) => h.hubId, nowrap: true },
     { key: 'batches', header: 'Batches', cell: (h) => fmtCount(h.batches), sort: (h) => h.batches, align: 'right' },
     { key: 'stored', header: 'Sheets stored', cell: (h) => fmtCount(h.sheetsStored), sort: (h) => h.sheetsStored, align: 'right' },
     {
@@ -112,8 +114,8 @@ export function HubsPanel({ examId, hubs }: { examId: string; hubs: HubSummary[]
         const b = data[h.hubId]?.batches;
         if (!b) return <span className="muted">…</span>;
         const open = b.filter((x) => x.state === 'OPEN');
-        if (open.length) return <StatusTag status="RECEIVING" tone="warn" title={`${open.length} batch(es) still receiving: ${fmtCount(open.reduce((s, x) => s + x.missing, 0))} sheets to come`} />;
-        return <StatusTag status="COMPLETE" />;
+        if (open.length) return <Tag title={`${open.length} batch(es) still receiving: ${fmtCount(open.reduce((s, x) => s + x.missing, 0))} sheets to come`}>Receiving</Tag>;
+        return <Tag>Complete</Tag>;
       },
       sort: (h) => (data[h.hubId]?.batches?.some((x) => x.state === 'OPEN') ? 0 : 1),
     },
@@ -125,7 +127,7 @@ export function HubsPanel({ examId, hubs }: { examId: string; hubs: HubSummary[]
 
   return (
     <div className="dk-stackp">
-      <Panel title="Hubs" icon="building" dense>
+      <Panel title="Hubs" dense>
         <DataTable
           label="Scanning hubs"
           rows={hubs}
@@ -143,7 +145,7 @@ export function HubsPanel({ examId, hubs }: { examId: string; hubs: HubSummary[]
           csv="scanning-hubs"
           footer={
             <span className="muted">
-              <b>Receiving</b>: a batch is still open and sheets are still arriving. <b>Complete</b>: every expected sheet is stored. <b>Already received</b>: a hub that uploads the same sheet again is told so and nothing is stored twice.
+              <b>Receiving</b>: sheets are still arriving. <b>Complete</b>: every expected sheet is stored. <b>Already received</b>: sheets a hub sent again; they are recognised and never stored twice. Select a hub to see its batches.
             </span>
           }
         />
@@ -151,33 +153,30 @@ export function HubsPanel({ examId, hubs }: { examId: string; hubs: HubSummary[]
 
       {hub ? (
         <Panel
-          title={`${hub.hubId}: batches`}
-          icon="layers"
+          title={`${hubName(hub.hubId)}: batches`}
           dense
           actions={
-            <Btn size="sm" variant="ghost" icon="x" onClick={() => setHubId(null)}>
+            <Btn size="sm" variant="ghost" onClick={() => setHubId(null)}>
               Close
             </Btn>
           }
         >
-          {data[hub.hubId]?.error && !batches ? <PanelError error={data[hub.hubId]!.error} service="Scanning" /> : null}
+          {data[hub.hubId]?.error && !batches ? <PanelError error={data[hub.hubId]!.error} service="Answer-sheet scanning" /> : null}
           <DataTable
-            label={`Batches of ${hub.hubId}`}
+            label={`Batches of ${hubName(hub.hubId)}`}
             rows={batches}
             columns={[
               { key: 'id', header: 'Batch', cell: (b: BatchView) => <b>{b.batchId}</b>, sort: (b: BatchView) => b.batchId, nowrap: true },
-              { key: 'state', header: 'State', cell: (b: BatchView) => <StatusTag status={b.state === 'OPEN' ? 'RECEIVING' : 'COMPLETE'} tone={b.state === 'OPEN' ? 'warn' : 'ok'} />, sort: (b: BatchView) => b.state },
-              { key: 'exp', header: 'Expected', cell: (b: BatchView) => fmtCount(b.expected), sort: (b: BatchView) => b.expected, align: 'right' },
-              { key: 'stored', header: 'Stored', cell: (b: BatchView) => fmtCount(b.stored), sort: (b: BatchView) => b.stored, align: 'right' },
-              { key: 'miss', header: 'Missing', cell: (b: BatchView) => (b.missing ? <b>{fmtCount(b.missing)}</b> : <span className="muted">0</span>), sort: (b: BatchView) => b.missing, align: 'right' },
+              { key: 'state', header: 'State', cell: (b: BatchView) => <Tag>{stateWord(b.state)}</Tag>, sort: (b: BatchView) => b.state },
+              { key: 'stored', header: 'Stored of expected', cell: (b: BatchView) => `${fmtCount(b.stored)} of ${fmtCount(b.expected)}`, sort: (b: BatchView) => b.stored, align: 'right', nowrap: true, csv: (b: BatchView) => b.stored },
+              { key: 'exp', header: 'Expected', cell: (b: BatchView) => fmtCount(b.expected), sort: (b: BatchView) => b.expected, csvOnly: true },
+              { key: 'miss', header: 'Still to come', cell: (b: BatchView) => (b.missing ? <b>{fmtCount(b.missing)}</b> : <span className="muted">0</span>), sort: (b: BatchView) => b.missing, align: 'right' },
               {
                 key: 'dup',
                 header: 'Already received',
                 cell: (b: BatchView) =>
                   b.duplicatesIgnored >= b.expected && b.expected > 0 ? (
-                    <span className="wb-tag info" title="Every sheet of this batch was sent a second time and recognised">
-                      whole batch again
-                    </span>
+                    <Tag title="Every sheet of this batch was sent a second time and recognised">Whole batch sent again</Tag>
                   ) : b.duplicatesIgnored ? (
                     fmtCount(b.duplicatesIgnored)
                   ) : (
@@ -186,8 +185,8 @@ export function HubsPanel({ examId, hubs }: { examId: string; hubs: HubSummary[]
                 sort: (b: BatchView) => b.duplicatesIgnored,
                 align: 'right',
               },
-              { key: 'conf', header: 'Conflicts', cell: (b: BatchView) => (b.conflicts ? <b>{b.conflicts}</b> : <span className="muted">0</span>), sort: (b: BatchView) => b.conflicts, align: 'right' },
-              { key: 'start', header: 'Started', cell: (b: BatchView) => <Stamp at={b.createdAt} />, sort: (b: BatchView) => Date.parse(b.createdAt), nowrap: true },
+              { key: 'conf', header: 'Two uploads', title: 'Sheets for which a different second image arrived', cell: (b: BatchView) => (b.conflicts ? <b>{b.conflicts}</b> : <span className="muted">0</span>), sort: (b: BatchView) => b.conflicts, align: 'right' },
+              { key: 'start', header: 'Started', cell: (b: BatchView) => <Stamp at={b.createdAt} />, sort: (b: BatchView) => Date.parse(b.createdAt), nowrap: true, hide: 'lg' },
               { key: 'done', header: 'Completed', cell: (b: BatchView) => <Stamp at={b.completedAt} empty="not yet" />, sort: (b: BatchView) => (b.completedAt ? Date.parse(b.completedAt) : null), nowrap: true },
             ]}
             rowKey={(b) => b.batchId}
@@ -197,7 +196,7 @@ export function HubsPanel({ examId, hubs }: { examId: string; hubs: HubSummary[]
             selectedKey={batchId}
             emptyTitle="This hub has not started a batch"
           />
-          {batch ? <BatchDetail examId={examId} batch={batch} /> : <p className="dk-sub" style={{ marginTop: 8 }}>Open a batch to see which sheets are stored and how a broken upload resumes.</p>}
+          {batch ? <BatchDetail examId={examId} batch={batch} /> : <p className="dk-sub" style={{ marginTop: 8 }}>Open a batch to see which sheets are stored and how a broken upload carries on.</p>}
         </Panel>
       ) : null}
 
@@ -212,33 +211,26 @@ function BatchDetail({ examId, batch }: { examId: string; batch: BatchView }) {
   const [all, setAll] = useState(false);
   const rolls = q.data?.storedRolls ?? [];
   const shown = useMemo(() => (all ? rolls : rolls.slice(0, 48)), [all, rolls]);
-  const pct = b.expected ? b.stored / b.expected : 0;
   return (
     <div className="wb-batch">
       <h4>
-        {b.batchId} <StatusTag status={b.state === 'OPEN' ? 'RECEIVING' : 'COMPLETE'} tone={b.state === 'OPEN' ? 'warn' : 'ok'} />
+        Batch {b.batchId}: {stateWord(b.state).toLowerCase()}
       </h4>
-      <div className="wb-batch-meter">
-        <Meter value={pct} tone={b.state === 'OPEN' ? 'sun' : 'ok'} label="Sheets stored of expected" />
-        <span className="num">
-          {fmtCount(b.stored)} of {fmtCount(b.expected)} stored{b.missing ? ` · ${fmtCount(b.missing)} to come` : ''}
-        </span>
-      </div>
+      <p className="num">
+        {fmtCount(b.stored)} of {fmtCount(b.expected)} sheets stored{b.missing ? `, ${fmtCount(b.missing)} still to come` : ''}.
+      </p>
       {b.state === 'OPEN' ? (
-        <RuleLine icon="refresh">
-          <b>Resuming a broken upload:</b> the hub posts this batch again and is told the {fmtCount(b.stored)} roll numbers already stored, so it sends only the {fmtCount(b.missing)} missing. Re-posting never resets the batch, and a sheet already stored is answered “already received”, never stored twice.
-        </RuleLine>
+        <Note>
+          <b>How a broken upload carries on:</b> the hub sends this batch’s details again and is told the {fmtCount(b.stored)} roll numbers already stored, so it sends only the {fmtCount(b.missing)} that are missing. Sending the batch again never resets it, and a sheet already stored is answered “already received”, never stored twice.
+        </Note>
       ) : b.duplicatesIgnored ? (
-        <RuleLine icon="shield-check">
+        <Note>
           {fmtCount(b.duplicatesIgnored)} sheets were sent again after this batch was stored. Each was recognised by its checksum and ignored: <b>already received</b>, nothing was stored twice.
-        </RuleLine>
+        </Note>
       ) : null}
-      {q.error && !q.data ? <PanelError error={q.error} service="Scanning" /> : null}
+      {q.error && !q.data ? <PanelError error={q.error} service="Answer-sheet scanning" /> : null}
       {rolls.length ? (
-        <>
-          <p className="dk-h" style={{ marginTop: 10 }}>
-            Stored roll numbers {q.data?.storedRollsTruncated ? '(first part of a long list)' : ''}
-          </p>
+        <More summary={`Stored roll numbers (${fmtCount(rolls.length)}${q.data?.storedRollsTruncated ? ', the first part of a long list' : ''})`}>
           <div className="wb-rolls">
             {shown.map((r) => (
               <code key={r}>{r}</code>
@@ -249,51 +241,52 @@ function BatchDetail({ examId, batch }: { examId: string; batch: BatchView }) {
               {all ? 'Show fewer' : `Show all ${fmtCount(rolls.length)}`}
             </Btn>
           ) : null}
-        </>
+        </More>
       ) : null}
     </div>
   );
 }
 
-/** One upload session: how far the server has the bytes, which is exactly where a hub whose connection broke carries on. */
+/** One upload in progress: how far the server has the bytes, which is exactly where a hub whose connection broke carries on. */
 function UploadLookup() {
   const [id, setId] = useState('');
   const [asked, setAsked] = useState<string | null>(null);
   const q = useApi<UploadView>(asked ? `/api/v1/uploads/${encodeURIComponent(asked)}` : null);
   return (
-    <Panel title="Where is an upload up to?" icon="upload" dense>
-      <form
-        className="dk-inline-form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setAsked(id.trim() || null);
-        }}
-      >
-        <Field label="Upload id" hint="The id a hub received when it started a sheet upload.">
-          <input value={id} onChange={(e) => setId(e.target.value)} placeholder="00000000-0000-0000-0000-000000000000" className="mono" spellCheck={false} />
-        </Field>
-        <Btn type="submit" icon="search" disabled={!id.trim()}>
-          Look up
-        </Btn>
-      </form>
-      {asked ? (
-        <div style={{ marginTop: 12 }}>
-          {q.error && !q.data ? <PanelError error={q.error} service="Scanning" missing="No upload session has that id." /> : null}
-          {q.data ? (
-            <div className="wb-upload">
-              <Meter value={q.data.size ? q.data.offset / q.data.size : 0} tone="sun" label="Bytes the server holds" />
-              <p>
-                <b>{q.data.rollNo}</b> from {q.data.hubId} · batch {q.data.batchId} · <ShortId id={q.data.uploadId} label="upload id" /> · <StatusTag status={q.data.status} tone={q.data.status === 'COMPLETE' ? 'ok' : 'warn'} />
-              </p>
-              <p>
-                The server holds <b className="num">{fmtBytes(q.data.offset)}</b> of <b className="num">{fmtBytes(q.data.size)}</b> ({fmtCount(q.data.offset)} of {fmtCount(q.data.size)} bytes). A hub whose connection broke asks for this offset and sends the rest from byte {fmtCount(q.data.offset)}; a chunk sent from any other offset is refused, so nothing is ever overwritten.
-              </p>
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        <Alert tone="info">Paste an upload id to see how many bytes of that sheet the server already holds: the resume point.</Alert>
-      )}
-    </Panel>
+    <More summary="Check how far one upload has got">
+      <Panel title="Where an upload will carry on from" dense>
+        <form
+          className="dk-inline-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setAsked(id.trim() || null);
+          }}
+        >
+          <Field label="Upload reference" hint="The reference a hub was given when it started a sheet upload.">
+            <input value={id} onChange={(e) => setId(e.target.value)} placeholder="paste the reference" className="mono" spellCheck={false} autoComplete="off" />
+          </Field>
+          <Btn type="submit" disabled={!id.trim()}>
+            Look up
+          </Btn>
+        </form>
+        {asked ? (
+          <div style={{ marginTop: 12 }}>
+            {q.error && !q.data ? <PanelError error={q.error} service="Answer-sheet scanning" missing="No upload has that reference." /> : null}
+            {q.data ? (
+              <div className="wb-upload">
+                <p>
+                  Sheet <b>{q.data.rollNo}</b> from {hubName(q.data.hubId)}, batch {q.data.batchId}: {q.data.status === 'COMPLETE' ? 'complete' : 'in progress'}.
+                </p>
+                <p>
+                  The server holds <b className="num">{fmtBytes(q.data.offset)}</b> of <b className="num">{fmtBytes(q.data.size)}</b> ({fmtCount(q.data.offset)} of {fmtCount(q.data.size)} bytes). A hub whose connection broke asks for this point and sends the rest from byte {fmtCount(q.data.offset)}; a part sent from any other point is refused, so nothing is ever overwritten.
+                </p>
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <Alert tone="info">Paste an upload reference to see how many bytes of that sheet the server already holds: the point it carries on from.</Alert>
+        )}
+      </Panel>
+    </More>
   );
 }

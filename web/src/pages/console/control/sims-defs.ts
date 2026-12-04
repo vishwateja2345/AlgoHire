@@ -2,6 +2,7 @@
    (payment-gateway/control.ts, sms-vendor/vendor-sim.ts, department-endpoint/sim.ts); the live values and the ground-truth counters come from the API. */
 import { fmtInr } from '../../../lib/api';
 import { fmtCount } from '../../../lib/format';
+import { statusLabel } from '../../../lib/labels';
 
 export type SimId = 'payment-gateway' | 'sms-vendor' | 'whatsapp-vendor' | 'scan-hub' | 'department-endpoint';
 
@@ -22,8 +23,6 @@ export interface SimDef {
   id: SimId;
   label: string;
   plays: string;
-  /** which scenarios use these switches */
-  scenarios: string;
   groups: SwitchGroup[];
 }
 
@@ -34,7 +33,7 @@ const GATEWAY_GROUPS: SwitchGroup[] = [
     switches: [
       { kind: 'count', key: 'createTimeoutCount', label: 'Answer the next orders too late', unit: 'orders', min: 0, max: 100000, def: 0, effect: 'The order is created at the bank, but the answer arrives after the delay below. The platform sees a timeout and must not create a second order.' },
       { kind: 'count', key: 'createTimeoutMs', label: 'How late those answers are', unit: 'ms', min: 0, max: 120000, step: 1000, def: 8000, effect: 'Longer than the platform waits: it gives up and asks again with the same idempotency key.' },
-      { kind: 'count', key: 'createFailCount', label: 'Refuse the next orders (503)', unit: 'orders', min: 0, max: 100000, def: 0, effect: 'Nothing is created. The platform retries with the same idempotency key.' },
+      { kind: 'count', key: 'createFailCount', label: 'Refuse the next orders as unavailable', unit: 'orders', min: 0, max: 100000, def: 0, effect: 'Nothing is created. The platform retries with the same idempotency key.' },
       { kind: 'bool', key: 'doubleCapture', label: 'Charge twice when the candidate pays twice', def: false, effect: 'A second payment on the same receipt captures again under a new order. The platform must refund the duplicate exactly once.' },
     ],
   },
@@ -64,7 +63,7 @@ const GATEWAY_GROUPS: SwitchGroup[] = [
     title: 'Refunds',
     switches: [
       { kind: 'count', key: 'refundTimeoutCount', label: 'Answer the next refunds too late', unit: 'refunds', min: 0, max: 100000, def: 0, effect: 'The refund happens, but the platform times out and repeats it with the same reference.' },
-      { kind: 'count', key: 'refundFailCount', label: 'Refuse the next refunds (503)', unit: 'refunds', min: 0, max: 100000, def: 0, effect: 'Nothing is refunded until the platform tries again.' },
+      { kind: 'count', key: 'refundFailCount', label: 'Refuse the next refunds as unavailable', unit: 'refunds', min: 0, max: 100000, def: 0, effect: 'Nothing is refunded until the platform tries again.' },
       { kind: 'count', key: 'refundPendingSec', label: 'Keep refunds pending for', unit: 's of exam time', min: 0, max: 31536000, step: 10, def: 0, effect: 'The refund completes later and a callback tells the platform.' },
     ],
   },
@@ -83,8 +82,8 @@ const vendorGroups = (d: { drop: number; cap: number; receiptMs: number; jitterM
     open: true,
     switches: [
       { kind: 'percent', key: 'dropRate', label: 'Silently drop this share of accepted messages', def: d.drop, effect: 'The vendor says accepted but never delivers and never sends a receipt. The platform must notice and reach those candidates another way.' },
-      { kind: 'count', key: 'rateLimitPerSec', label: 'Accept at most this many messages per second', unit: 'per second', min: 0, max: 1000000, step: 10, def: d.cap, effect: 'Above the cap the vendor answers 429 and does not take the message; the platform waits and retries. 0 means no cap.' },
-      { kind: 'bool', key: 'outage', label: 'Vendor outage', def: false, effect: 'Every request fails with 503 until you switch it off.' },
+      { kind: 'count', key: 'rateLimitPerSec', label: 'Accept at most this many messages per second', unit: 'per second', min: 0, max: 1000000, step: 10, def: d.cap, effect: 'Above the cap the vendor refuses the message as "too many requests" and the platform waits and retries. 0 means no cap.' },
+      { kind: 'bool', key: 'outage', label: 'Vendor outage', def: false, effect: 'Every request fails as "unavailable" until you switch it off.' },
     ],
   },
   {
@@ -92,7 +91,7 @@ const vendorGroups = (d: { drop: number; cap: number; receiptMs: number; jitterM
     switches: [
       { kind: 'count', key: 'timeoutAfterAcceptCount', label: 'Accept, then hang on the next requests', unit: 'requests', min: 0, def: 0, effect: 'The message is accepted but the answer comes after 15 s. The platform cannot know whether it was sent, so it must not resend on this channel.' },
       { kind: 'count', key: 'failNextCount', label: 'Fail the next requests', unit: 'requests', min: 0, def: 0, effect: 'They fail with the status below and nothing is accepted.' },
-      { kind: 'count', key: 'failStatus', label: 'Status code of those failures', min: 400, max: 599, def: 503, effect: '429 and 503 are retried on the same channel; other codes are treated as a rejection.' },
+      { kind: 'count', key: 'failStatus', label: 'Status code of those failures', min: 400, max: 599, def: 503, effect: 'Codes 429 ("too many requests") and 503 ("unavailable") are retried on the same channel; any other code is treated as a rejection.' },
       { kind: 'count', key: 'latencyMs', label: 'Add latency to every request', unit: 'ms', min: 0, max: 60000, step: 100, def: 0, effect: 'Every answer is delayed by this much.' },
     ],
   },
@@ -119,79 +118,70 @@ const DEPT_GROUPS: SwitchGroup[] = [
     title: 'The department\u2019s server',
     open: true,
     switches: [
-      { kind: 'bool', key: 'down', label: 'Endpoint down', def: false, effect: 'Answers 503 to everything. The platform keeps retrying for days of exam time, and the department can pull the feed to catch up.' },
-      { kind: 'count', key: 'failNext', label: 'Fail the next requests (500)', unit: 'requests', min: 0, max: 100000, def: 0, effect: 'The platform retries with back-off; the notification is not lost.' },
+      { kind: 'bool', key: 'down', label: 'Endpoint down', def: false, effect: 'Answers "unavailable" to everything. The platform keeps retrying for days of exam time, and the department can pull the feed to catch up.' },
+      { kind: 'count', key: 'failNext', label: 'Fail the next requests with a server error', unit: 'requests', min: 0, max: 100000, def: 0, effect: 'The platform retries with back-off; the notification is not lost.' },
       { kind: 'count', key: 'slowMs', label: 'Reply late by', unit: 'ms', min: 0, max: 120000, step: 500, def: 0, effect: 'The notification is recorded, then the reply is delayed. The platform may time out and send it again; the department must tolerate the duplicate.' },
-      { kind: 'bool', key: 'badSignatureCheck', label: 'Signature check is broken', def: false, effect: 'Rejects every request with 401 even when the signature is right.' },
+      { kind: 'bool', key: 'badSignatureCheck', label: 'Signature check is broken', def: false, effect: 'Rejects every request as unauthorised even when the signature is right.' },
     ],
   },
 ];
 
 export const SIMS: SimDef[] = [
-  { id: 'payment-gateway', label: 'Payment gateway', plays: 'The bank: orders, callbacks, status queries and refunds.', scenarios: 'scenarios 1 and 9', groups: GATEWAY_GROUPS },
-  { id: 'sms-vendor', label: 'SMS vendor', plays: 'Accepts 100 messages a second and silently drops about 2%.', scenarios: 'scenario 13', groups: vendorGroups({ drop: 0.02, cap: 100, receiptMs: 300, jitterMs: 1700, cost: 18 }) },
-  { id: 'whatsapp-vendor', label: 'WhatsApp vendor', plays: 'Dearer and more reliable than SMS; its receipts arrive late.', scenarios: 'scenario 13', groups: vendorGroups({ drop: 0.001, cap: 500, receiptMs: 3000, jitterMs: 17000, cost: 55 }) },
-  { id: 'scan-hub', label: 'Scan hub', plays: 'Uploads generated answer sheets the way a real hub does.', scenarios: 'scenarios 7, 8, 15 and 16', groups: [] },
-  { id: 'department-endpoint', label: 'Department endpoint', plays: 'A recruiting department\u2019s server that verifies signed notifications.', scenarios: 'scenario 14', groups: DEPT_GROUPS },
+  { id: 'payment-gateway', label: 'Payment gateway', plays: 'The bank: orders, callbacks, status queries and refunds.', groups: GATEWAY_GROUPS },
+  { id: 'sms-vendor', label: 'SMS vendor', plays: 'Accepts 100 messages a second and silently drops about 2%.', groups: vendorGroups({ drop: 0.02, cap: 100, receiptMs: 300, jitterMs: 1700, cost: 18 }) },
+  { id: 'whatsapp-vendor', label: 'WhatsApp vendor', plays: 'Dearer and more reliable than SMS; its receipts arrive late.', groups: vendorGroups({ drop: 0.001, cap: 500, receiptMs: 3000, jitterMs: 17000, cost: 55 }) },
+  { id: 'scan-hub', label: 'Scanning hub', plays: 'Uploads generated answer sheets the way a real hub does.', groups: [] },
+  { id: 'department-endpoint', label: 'Department server', plays: 'A recruiting department\u2019s server that verifies signed notifications.', groups: DEPT_GROUPS },
 ];
 
 export const simDef = (id: SimId): SimDef => SIMS.find((s) => s.id === id)!;
 
-/* ------------------------------------------------------------------ ground truth */
-export interface StatRow {
-  label: string;
-  value: string;
-  /** red when a ground-truth counter shows something the invariants forbid */
-  tone?: 'bad' | 'warn';
+/* ------------------------------------------------------------------ ground truth, as sentences */
+export interface StatLine {
+  text: string;
+  /** a counter that shows something the rules forbid */
+  level?: 'bad' | 'warn';
 }
 
 type Bag = Record<string, any>;
 const n = (x: unknown): number => (typeof x === 'number' && Number.isFinite(x) ? x : 0);
+const times = (k: number, one: string, many = `${one}s`): string => `${fmtCount(k)} ${k === 1 ? one : many}`;
 
-export function statRows(sim: SimId, s: Bag): StatRow[] {
+export function statSentences(sim: SimId, s: Bag): StatLine[] {
   switch (sim) {
     case 'payment-gateway': {
       const cb = (s.callbacks ?? {}) as Bag;
-      const byStatus = Object.entries((s.orders?.byStatus ?? {}) as Bag)
-        .map(([k, v]) => `${fmtCount(n(v))} ${k.toLowerCase()}`)
+      const by = Object.entries((s.orders?.byStatus ?? {}) as Bag)
+        .map(([k, v]) => `${fmtCount(n(v))} ${statusLabel(k).toLowerCase()}`)
         .join(', ');
       return [
-        { label: 'Orders', value: `${fmtCount(n(s.orders?.total))}${byStatus ? ` (${byStatus})` : ''}` },
-        { label: 'Captured', value: `${fmtCount(n(s.totals?.captures))} captures, ${fmtInr(n(s.totals?.capturedPaise))}` },
-        { label: 'Refunded', value: fmtInr(n(s.totals?.refundedPaise)) },
-        { label: 'Net held by the bank', value: fmtInr(n(s.totals?.netPaise)) },
-        { label: 'Callbacks', value: `${fmtCount(n(cb.sent))} sent, ${fmtCount(n(cb.delivered))} delivered, ${fmtCount(n(cb.pending))} waiting, ${fmtCount(n(cb.dropped))} lost` },
+        { text: `${times(n(s.orders?.total), 'order')} created at the bank${by ? `: ${by}` : ''}.` },
+        { text: `${fmtInr(n(s.totals?.capturedPaise))} received in ${times(n(s.totals?.captures), 'payment')}; ${fmtInr(n(s.totals?.refundedPaise))} refunded; ${fmtInr(n(s.totals?.netPaise))} held by the bank.` },
+        { text: `${fmtCount(n(cb.sent))} callbacks sent to the platform, ${fmtCount(n(cb.delivered))} delivered, ${fmtCount(n(cb.pending))} waiting for the exam time to reach them, ${fmtCount(n(cb.dropped))} lost on purpose.` },
       ];
     }
     case 'sms-vendor':
     case 'whatsapp-vendor':
       return [
-        { label: 'Accepted', value: fmtCount(n(s.accepted)) },
-        { label: 'Delivered', value: fmtCount(n(s.delivered)) },
-        { label: 'Silently dropped', value: fmtCount(n(s.dropped)) },
-        { label: 'Refused (429 / 503)', value: `${fmtCount(n(s.rejected429))} / ${fmtCount(n(s.rejected503))}` },
-        { label: 'Busiest second', value: `${fmtCount(n(s.perSecondMax))} messages` },
-        { label: 'Delivered twice to one number', value: fmtCount(n(s.duplicatesByRecipientAndKey)), tone: n(s.duplicatesByRecipientAndKey) > 0 ? 'bad' : undefined },
-        { label: 'Cost so far', value: fmtInr(n(s.costPaise)) },
+        { text: `${times(n(s.accepted), 'message')} accepted, ${fmtCount(n(s.delivered))} delivered, ${fmtCount(n(s.dropped))} silently dropped (never delivered, no receipt).` },
+        { text: `${fmtCount(n(s.rejected429))} refused for going over the rate limit and ${fmtCount(n(s.rejected503))} refused while it was out. The busiest second carried ${times(n(s.perSecondMax), 'message')}.` },
+        n(s.duplicatesByRecipientAndKey) > 0 ? { text: `${times(n(s.duplicatesByRecipientAndKey), 'message')} reached the same number twice for the same notification.`, level: 'bad' } : { text: 'No number received the same notification twice.' },
+        { text: `Cost so far: ${fmtInr(n(s.costPaise))}.` },
       ];
     case 'scan-hub': {
       const j = (s.jobs ?? {}) as Bag;
       return [
-        { label: 'Jobs', value: `${fmtCount(n(j.total))} (${fmtCount(n(j.running))} running, ${fmtCount(n(j.done))} done, ${fmtCount(n(j.failed))} failed)` },
-        { label: 'Sheets', value: `${fmtCount(n(s.uploaded))} uploaded of ${fmtCount(n(s.sheetsPlanned))} planned` },
-        { label: 'Duplicates / conflicts', value: `${fmtCount(n(s.duplicates))} / ${fmtCount(n(s.conflicts))}`, tone: n(s.conflicts) > 0 ? 'warn' : undefined },
-        { label: 'Connection drops / restarts', value: `${fmtCount(n(s.drops))} / ${fmtCount(n(s.restarts))}` },
-        { label: 'Retries / resumed uploads', value: `${fmtCount(n(s.retries))} / ${fmtCount(n(s.resumed))}` },
+        { text: `${times(n(j.total), 'upload job')}: ${fmtCount(n(j.running))} running, ${fmtCount(n(j.done))} finished, ${fmtCount(n(j.failed))} failed.` },
+        { text: `${fmtCount(n(s.uploaded))} of ${times(n(s.sheetsPlanned), 'planned sheet')} uploaded; ${times(n(s.duplicates), 'duplicate upload')} and ${times(n(s.conflicts), 'conflicting upload')}.` },
+        { text: `The connection dropped ${times(n(s.drops), 'time')} and restarted ${times(n(s.restarts), 'time')}; ${times(n(s.retries), 'retry', 'retries')} and ${times(n(s.resumed), 'resumed upload')}.` },
       ];
     }
     case 'department-endpoint':
       return [
-        { label: 'Requests', value: `${fmtCount(n(s.requests))} (${fmtCount(n(s.accepted))} accepted, ${fmtCount(n(s.rejected))} rejected)` },
-        { label: 'Distinct notifications', value: `${fmtCount(n(s.events))} across ${fmtCount(n(s.departments))} departments` },
-        { label: 'Duplicates received', value: fmtCount(n(s.duplicates)) },
-        { label: 'Signature failures', value: fmtCount(n(s.signatureFailures)), tone: n(s.signatureFailures) > 0 ? 'bad' : undefined },
-        { label: 'Out of order', value: fmtCount(n(s.outOfOrder)) },
-        { label: 'Refused while down / injected', value: `${fmtCount(n(s.rejectedWhileDown))} / ${fmtCount(n(s.injectedFailures))}` },
+        { text: `${times(n(s.requests), 'request')}: ${fmtCount(n(s.accepted))} accepted, ${fmtCount(n(s.rejected))} rejected.` },
+        { text: `${times(n(s.events), 'distinct notification')} across ${times(n(s.departments), 'department')}; ${times(n(s.duplicates), 'duplicate')} received; ${fmtCount(n(s.outOfOrder))} out of order.` },
+        n(s.signatureFailures) > 0 ? { text: `${times(n(s.signatureFailures), 'request')} failed the signature check.`, level: 'warn' } : { text: 'Every signature checked out.' },
+        { text: `${fmtCount(n(s.rejectedWhileDown))} refused while it was down and ${fmtCount(n(s.injectedFailures))} failed on purpose.` },
       ];
   }
 }

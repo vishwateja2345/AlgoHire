@@ -1,6 +1,6 @@
 /* Admit card verification: a status block that can be read at arm's length on a phone. Scoped under .verify-page. */
 .verify-page {
-  padding: 22px 0 70px;
+  padding-block: 22px 70px;
   max-width: 720px;
   display: grid;
   gap: 16px;
@@ -12,7 +12,6 @@
   padding: 22px 22px 22px;
   color: #fff;
   background: var(--ink-2);
-  box-shadow: var(--shadow-2);
 }
 .verify-page .vstat[data-tone='ok'] {
   background: var(--green-700);
@@ -20,7 +19,6 @@
 .verify-page .vstat[data-tone='replaced'] {
   background: var(--sun-500);
   color: var(--navy-950);
-  border-bottom: 8px solid var(--maroon-700);
 }
 .verify-page .vstat[data-tone='withdrawn'] {
   background: var(--red-700);
@@ -36,12 +34,16 @@
 .verify-page .vstat-top > svg {
   flex: none;
 }
+.verify-page .vstat-top > div {
+  min-width: 0;
+}
 .verify-page .vstat-word {
   display: block;
   font-size: clamp(2.3rem, 12vw, 3.6rem);
   font-weight: 900;
   line-height: 1;
   letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
 }
 .verify-page .vstat-sub {
   display: block;
@@ -68,7 +70,6 @@
   background: var(--paper);
   color: var(--ink);
   border: 1px solid var(--line);
-  box-shadow: var(--shadow-1);
   min-height: 150px;
 }
 .verify-page .vstat-wait span:not(.spinner) {
@@ -86,14 +87,11 @@
   border: 1px solid var(--line);
   border-radius: var(--r-2);
   padding: 18px 20px 20px;
-  box-shadow: var(--shadow-1);
 }
 .verify-page .vcard h2 {
   font-size: 1.1rem;
   margin: 0 0 10px;
-  padding-left: 10px;
-  border-left: 4px solid var(--sun-500);
-  line-height: 1.2;
+  line-height: 1.25;
 }
 .verify-page .vnext {
   margin: 0;
@@ -139,42 +137,6 @@
   color: var(--ink-2);
   margin-top: 1px;
 }
-.verify-page .vchecks {
-  list-style: none;
-  margin: 0 0 10px;
-  padding: 0;
-  display: grid;
-  gap: 12px;
-}
-.verify-page .vchecks li {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-  color: var(--navy-700);
-}
-.verify-page .vchecks li > svg {
-  margin-top: 2px;
-}
-.verify-page .vchecks li[data-ok='yes'] > svg {
-  color: var(--green-700);
-}
-.verify-page .vchecks li[data-ok='no'] > svg {
-  color: var(--red-700);
-}
-.verify-page .vchecks li[data-ok='na'] > svg {
-  color: var(--ink-3);
-}
-.verify-page .vchecks b {
-  display: block;
-  color: var(--ink);
-  font-size: 1.02rem;
-}
-.verify-page .vchecks span:not(.sr-only) {
-  display: block;
-  color: var(--ink-2);
-  font-size: 0.95rem;
-}
 .verify-page .vactions {
   display: flex;
   gap: 10px;
@@ -182,6 +144,16 @@
 }
 .verify-page .vactions .btn {
   flex: 1 1 200px;
+  min-height: 46px;
+  min-width: 0;
+}
+.verify-page .vresult {
+  display: grid;
+  gap: 12px;
+  scroll-margin-top: calc(var(--nav-h) + 12px);
+}
+.verify-page .vresult:focus {
+  outline: none;
 }
 .verify-page .vhow .acc {
   margin-top: 4px;
@@ -199,10 +171,82 @@
   font-size: 1.05rem;
   min-height: 48px;
 }
+.verify-page .vfind .form {
+  margin-top: 18px;
+}
+.vscanner {
+  display: grid;
+  gap: 12px;
+  padding-top: 14px;
+  scroll-margin-top: calc(var(--nav-h) + 8px);
+}
+.vscanner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.vscanner-actions .btn {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+.vscanner-problem {
+  margin-top: 14px;
+}
+.vscanner-preview {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 360px;
+  max-height: min(360px, 48dvh);
+  background: #081326;
+  border-radius: var(--r-2);
+  overflow: hidden;
+}
+.vscanner-preview video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.vscanner-guide {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: min(66%, 208px);
+  max-height: 76%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border: 2px solid #fff;
+  border-radius: 12px;
+  box-shadow: 0 0 0 120vmax rgba(8, 19, 38, 0.42);
+  overflow: hidden;
+  pointer-events: none;
+}
+.vscanner-starting {
+  position: absolute;
+  top: calc(50% - 12px);
+  left: calc(50% - 12px);
+  color: #fff;
+  border-top-color: #fff;
+}
+
+/* No decorative motion on this page (owner's rule): the only animation allowed here is the loading spinner. */
+@media (prefers-reduced-motion: reduce) {
+  .vscanner-starting,
+  .verify-page .vstat-wait .spinner {
+    animation: none;
+  }
+}
+[data-contrast='high'] .verify-page .vstat[data-tone]:not(.vstat-wait) {
+  color: #000;
+}
+[data-contrast='high'] .verify-page .vstat-say {
+  border-top-color: currentColor;
+}
 
 @media (max-width: 520px) {
   .verify-page {
-    padding: 14px 0 50px;
+    padding-block: 14px 50px;
   }
   .verify-page .vstat {
     padding: 18px 16px;
@@ -214,8 +258,47 @@
     width: 52px;
     height: 52px;
   }
+  .verify-page .vstat-word {
+    font-size: clamp(1.55rem, 7.5vw, 2.3rem);
+  }
+  .verify-page .vactions .btn {
+    flex-basis: 100%;
+  }
+  .vscanner-preview {
+    max-height: 40dvh;
+    aspect-ratio: 1;
+  }
   .verify-page .vfacts > div {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
+  }
+}
+
+/* printed, the result is a plain black-and-white record: the status word, what to do, and the card details */
+@media print {
+  .verify-page {
+    max-width: none;
+    padding: 0;
+  }
+  .verify-page .vstat,
+  .verify-page .vstat[data-tone] {
+    background: #fff !important;
+    color: #000 !important;
+    border: 3px solid #000;
+    border-radius: 0;
+  }
+  .verify-page .vstat-say {
+    border-top-color: #000;
+  }
+  .verify-page .vactions,
+  .verify-page .vhow,
+  .verify-page .vfoot,
+  .verify-page .vscanner {
+    display: none !important;
+  }
+  .verify-page .vcard {
+    border: 1px solid #000;
+    border-radius: 0;
+    break-inside: avoid;
   }
 }

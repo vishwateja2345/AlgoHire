@@ -2,17 +2,18 @@
    confirmations, operation trackers) lives in ../kit.tsx; this file adds what those desks need on top:
    an exam-clock-aware "now", relative+absolute stamps against it, a tab that lives in the URL, a render-error boundary
    per panel and a pass/fail row. */
-import { Component, useCallback, useEffect } from 'react';
-import type { ErrorInfo, ReactNode } from 'react';
+import { useCallback, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api, serverNow } from '../../../lib/api';
-import { fmtStamp } from '../../../lib/format';
 import { useNow } from '../../../lib/hooks';
-import { Alert } from '../../../ui/comp';
 import { Icon } from '../../../ui/Icon';
 import type { IconName } from '../../../ui/Icon';
-import { relTime } from '../kit';
+import { PanelBoundary, When } from '../kit';
 import './deskkit.css';
+
+/** One part of a desk failing to draw must never take the rest of the page with it (lives in ../kit; re-exported so desks keep one import). */
+export { PanelBoundary };
 
 /* ------------------------------------------------------------------ the exam clock
    Every timestamp the services send is on the exam clock (which the control room can move). Ages and countdowns have to be
@@ -55,20 +56,10 @@ export function useExamClockSync(examId: string | null): void {
   }, [examId]);
 }
 
-/** "4 min ago" over "4 Dec 2026, 21:20 IST", both measured on the exam clock. */
+/** "4 min ago" over "4 Dec 2026, 21:20 IST", both measured on the exam clock (the shared `When`, told which clock to use). */
 export function Stamp({ at, seconds, inline, empty = '—' }: { at: string | number | Date | null | undefined; seconds?: boolean; inline?: boolean; empty?: string }) {
   useExamNow(15_000);
-  const now = examNowMs();
-  const ms = at === null || at === undefined || at === '' ? NaN : new Date(at).getTime();
-  if (Number.isNaN(ms)) return <span className="muted">{empty}</span>;
-  return (
-    <span className={`kit-when ${inline ? 'inline' : ''}`}>
-      <span className="rel">{relTime(ms, now)}</span>
-      <time className="abs" dateTime={new Date(ms).toISOString()}>
-        {fmtStamp(ms, seconds)}
-      </time>
-    </span>
-  );
+  return <When at={at} seconds={seconds} inline={inline} empty={empty} now={examNowMs} />;
 }
 
 /* ------------------------------------------------------------------ small hooks */
@@ -91,33 +82,6 @@ export function useTabParam<T extends string>(ids: readonly T[], fallback: T): [
     [setSp],
   );
   return [tab, set];
-}
-
-/* ------------------------------------------------------------------ one panel failing to render never takes the page with it */
-interface BoundaryProps {
-  what: string;
-  children: ReactNode;
-}
-export class PanelBoundary extends Component<BoundaryProps, { error: Error | null }> {
-  state = { error: null as Error | null };
-  static getDerivedStateFromError(error: Error): { error: Error } {
-    return { error };
-  }
-  componentDidCatch(error: Error, info: ErrorInfo): void {
-    // eslint-disable-next-line no-console
-    console.error(`panel "${this.props.what}" failed to render`, error, info.componentStack);
-  }
-  render(): ReactNode {
-    if (!this.state.error) return this.props.children;
-    return (
-      <Alert tone="bad" title={`${this.props.what} could not be drawn`}>
-        {this.state.error.message || 'Unexpected data from the service.'} The rest of the desk keeps working.{' '}
-        <button type="button" className="linkbtn" onClick={() => this.setState({ error: null })}>
-          Try again
-        </button>
-      </Alert>
-    );
-  }
 }
 
 /* ------------------------------------------------------------------ rows and lines */

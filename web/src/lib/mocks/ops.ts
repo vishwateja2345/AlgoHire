@@ -376,6 +376,46 @@ reg('GET', '/api/v1/ops/queues', OPS, () => {
   };
 }, { delay: 120 });
 
+/* ================================================================== GET /ops/throughput (broker history for the two charts) */
+interface Sample {
+  t: number;
+  waiting: number;
+  sentPerMin: number;
+  handledPerMin: number;
+}
+const SAMPLE_MS = 30_000;
+const HISTORY: Sample[] = [];
+const reading = (t: number): Sample => ({
+  t,
+  waiting: QUEUES.reduce((s, q) => s + q.ready + q.unacked, 0),
+  sentPerMin: Math.round(QUEUES.reduce((s, q) => s + q.pub, 0) * 60),
+  handledPerMin: Math.round(QUEUES.reduce((s, q) => s + q.del, 0) * 60),
+});
+
+reg('GET', '/api/v1/ops/throughput', OPS, () => {
+  step();
+  const slot = Math.floor(Date.now() / SAMPLE_MS) * SAMPLE_MS;
+  const now = reading(slot);
+  if (HISTORY.length === 0) {
+    // the first look: a plausible quarter of an hour that ends at the present state (the backlog was larger and has been draining)
+    for (let i = 29; i >= 1; i--) {
+      const wobble = Math.sin(i * 1.3) * 0.07 + Math.sin(i * 0.45) * 0.05;
+      HISTORY.push({ t: slot - i * SAMPLE_MS, waiting: Math.max(0, Math.round(now.waiting * (1 + 0.03 * i + wobble))), sentPerMin: Math.max(0, Math.round(now.sentPerMin * (0.9 + wobble * 2))), handledPerMin: Math.max(0, Math.round(now.handledPerMin * (0.95 + wobble * 2))) });
+    }
+  }
+  // one reading per 30 seconds: readings the page missed while it was closed ease from the last one to the present
+  let last = HISTORY[HISTORY.length - 1]!;
+  while (last.t + SAMPLE_MS < slot) {
+    const f = Math.min(1, SAMPLE_MS / Math.max(SAMPLE_MS, slot - last.t));
+    last = { t: last.t + SAMPLE_MS, waiting: Math.round(last.waiting + (now.waiting - last.waiting) * f), sentPerMin: Math.round(last.sentPerMin + (now.sentPerMin - last.sentPerMin) * f), handledPerMin: Math.round(last.handledPerMin + (now.handledPerMin - last.handledPerMin) * f) };
+    HISTORY.push(last);
+  }
+  if (HISTORY[HISTORY.length - 1]!.t === slot) HISTORY[HISTORY.length - 1] = now;
+  else HISTORY.push(now);
+  while (HISTORY.length > 40) HISTORY.shift();
+  return { stepSeconds: 30, samples: HISTORY.slice(-29) };
+}, { delay: 90 });
+
 /* ================================================================== dead letters */
 const knownQueue = (name: string): QS => {
   const q = QS_BY_NAME.get(name);
@@ -416,7 +456,7 @@ reg('POST', '/api/v1/ops/dlq/:queue/redrive', ADMIN, (c) => {
 
 /* ================================================================== exam clock */
 const clockOf = (examId: string) => ({ examId, offsetMs: offsetOf(examId), now: iso(vNow(examId)) });
-reg('GET', '/api/v1/ops/clock', OPS, (c) => {
+reg('GET', '/api/v1/ops/clock', [...OPS, 'reviewer'], (c) => {
   const examId = c.query.get('examId');
   if (!examId) throw bad('examId is required');
   return clockOf(examId);
@@ -672,6 +712,7 @@ const CHECKS: Array<[string, string, string]> = [
   ['lookup', 'LOOK-5', 'no WITHDRAWN revision is visible or cached'],
   ['lookup', 'LOOK-6', 'every revision counts exactly the rows it stores (received == stored rows)'],
   ['lookup', 'LOOK-7', "each candidate's current card agrees with their card versions"],
+  ['lookup', 'LOOK-8', 'result statistics equal a fresh computation from their revision rows'],
   ['notifications', 'NOTIF-1', 'every business notification exists once (unique dedupe key) and has at most one send row per channel'],
   ['notifications', 'NOTIF-2', 'every target of a COMPLETE campaign has a DELIVERED receipt or an INAPP delivery'],
   ['notifications', 'NOTIF-3', 'no notification has two deliveries on the same channel; no vendor message id is shared'],
@@ -869,14 +910,14 @@ function buildTrace(id: string) {
     const cb = span(8_300, 'http', 'payments', 'POST /api/v1/webhooks/payment-gateway', 24, null, 'ok');
     const vf = span(8_340, 'job', 'payments', 'jobs.payments.verify', 71, cb, 'ok', 1);
     const captured = ev(8_430, 'payment.captured', 'payments', vf, { candidateId: cand, purpose: 'EXAM_FEE', amountPaise: 50_000, orderId: `ord_${hex(r, 8)}` });
-    span(8_470, 'event', 'applications', 'q.applications.payments', 19, captured);
-    span(8_480, 'event', 'lookup', 'q.lookup.timeline', 6, captured);
-    span(8_495, 'event', 'ledger', 'q.ledger.all', 3, captured);
+    span(8_470, 'event', 'applications', 'payment.captured -> q.applications.payments', 19, captured);
+    span(8_480, 'event', 'lookup', 'payment.captured -> q.lookup.timeline', 6, captured);
+    span(8_495, 'event', 'ledger', 'payment.captured -> q.ledger.all', 3, captured);
     const done = ev(8_520, 'application.completed', 'applications', captured, { candidateId: cand, rollNo: 'SG26000123', submittedAt: T(-86_400_000) });
-    span(8_560, 'event', 'allocation', 'q.allocation.inputs', 34, done);
-    span(8_565, 'event', 'admitcards', 'q.admitcards.inputs', 28, done);
-    span(8_570, 'event', 'notifications', 'q.notifications.inputs', 12, done);
-    span(8_575, 'event', 'results', 'q.results.inputs', 4, done);
+    span(8_560, 'event', 'allocation', 'application.completed -> q.allocation.inputs', 34, done);
+    span(8_565, 'event', 'admitcards', 'application.completed -> q.admitcards.inputs', 28, done);
+    span(8_570, 'event', 'notifications', 'application.completed -> q.notifications.inputs', 12, done);
+    span(8_575, 'event', 'results', 'application.completed -> q.results.inputs', 4, done);
     span(HOUR + 8_300, 'http', 'payments', 'POST /api/v1/webhooks/payment-gateway', 9, h, 'duplicate');
   } else {
     // scenario 4: a card render fails twice, is retried with back-off, then succeeds; the legacy consumer only sees v1
@@ -887,11 +928,11 @@ function buildTrace(id: string) {
     const r2 = span(2_960, 'job', 'admitcards', 'jobs.cards.render', 1_240, r1, 'retry', 2);
     const r3 = span(8_200, 'job', 'admitcards', 'jobs.cards.render', 910, r2, 'ok', 3);
     const issued = ev(9_160, 'card.issued', 'admitcards', r3, { candidateId: cand, version: 3, token: hex(r, 22), centreId: 'C-014', shift: 2 }, 2);
-    span(9_200, 'event', 'lookup', 'q.lookup.cards', 8, issued);
-    span(9_210, 'event', 'lookup', 'q.lookup.timeline', 5, issued);
-    span(9_220, 'event', 'notifications', 'q.notifications.inputs', 15, issued);
-    span(9_230, 'event', 'ledger', 'q.ledger.all', 3, issued);
-    span(9_240, 'event', 'legacy-consumer', 'q.legacy.cards', 2, issued, 'duplicate');
+    span(9_200, 'event', 'lookup', 'card.issued -> q.lookup.cards', 8, issued);
+    span(9_210, 'event', 'lookup', 'card.issued -> q.lookup.timeline', 5, issued);
+    span(9_220, 'event', 'notifications', 'card.issued -> q.notifications.inputs', 15, issued);
+    span(9_230, 'event', 'ledger', 'card.issued -> q.ledger.all', 3, issued);
+    span(9_240, 'event', 'legacy-consumer', 'card.issued -> q.legacy.cards', 2, issued, 'duplicate');
   }
   timeline.sort((a, b) => String(a.at).localeCompare(String(b.at)));
   return { traceId: id, services: [...new Set(timeline.map((t) => t.service as string))], timeline, events };

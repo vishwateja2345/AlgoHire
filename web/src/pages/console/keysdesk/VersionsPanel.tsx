@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { api } from '../../../lib/api';
 import { fmtCount, fmtDay, fmtHm } from '../../../lib/format';
 import { useApi } from '../../../lib/hooks';
-import { Alert, Badge, Btn, Field, KV, Panel, Tabs } from '../../../ui/comp';
-import { Consequences, DataTable, PanelError, ResultNote, ShortId, StatusTag, useCan, useConfirmed } from '../kit';
+import { statusLabel } from '../../../lib/labels';
+import { Btn, Field, KV, Panel, Tabs } from '../../../ui/comp';
+import { Consequences, DataTable, PanelError, useCan, useConfirmed } from '../kit';
 import type { Col } from '../kit';
-import { RuleLine, Stamp, examNowMs } from '../deskkit/kit';
+import { Stamp, examNowMs } from '../deskkit/kit';
+import { Callout, Note, Outcome, Tag } from '../review/calm';
 import { KeyGrid } from './KeyGrid';
 import { KIND_TEXT, SHIFTS, entryText } from './types';
 import type { Contested, DiffResp, KeyVersion, VersionDetail } from './types';
@@ -13,12 +15,15 @@ import type { Contested, DiffResp, KeyVersion, VersionDetail } from './types';
 const short = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 export function VersionChips({ v, latest }: { v: KeyVersion; latest: boolean }) {
+  const final = !!(v.finalisedAt || v.final);
   return (
     <span className="ky-chips">
-      <StatusTag status={v.status} tone={v.status === 'PROVISIONAL' ? 'warn' : 'info'} />
-      {v.finalisedAt || v.final ? <Badge tone="ok" icon="lock">Final</Badge> : null}
-      {v.forced ? <Badge tone="bad">Forced</Badge> : null}
-      {latest ? <Badge tone="solid">Latest</Badge> : null}
+      <span>
+        {statusLabel(v.status)}
+        {final ? ', final' : ''}
+        {latest ? ', latest' : ''}
+      </span>
+      {v.forced ? <Tag tone="warn">Forced new version</Tag> : null}
     </span>
   );
 }
@@ -86,7 +91,7 @@ export function VersionsPanel({
                 Objections still filed{filedCount !== undefined ? <> (<b>{fmtCount(filedCount)}</b> now)</> : ''} are decided at once by the rule: upheld only if the question’s key entry differs from the version it was filed against, otherwise rejected. Each upheld one is refunded once.
               </>,
               'Only the latest version can be finalised. Scoring and the results desk will insist on this version, and on every sheet being scored against it.',
-              'It cannot be undone. Changing the key afterwards means publishing a new version with an explicit “force” and a reason; the finalisation stays on record and any result built on it becomes stale.',
+              'It cannot be undone. Changing the key afterwards means publishing a new version with an explicit “force” and a reason; the finalisation stays on record and any result built on it becomes out of date.',
             ]}
           />
         ),
@@ -116,7 +121,7 @@ export function VersionsPanel({
 
   return (
     <div className="dk-stackp">
-      <Panel title="Key versions" icon="key" dense>
+      <Panel title="Key versions" dense>
         <DataTable
           label="Answer key versions"
           rows={[...versions].reverse()}
@@ -131,7 +136,7 @@ export function VersionsPanel({
           }}
           selectedKey={selected ? String(selected) : null}
           emptyTitle="No answer key has been published yet"
-          empty={<Alert tone="info" title="No key yet">The provisional key is published once, for every shift, by an administrator (or by uploading the full key). After that, revisions are published from the Publish tab.</Alert>}
+          empty={<Callout title="No key yet">The provisional key is published once, for every shift, by an administrator (or by uploading the full key). After that, revisions are published from the “Publish a revision” tab.</Callout>}
           footer={
             <span className="muted">
               <b>Provisional</b>: the first key, open to objections. <b>Revised</b>: a later version, built on the one before it. <b>Final</b>: results are published against it; changing it afterwards needs a forced new version with a reason. Every version covers all three shifts.
@@ -140,15 +145,14 @@ export function VersionsPanel({
         />
       </Panel>
 
-      {done ? <ResultNote title="Finalised" onClose={() => setDone(null)}>{done}</ResultNote> : null}
+      {done ? <Outcome title="Finalised" onClose={() => setDone(null)}>{done}</Outcome> : null}
 
       {meta ? (
         <Panel
           title={`Version ${meta.version}`}
-          icon="file-text"
           actions={
             canEdit && meta.version === latest && !meta.finalisedAt ? (
-              <Btn variant="danger" size="sm" icon="lock" busy={busy} onClick={() => void finalise()}>
+              <Btn variant="outline" size="sm" busy={busy} onClick={() => void finalise()}>
                 Finalise this version
               </Btn>
             ) : null
@@ -157,21 +161,22 @@ export function VersionsPanel({
           <div className="ky-meta">
             <KV
               items={[
-                ['Status', <VersionChips key="s" v={meta} latest={meta.version === latest} />],
+                ['State', <VersionChips key="s" v={meta} latest={meta.version === latest} />],
                 ['Built on', meta.basedOn ? `Version ${meta.basedOn}` : 'First key'],
                 ['Published', <Stamp key="p" at={meta.publishedAt} inline />],
                 ['Finalised', meta.finalisedAt ? <Stamp key="f" at={meta.finalisedAt} inline /> : 'Not final'],
                 ['Objections until', meta.objectionDeadline ? `${fmtDay(meta.objectionDeadline)}, ${fmtHm(meta.objectionDeadline)} IST` : 'No open window'],
-                ['By', meta.createdBy ? <ShortId key="b" id={meta.createdBy} label="user id" /> : '—'],
               ]}
             />
             <div>
               <p className="dk-h">Reason on record</p>
               <p style={{ margin: 0 }}>{meta.reason}</p>
               {meta.forced ? (
-                <RuleLine tone="warn" icon="alert">
-                  <b>Forced version.</b> The version before it was already final. Its finalisation stays on record; results built on it are stale until normalisation is run again on this one.
-                </RuleLine>
+                <div style={{ marginTop: 8 }}>
+                  <Note tone="warn">
+                    <b>Forced new version.</b> The version before it was already final. Its finalisation stays on record; results built on it are out of date until normalisation is run again on this one.
+                  </Note>
+                </div>
               ) : null}
             </div>
           </div>
@@ -183,7 +188,7 @@ export function VersionsPanel({
               onChange={setView}
               tabs={[
                 { id: 'key', label: 'The key' },
-                { id: 'changes', label: 'What changed', count: meta.changeCount },
+                { id: 'changes', label: `What changed${meta.changeCount ? ` (${fmtCount(meta.changeCount)})` : ''}` },
               ]}
             />
             <Field label="Compare with" className="ky-cmp">
@@ -203,14 +208,14 @@ export function VersionsPanel({
           {view === 'key' ? (
             <>
               <Tabs label="Shift" value={String(shift)} onChange={(v) => setShift(Number(v))} tabs={SHIFTS.map((s) => ({ id: String(s), label: `Shift ${s}` }))} />
-              {detail.error && !detail.data ? <PanelError error={detail.error} service="Keys" /> : null}
+              {detail.error && !detail.data ? <PanelError error={detail.error} service="Answer keys" /> : null}
               {answers ? <KeyGrid answers={answers} base={base} label={`Answer key of shift ${shift}, version ${meta.version}`} /> : !detail.error ? <div className="skel" style={{ height: 240 }} /> : null}
             </>
           ) : !compareTo ? (
-            <Alert tone="info">Version {meta.version} is the first key, so there is nothing to compare it with. Pick an earlier version above once more than one exists.</Alert>
+            <Callout>Version {meta.version} is the first key, so there is nothing to compare it with. Pick an earlier version above once more than one exists.</Callout>
           ) : (
             <>
-              {diff.error && !diff.data ? <PanelError error={diff.error} service="Keys" /> : null}
+              {diff.error && !diff.data ? <PanelError error={diff.error} service="Answer keys" /> : null}
               {diff.data ? (
                 <>
                   <p className="dk-sub" style={{ marginBottom: 8 }}>

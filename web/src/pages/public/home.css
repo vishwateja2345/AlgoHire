@@ -11,14 +11,6 @@
   height: auto;
   bottom: 72px;
 }
-.hero::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: linear-gradient(90deg, var(--navy-900) 0%, var(--navy-900) 38%, rgba(13, 33, 68, 0) 78%);
-  pointer-events: none;
-}
 @media (max-width: 980px) {
   .hero .omr {
     display: none;
@@ -143,25 +135,13 @@
   font-size: 0.86rem;
   margin-top: 12px;
 }
-.hc-count {
-  text-align: center;
+.hc-publication {
+  display: grid;
+  gap: 14px;
 }
-.hc-count .flip {
-  margin: 6px 0 12px;
-}
-.hc-count .fd {
-  width: 30px;
-  height: 46px;
-  font-size: 1.6rem;
-}
-.hc-count .flip b {
-  line-height: 46px;
-  font-size: 1.5rem;
-}
-.hc-count .at {
-  font-weight: 700;
-  color: var(--navy-900);
-  margin-bottom: 4px;
+.hc-publication time {
+  font-weight: 650;
+  color: var(--heading);
 }
 .hc-next {
   display: grid;
@@ -230,21 +210,14 @@
 }
 .kindchip {
   font-size: 0.68rem;
-  font-weight: 800;
-  letter-spacing: 0.07em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   padding: 1px 7px;
-  border-radius: 2px;
-  background: var(--blue-100);
-  color: var(--navy-700);
-}
-.kindchip.result {
-  background: var(--sun-100);
-  color: var(--sun-700);
-}
-.kindchip.apply {
-  background: var(--green-100);
-  color: var(--green-700);
+  border-radius: 3px;
+  background: transparent;
+  border: 1px solid var(--ink-4);
+  color: var(--ink-2);
 }
 .dates {
   list-style: none;
@@ -283,8 +256,8 @@
   z-index: 1;
 }
 .dates li.done .pin {
-  background: var(--green-600);
-  border-color: var(--green-600);
+  background: var(--navy-700);
+  border-color: var(--navy-700);
 }
 .dates li.now .pin {
   background: var(--sun-500);

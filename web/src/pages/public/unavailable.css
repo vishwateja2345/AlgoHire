@@ -1,0 +1,94 @@
+/* "Service unavailable" and the error boundary's own page chrome (it sits above the shells). */
+.unavail-page {
+  min-height: 100vh;
+  background: var(--bg);
+}
+.unavail-bar {
+  background: var(--navy-900);
+  border-bottom: 3px solid var(--sun-500);
+}
+.unavail-bar a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  color: #fff;
+  text-decoration: none;
+}
+.unavail-bar b {
+  display: block;
+  font-size: 1.15rem;
+  line-height: 1.2;
+}
+.unavail-bar small {
+  display: block;
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #b9c6e4;
+}
+.unavail-main {
+  padding-top: 36px;
+  padding-bottom: 70px;
+}
+.unavail-main:focus {
+  outline: none;
+}
+.unavail {
+  max-width: 720px;
+  padding: 22px 26px 26px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+}
+.unavail h1,
+.unavail h2:first-child {
+  margin: 0 0 12px;
+  font-size: clamp(1.5rem, 3.2vw, 2rem);
+  line-height: 1.2;
+}
+.unavail .unavail-lead {
+  font-size: 1.08rem;
+}
+.unavail .unavail-h {
+  margin: 22px 0 6px;
+  font-size: 1.02rem;
+}
+.unavail .unavail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 4px;
+}
+.unavail .unavail-ref {
+  margin: 18px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid var(--line-2);
+  color: var(--ink-3);
+  font-size: 0.88rem;
+}
+.unavail .unavail-ref code {
+  font-family: var(--font-mono);
+  color: var(--ink);
+}
+@media (max-width: 520px) {
+  .unavail {
+    padding: 18px 16px 22px;
+  }
+  .unavail .unavail-actions .btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+}
+@media print {
+  .unavail-bar {
+    background: #fff;
+    border-bottom: 2px solid #000;
+  }
+  .unavail-bar a {
+    color: #000;
+  }
+  .unavail .unavail-actions {
+    display: none;
+  }
+}

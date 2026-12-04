@@ -1,6 +1,6 @@
 /* /checkout/:orderId: the bank's hosted payment page, played by the payment-gateway simulator.
 
-   Deliberately not the portal: no site chrome, a different look, and a banner saying it is a simulator. The buttons call the demo
+   Deliberately not the portal: no site chrome, a different look, and a label saying it is a simulator. The buttons call the demo
    endpoint that stands in for "the candidate pays (or fails to pay) at the bank"; the portal learns the result the way it would in
    production, from the bank's callback and its own status check, and the fee page polls until it does. */
 import { useState } from 'react';
@@ -8,9 +8,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ApiError, api, fmtInr } from '../../lib/api';
 import { fmtStamp } from '../../lib/format';
 import { useApi, useDocTitle } from '../../lib/hooks';
-import { Icon } from '../../ui/Icon';
 import { BOARD } from '../../ui/shell';
-import { ServerError } from './kit';
+import { ServerError, refNo } from './kit';
 import './checkout.css';
 
 interface Order {
@@ -36,6 +35,13 @@ const WHAT: Record<string, { item: string; back: string }> = {
   objection: { item: 'Answer-key objection fee', back: '/portal/answer-key' },
 };
 
+const STATE_WORDS: Record<string, string> = {
+  CAPTURED: 'This order has been paid',
+  PENDING: 'This order is being processed',
+  FAILED: 'This payment failed',
+  EXPIRED: 'This order has expired',
+};
+
 export default function Checkout() {
   useDocTitle('Bank payment page (simulator)');
   const { orderId = '' } = useParams();
@@ -59,9 +65,13 @@ export default function Checkout() {
       await api(`/api/v1/demo/pay/${encodeURIComponent(orderId)}`, { method: 'POST', body: { outcome }, anonymous: true });
       back(outcome);
     } catch (e) {
-      // the bank already holds a payment for this order: that is "paid", not a failure
-      if (e instanceof ApiError && e.code === 'ORDER_ALREADY_CAPTURED') back('success');
-      else {
+      if (e instanceof ApiError && e.code === 'ORDER_ALREADY_CAPTURED') {
+        // the bank already holds a payment for this order: that is "paid", not a failure
+        back('success');
+      } else if (e instanceof ApiError && e.code === 'ORDER_NOT_PAYABLE') {
+        // the order is no longer open (failed, expired or being processed): show what it is now instead of an error
+        void order.reload();
+      } else {
         setError(e);
         void order.reload();
       }
@@ -73,24 +83,10 @@ export default function Checkout() {
   const open = o?.status === 'CREATED';
   return (
     <div className="bank">
-      <div className="bank-sim" role="note">
-        <Icon name="info" size={16} />
-        <span>
-          <b>Bank payment page (simulator).</b> No real money moves. In a live system this page belongs to the candidate’s bank, not to the Board.
-        </span>
-      </div>
       <header className="bank-top">
         <div className="in">
-          <span className="logo" aria-hidden="true">
-            <Icon name="landmark" size={22} />
-          </span>
-          <div>
-            <b>Secure payment</b>
-            <small>Hosted by the payment gateway</small>
-          </div>
-          <span className="lock">
-            <Icon name="lock" size={15} /> Encrypted session
-          </span>
+          <h1>Bank payment page (simulator)</h1>
+          <p>No real money moves. In a live system this page belongs to the candidate’s bank, not to the Board.</p>
         </div>
       </header>
 
@@ -103,7 +99,7 @@ export default function Checkout() {
 
         {order.error && !o ? (
           <section className="bank-card" aria-labelledby="bk-err">
-            <h1 id="bk-err">We could not open this order</h1>
+            <h2 id="bk-err">We could not open this order</h2>
             <ServerError error={order.error} title="The bank could not find this order" onRetry={() => void order.reload()} />
             <p>
               <Link to={what.back}>Return to the portal</Link>
@@ -114,7 +110,7 @@ export default function Checkout() {
         {o ? (
           <div className="bank-grid">
             <section className="bank-card sum" aria-labelledby="bk-sum">
-              <h1 id="bk-sum">Order summary</h1>
+              <h2 id="bk-sum">Order summary</h2>
               <dl>
                 <div>
                   <dt>Merchant</dt>
@@ -126,14 +122,8 @@ export default function Checkout() {
                 </div>
                 <div>
                   <dt>Order ID</dt>
-                  <dd className="mono">{o.orderId}</dd>
+                  <dd className="mono">{refNo(o.orderId)}</dd>
                 </div>
-                {o.receipt ? (
-                  <div>
-                    <dt>Merchant reference</dt>
-                    <dd className="mono">{o.receipt}</dd>
-                  </div>
-                ) : null}
                 {o.createdAt ? (
                   <div>
                     <dt>Order created</dt>
@@ -151,16 +141,11 @@ export default function Checkout() {
               <h2 id="bk-pay">Pay with</h2>
               {!open ? (
                 <div className="bank-state" role="status">
-                  <Icon name={o.status === 'CAPTURED' ? 'check-circle' : 'alert-circle'} size={22} />
-                  <div>
-                    <b>
-                      {o.status === 'CAPTURED' ? 'This order has been paid' : o.status === 'PENDING' ? 'This order is being processed' : o.status === 'FAILED' ? 'This payment failed' : o.status === 'EXPIRED' ? 'This order has expired' : `This order is ${o.status.toLowerCase()}`}
-                    </b>
-                    <p>No further payment is possible on it. Return to the portal: it shows the outcome as soon as the bank has confirmed it to the Board.</p>
-                    <button type="button" className="bank-btn pri" onClick={() => back(o.status === 'CAPTURED' ? 'success' : o.status === 'FAILED' ? 'fail' : 'cancel')}>
-                      Return to the portal
-                    </button>
-                  </div>
+                  <b>{STATE_WORDS[o.status] ?? `This order is ${o.status.toLowerCase()}`}</b>
+                  <p>No further payment is possible on it. Return to the portal: it shows the outcome as soon as the bank has confirmed it to the Board.</p>
+                  <button type="button" className="bank-btn pri" onClick={() => back(o.status === 'CAPTURED' ? 'success' : o.status === 'FAILED' ? 'fail' : 'cancel')}>
+                    Return to the portal
+                  </button>
                 </div>
               ) : (
                 <>
@@ -235,7 +220,7 @@ export default function Checkout() {
           </div>
         ) : null}
       </main>
-      <footer className="bank-foot">Payment gateway simulator · every order here is for a fictional examination · order {orderId}</footer>
+      <footer className="bank-foot">Payment gateway simulator. Every order here is for a fictional examination.</footer>
     </div>
   );
 }

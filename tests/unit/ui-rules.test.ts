@@ -60,17 +60,14 @@ describe('plain-language names', () => {
 });
 
 describe('design rules', () => {
-  const allowedMotion = new Set(['spin', 'ticker']);
-  const interactionMotion: Record<string, string[]> = {
-    'web/src/pages/public/verify.css': ['verify-sweep', 'verify-draw', 'verify-capture'],
-    'web/src/pages/results/reveal.css': ['rv-spin'],
-  };
+  // The only motion in the web app is the loading spinner: no sweeps, ticks, reveals, pulses or tickers.
+  const allowedMotion = new Set(['spin']);
 
-  it('limits animations to loading, verification, result transitions and the notice ticker', () => {
+  it('limits animation to the loading spinner', () => {
     const bad: string[] = [];
     for (const f of files.filter((x) => x.endsWith('.css'))) {
       for (const m of read(f).matchAll(/@keyframes\s+([\w-]+)/g)) {
-        if (!allowedMotion.has(m[1]!) && !interactionMotion[rel(f)]?.includes(m[1]!)) bad.push(`${rel(f)}: @keyframes ${m[1]}`);
+        if (!allowedMotion.has(m[1]!)) bad.push(`${rel(f)}: @keyframes ${m[1]}`);
       }
     }
     expect(bad).toEqual([]);

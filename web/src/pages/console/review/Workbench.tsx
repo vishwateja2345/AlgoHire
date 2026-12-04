@@ -5,10 +5,10 @@ import { fmtCount } from '../../../lib/format';
 import { useQuery } from '../../../lib/hooks';
 import { useSession } from '../../../lib/session';
 import { useToast } from '../../../lib/toast';
-import { Alert, Btn, Empty, Field } from '../../../ui/comp';
-import { Icon } from '../../../ui/Icon';
+import { Btn, Empty, Field } from '../../../ui/comp';
 import { Consequences, useConfirmed } from '../kit';
-import { RuleLine, Stamp, noteExamNow, useExamNow } from '../deskkit/kit';
+import { Stamp, noteExamNow, useExamNow } from '../deskkit/kit';
+import { Callout as Alert, Note } from './calm';
 import { AnswerGrid } from './AnswerGrid';
 import type { GridHandle } from './AnswerGrid';
 import { QueueList } from './QueueList';
@@ -236,7 +236,7 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
               ) : (
                 'There was no machine reading to compare with.'
               ),
-              'The sheet becomes READ (read by a person) and goes to scoring like any other reading.',
+              'The sheet is marked as read (by a person) and goes to scoring like any other reading.',
               'A transcription cannot be edited afterwards.',
             ]}
           />
@@ -304,11 +304,11 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
   return (
     <div className="wb" ref={root} tabIndex={-1} onKeyDown={onRootKey}>
       <div className="wb-top">
-        <RuleLine icon="scale">
+        <Note>
           <b>Scoring does not wait for these sheets</b> unless the result must include them: the finality check lists every unresolved sheet, and the final normalisation and publication stay blocked until the queue is clear.
-        </RuleLine>
+        </Note>
         <p className="wb-tp" aria-live="polite">
-          <Icon name="check-circle" size={15} /> Resolved this session <b>{fmtCount(tp.count)}</b>
+          Dealt with this session: <b>{fmtCount(tp.count)}</b>
           {perHour !== null ? <span> · about {fmtCount(perHour)} an hour</span> : null}
         </p>
       </div>
@@ -331,7 +331,7 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
 
         <section className="wb-work" aria-label="Open item">
           {!item ? (
-            <Empty icon="inbox" title={items && items.length === 0 ? 'Nothing to review' : 'Choose an item'}>
+            <Empty title={items && items.length === 0 ? 'Nothing to review' : 'Choose an item'}>
               {items && items.length === 0 ? 'Every sheet that needed a person has been dealt with. Scoring and the finality check will see it within seconds.' : 'Pick a sheet from the queue, or press N for the next one.'}
             </Empty>
           ) : (
@@ -339,7 +339,7 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
               <header className="wb-itemhead">
                 <div className="wb-ih-main">
                   <code className="roll">{item.rollNo}</code>
-                  <span className={`wb-tag ${KIND_META[item.kind].tone}`}>{KIND_META[item.kind].label}</span>
+                  <span className="muted small">{KIND_META[item.kind].label}</span>
                   {position ? (
                     <span className="muted small">
                       {position} of {fmtCount(shown.length)}
@@ -347,10 +347,10 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
                   ) : null}
                 </div>
                 <div className="wb-ih-nav">
-                  <Btn size="sm" variant="ghost" icon="arrow-left" onClick={() => step(-1)} disabled={position <= 1} aria-label="Previous item (P)" title="Previous (P)">
+                  <Btn size="sm" variant="ghost" onClick={() => step(-1)} disabled={position <= 1} aria-label="Previous item (P)" title="Previous (P)">
                     <span className="hide-sm">Previous</span> <kbd>P</kbd>
                   </Btn>
-                  <Btn size="sm" variant="ghost" iconRight="arrow-right" onClick={() => step(1)} disabled={!position || position >= shown.length} aria-label="Next item (N)" title="Next (N)">
+                  <Btn size="sm" variant="ghost" onClick={() => step(1)} disabled={!position || position >= shown.length} aria-label="Next item (N)" title="Next (N)">
                     <span className="hide-sm">Next</span> <kbd>N</kbd>
                   </Btn>
                 </div>
@@ -362,15 +362,15 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
               {mode === 'UNRESOLVED' ? (
                 lease.status === 'mine' ? (
                   <p className="wb-lease" aria-live="polite">
-                    <Icon name="lock" size={14} /> Yours for {leftSecs >= 60 ? `${Math.floor(leftSecs / 60)} min ${leftSecs % 60} s` : `${leftSecs} s`}. Working on it extends the claim.
+                    Held for you for {leftSecs >= 60 ? `${Math.floor(leftSecs / 60)} min ${leftSecs % 60} s` : `${leftSecs} s`}. Working on it extends the time.
                   </p>
                 ) : lease.status === 'claiming' ? (
-                  <p className="wb-lease">Claiming this item…</p>
+                  <p className="wb-lease">Holding this item for you…</p>
                 ) : null
               ) : null}
               {gone ? (
                 <Alert tone="warn" title="This item is no longer in the queue">
-                  {lease.message ?? 'Somebody resolved it, or it cleared by itself.'} Your entries here were not sent.{' '}
+                  {lease.message ?? 'Somebody dealt with it, or it cleared by itself.'} Your entries here were not sent.{' '}
                   <button type="button" className="linkbtn" onClick={() => step(1)}>
                     Go to the next item
                   </button>
@@ -378,7 +378,7 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
               ) : null}
               {lease.status === 'other' ? <ClaimBanner item={{ ...item, claimedBy: lease.by ?? item.claimedBy, claimedByName: item.claimedByName }} mine={false} until={lease.until ?? item.claimExpiresAt} me={me} /> : null}
               {lease.status === 'error' ? (
-                <Alert tone="warn" title="Could not claim this item">
+                <Alert tone="warn" title="Could not hold this item for you">
                   {lease.message} You can still look; deciding may be refused if someone else holds it.
                 </Alert>
               ) : null}
@@ -387,16 +387,17 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
                 <div className="wb-imgcol">
                   <SheetViewer
                     key={`${item.id}-a`}
-                    title={item.kind === 'CONFLICTING_UPLOAD' ? 'First image (working)' : item.kind === 'CORRUPT' ? 'Quarantined upload' : 'Scanned sheet'}
+                    title={item.kind === 'CONFLICTING_UPLOAD' ? 'First image (in use)' : item.kind === 'CORRUPT' ? 'Damaged file' : 'Scanned sheet'}
                     path={imagePath}
                     filename={`sheet-${item.rollNo}.png`}
                     focus={focus}
-                    hint={item.kind === 'UNREADABLE' ? 'The outline follows the question you are on.' : undefined}
+                    initialZoom={item.kind === 'UNREADABLE' ? 1 : undefined}
+                    hint={item.kind === 'UNREADABLE' ? 'The outline follows the question you are on. Fit shows the whole sheet.' : undefined}
                   />
                 </div>
                 <div className="wb-side">
                   {mode === 'RESOLVED' ? (
-                    <Resolution item={item} />
+                    <Resolution item={item} me={me} />
                   ) : item.kind === 'UNREADABLE' ? (
                     <>
                       <AnswerGrid
@@ -446,7 +447,7 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
                           <input value={d.note} onChange={(e) => edit((x) => (x.note = e.target.value))} maxLength={500} disabled={!editable} />
                         </Field>
                         <div className="row">
-                          <Btn icon="check" onClick={() => void submit()} disabled={!editable || !complete || (needShift && !d.shift)} busy={busy}>
+                          <Btn onClick={() => void submit()} disabled={!editable || !complete || (needShift && !d.shift)} busy={busy}>
                             Submit transcription <kbd>Enter</kbd>
                           </Btn>
                           {!complete ? (
@@ -455,7 +456,7 @@ export function Workbench({ examId, counts, onChanged }: { examId: string; count
                             </span>
                           ) : null}
                         </div>
-                        <p className="wb-note">Submitting marks the sheet READ by a person and sends the answers to scoring exactly like a machine reading. A double mark counts as blank.</p>
+                        <p className="wb-note">Submitting marks the sheet as read by a person and sends the answers to scoring exactly like a machine reading. A double mark counts as blank.</p>
                       </div>
                     </>
                   ) : (

@@ -5,6 +5,9 @@ export type ComponentKind = 'service' | 'worker' | 'simulator';
 export interface ProbeRow {
   name: string;
   ok: boolean;
+  readiness?: 'ready' | 'not-ready' | 'unknown';
+  /** A combined process can serve requests and consume its worker queues at the same address. */
+  hostedBy?: string;
   /** probe round trip in ms */
   ms: number;
   role?: string;
@@ -48,6 +51,12 @@ export interface ClockResp {
   examId: string;
   offsetMs: number;
   now: string;
+}
+
+/** recent history of the backlog and of messages sent and handled per minute, oldest first (broker samples) */
+export interface ThroughputResp {
+  stepSeconds: number;
+  samples: Array<{ t: number; waiting: number; sentPerMin: number; handledPerMin: number }>;
 }
 
 export interface InvCheck {

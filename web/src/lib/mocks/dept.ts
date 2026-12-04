@@ -2,8 +2,12 @@
    Departments dept-01..dept-40 exist; what they see follows the "Results gate" switch of the mock panel:
      announced (before the minute) -> nothing published, the selection list answers 403 NOT_PUBLISHED
      live, revision 1              -> one notification per department, delivered
-     live, revision 2 (correction) -> a second notification with changed selections; dept-01's endpoint was down for the first
-                                      2 min 35 s (delivered on attempt 4), dept-02's endpoint is still down (waiting, retrying)
+     live, revision 2 (correction) -> a second notification with changed selections
+   Delivery histories (both logins have a story; every other department simply receives each notification at once):
+     dept-01  its server was down from the first notification and came back after hours: seq 1 shows many attempts before it was
+              delivered, seq 2 follows at once (the notifications go out in order). Caught up.
+     dept-02  its server is still down: seq 1 keeps failing on the retry schedule (5 s, 30 s, 2 min, 10 min, 1 h, then every 6 h),
+              seq 2 waits behind it. Saving an address through the endpoint form delivers both at once, in order.
    The department list (GET .../departments) belongs to the results desk's mock (console-b.ts). This file is registered before it
    so a department's delivery history matches the feed it sits next to.
    The feed is signed for real (HMAC-SHA256 over timestamp + "." + rawBody) so the in-browser verifier can check it. */
@@ -131,6 +135,17 @@ const endpoints = new Map<string, { url: string; at: number }>();
 /** seconds after the first attempt at which attempts 1, 2, 3... are made: 5 s, 30 s, 2 min, 10 min, 1 h, then every 6 h */
 const ATTEMPT_AT = [0, 5, 35, 155, 755, 4355, 25_955, 47_555, 69_155, 90_755, 112_355, 133_955, 155_555, 177_155, 198_755, 220_355, 241_955, 259_200];
 
+/** `?deptdead=1` shows a notification the platform has given up on (72 hours of failures), which the canned timeline is too short to reach by itself */
+const GAVE_UP = new URLSearchParams(location.search).has('deptdead');
+
+/** When dept-01's server came back: its latest scheduled retry of the first notification that is at least a few minutes old. Null while that notification is too fresh to have failed. */
+function recoveredAt(): number | null {
+  if (scn.results === 'announced') return null;
+  const first = createdAt(1);
+  const horizon = mockNow() - 3 * MIN;
+  return ATTEMPT_AT.map((t) => first + t * 1000).filter((t) => t > first && t <= horizon).at(-1) ?? null;
+}
+
 interface Delivery {
   seq: number;
   revision: number;
@@ -146,18 +161,34 @@ interface Delivery {
 
 function deliveryOf(n: number, rev: number): Delivery {
   const created = createdAt(rev);
-  const age = Math.max(0, (mockNow() - created) / 1000);
+  const now = mockNow();
   const base = { seq: rev, revision: rev, eventId: uuidFrom(`dept-event:${n}:${rev}`), firstDueAt: iso(created) };
-  const delivered = (attempts: number, afterS: number): Delivery => ({ ...base, state: 'DELIVERED', attempts, nextAttemptAt: null, lastStatus: 200, lastError: null, deliveredAt: iso(created + afterS * 1000) });
-  if (rev === 2 && n === 1) return age >= 155 ? delivered(4, 155) : { ...base, state: 'PENDING', attempts: ATTEMPT_AT.filter((t) => t <= age).length, nextAttemptAt: iso(created + (ATTEMPT_AT.find((t) => t > age) ?? 155) * 1000), lastStatus: 503, lastError: 'HTTP 503', deliveredAt: null };
-  if (rev === 2 && n === 2) {
-    const fixed = endpoints.get(deptIdOf(n));
-    if (fixed) return delivered(ATTEMPT_AT.filter((t) => t <= (fixed.at - created) / 1000).length + 1, Math.max(0, (fixed.at - created) / 1000) + 1);
-    const made = ATTEMPT_AT.filter((t) => t <= age).length;
-    const next = ATTEMPT_AT.find((t) => t > age);
-    return { ...base, state: next === undefined ? 'DEAD' : 'PENDING', attempts: made, nextAttemptAt: next === undefined ? null : iso(created + next * 1000), lastStatus: 503, lastError: 'HTTP 503', deliveredAt: null };
+  const delivered = (attempts: number, at: number): Delivery =>
+    at <= now
+      ? { ...base, state: 'DELIVERED', attempts, nextAttemptAt: null, lastStatus: 200, lastError: null, deliveredAt: iso(at) }
+      : { ...base, state: 'PENDING', attempts: 0, nextAttemptAt: iso(created), lastStatus: null, lastError: null, deliveredAt: null };
+  const normal = (): Delivery => delivered(1, created + 1000);
+
+  // dept-01: the server was down from the first notification and came back after about a day; whatever was waiting was delivered in order, then it kept up
+  if (n === 1) {
+    const back = recoveredAt();
+    if (back === null) return normal();
+    return rev === 1 ? delivered(ATTEMPT_AT.filter((t) => created + t * 1000 <= back).length, back) : delivered(1, Math.max(created, back) + 1000);
   }
-  return age >= 1 ? delivered(1, 1) : { ...base, state: 'PENDING', attempts: 0, nextAttemptAt: iso(created), lastStatus: null, lastError: null, deliveredAt: null };
+
+  // dept-02: the server has been down since the first notification. Until the department saves a working address, seq 1 keeps failing on the retry schedule and seq 2 waits behind it
+  if (n === 2) {
+    const first = createdAt(1);
+    const fixedAt = endpoints.get(deptIdOf(n))?.at ?? null;
+    if (fixedAt !== null && fixedAt <= created) return normal();
+    if (fixedAt !== null) return delivered(rev === 1 ? ATTEMPT_AT.filter((t) => first + t * 1000 <= fixedAt).length + 1 : 1, fixedAt + rev * 1000);
+    if (rev !== 1) return { ...base, state: 'PENDING', attempts: 0, nextAttemptAt: iso(created), lastStatus: null, lastError: null, deliveredAt: null };
+    const age = Math.max(0, (now - created) / 1000) + (GAVE_UP ? 72 * 3600 : 0);
+    const made = ATTEMPT_AT.filter((t) => t <= age).length;
+    if (age >= ATTEMPT_AT[ATTEMPT_AT.length - 1]!) return { ...base, state: 'DEAD', attempts: ATTEMPT_AT.length, nextAttemptAt: null, lastStatus: 503, lastError: 'HTTP 503', deliveredAt: null };
+    return { ...base, state: 'PENDING', attempts: made, nextAttemptAt: iso(created + ATTEMPT_AT[made]! * 1000), lastStatus: made ? 503 : null, lastError: made ? 'HTTP 503' : null, deliveredAt: null };
+  }
+  return normal();
 }
 
 /* ------------------------------------------------------------------ routes */
@@ -254,14 +285,19 @@ reg('PUT', '/api/v1/departments/me/webhook', ['department'], (c) => {
   const b = c.body as { examId?: string; url?: string };
   const id = c.session?.deptId;
   if (!id) throw err(403, 'FORBIDDEN', 'this account has no department');
+  // the same rules as the departments service (url.ts, demo mode)
+  const invalid = (m: string): never => {
+    throw err(400, 'INVALID_WEBHOOK_URL', m);
+  };
   let u: URL;
   try {
     u = new URL(String(b.url ?? ''));
   } catch {
-    throw bad('webhook url is not a valid URL');
+    return invalid('webhook url is not a valid URL');
   }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw bad('webhook url must be http(s)');
-  if (u.username || u.password) throw bad('webhook url must not contain credentials');
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') invalid('webhook url must be http(s)');
+  if (u.username || u.password) invalid('webhook url must not contain credentials');
+  if (u.hostname === 'metadata.google.internal' || /^169\.254\./.test(u.hostname)) invalid('webhook url points at a link-local / metadata address');
   endpoints.set(id, { url: u.toString(), at: mockNow() });
   return { deptId: id, examId: b.examId ?? examId(), webhookUrl: u.toString() };
 });

@@ -1,33 +1,35 @@
 /* Candidate portal: pieces shared by every page of /portal/* (see kit.tsx). Page-specific styles live next to each page. */
 
-/* status tags: the words are the signal, the colour only agrees with them */
+/* status tags: the words are the signal. Neutral by default; amber and red only for a real problem or a deadline; saffron only for "you are here" */
 .ptag {
   display: inline-block;
   font-size: 0.72rem;
   line-height: 1.25;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
   padding: 4px 9px 3px;
   border-radius: 2px;
   overflow-wrap: anywhere;
 }
 .ptag.done {
-  background: var(--green-100);
-  color: var(--green-700);
+  background: var(--bg-strip);
+  color: var(--navy-900);
 }
 .ptag.doing {
-  background: var(--blue-100);
-  color: var(--navy-700);
+  background: transparent;
+  color: var(--navy-800);
+  box-shadow: inset 0 0 0 1px var(--navy-700);
 }
 .ptag.todo {
-  background: var(--bg-strip);
+  background: transparent;
   color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .ptag.wait {
   background: transparent;
   color: var(--ink-3);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line-2);
 }
 .ptag.now {
   background: var(--sun-500);
@@ -47,6 +49,32 @@
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   font-size: 0.95em;
+}
+
+/* a plain notice: white, thin grey rule; amber or red only when something is really wrong or due */
+.pp-note {
+  padding: 12px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  font-size: 0.94rem;
+}
+.pp-note .t {
+  display: block;
+  color: var(--navy-900);
+  margin-bottom: 2px;
+}
+.pp-note p {
+  margin: 0 0 6px;
+}
+.pp-note p:last-child {
+  margin-bottom: 0;
+}
+.pp-note.warn {
+  border-color: var(--sun-600);
+}
+.pp-note.bad {
+  border-color: var(--red-600);
 }
 
 /* server errors, verbatim */
@@ -71,7 +99,7 @@
 
 /* GOV.UK error summary */
 .pp-errsum {
-  border: 4px solid var(--red-600);
+  border: 3px solid var(--red-600);
   background: var(--paper);
   padding: 14px 18px 12px;
   border-radius: var(--r-1);
@@ -123,24 +151,15 @@
 
 /* the confirmation panel: the thing that is true now, and its reference, in one block (GOV.UK confirmation pattern) */
 .pp-confirm {
-  display: flex;
-  gap: 16px;
-  align-items: flex-start;
-  background: var(--green-100);
-  border: 1px solid #a9d9ba;
-  border-left: 6px solid var(--green-600);
+  background: var(--paper);
+  border: 1px solid var(--navy-700);
   border-radius: var(--r-1);
   padding: 18px 20px;
-}
-.pp-confirm > svg {
-  flex: none;
-  color: var(--green-700);
-  margin-top: 2px;
 }
 .pp-confirm h2 {
   margin: 0 0 2px;
   font-size: 1.25rem;
-  color: var(--green-700);
+  color: var(--navy-900);
 }
 .pp-confirm p {
   margin: 0 0 4px;
@@ -150,47 +169,13 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   line-height: 1.15;
-  color: var(--green-700);
+  color: var(--navy-900);
   margin: 2px 0 6px;
 }
 @media (max-width: 560px) {
   .pp-confirm {
     padding: 14px;
   }
-}
-
-/* a strip of labelled facts (roll number, shift, amount ...) */
-.pp-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  margin: 0;
-  background: var(--paper);
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  overflow: hidden;
-}
-.pp-facts > div {
-  padding: 10px 14px 11px;
-  border-right: 1px solid var(--line-2);
-  border-bottom: 1px solid var(--line-2);
-  margin: 0 -1px -1px 0;
-  min-width: 0;
-}
-.pp-facts dt {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-.pp-facts dd {
-  margin: 2px 0 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-.pp-facts dd.big {
-  font-size: 1.25rem;
-  line-height: 1.2;
 }
 
 /* "Status / What this means / What you should do next": every status names its next step */
@@ -213,7 +198,7 @@
   color: var(--ink-3);
   font-weight: 700;
   padding: 9px 14px;
-  background: var(--blue-50);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
 }
 .pp-status tbody th,
@@ -273,66 +258,5 @@
     color: var(--ink-3);
     font-weight: 700;
     margin-bottom: 2px;
-  }
-}
-
-/* a printed document: double certificate rule, microprint along the edges, a faint emblem behind the text */
-.pp-doc {
-  position: relative;
-  background: var(--paper-warm);
-  border: 2px solid var(--navy-900);
-  padding: 20px 22px 18px;
-  color: var(--ink);
-  isolation: isolate;
-  -webkit-print-color-adjust: exact;
-  print-color-adjust: exact;
-}
-.pp-doc::before {
-  content: '';
-  position: absolute;
-  inset: 5px;
-  border: 1px solid var(--navy-700);
-  pointer-events: none;
-  z-index: 1;
-}
-.pp-micro {
-  position: absolute;
-  left: 6px;
-  right: 6px;
-  height: 5px;
-  overflow: hidden;
-  white-space: nowrap;
-  font-size: 4.6px;
-  line-height: 5px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--navy-700);
-  user-select: none;
-  z-index: 2;
-}
-.pp-micro.top {
-  top: 0;
-}
-.pp-micro.bottom {
-  bottom: 0;
-}
-.pp-watermark {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  opacity: 0.05;
-  pointer-events: none;
-  z-index: -1;
-  overflow: hidden;
-}
-@media (max-width: 560px) {
-  .pp-doc {
-    padding: 16px 14px 14px;
-  }
-}
-@media print {
-  .pp-doc {
-    padding: 14px 16px;
   }
 }

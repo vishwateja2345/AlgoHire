@@ -1,0 +1,207 @@
+/* Official documents of the candidate portal (fee receipt, application summary): white paper, thin dark rules, one typeface. */
+.odoc {
+  width: 100%;
+  max-width: 794px;
+  margin: 0 auto;
+  background: #fff;
+  color: #111;
+  border: 1px solid #222;
+  box-shadow: var(--shadow-1);
+  font-family: var(--font-sans);
+  font-size: 0.92rem;
+  line-height: 1.4;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.odoc h1,
+.odoc h2,
+.odoc h3 {
+  color: #111;
+}
+.odoc-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 20px 12px;
+  border-bottom: 2px solid #111;
+  color: #111;
+}
+.odoc-head .who {
+  min-width: 0;
+}
+.odoc-head .board {
+  margin: 0;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.odoc-head .exam {
+  margin: 2px 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+}
+.odoc-head .no {
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+.odoc-head .no .l,
+.odoc dt {
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #444;
+}
+.odoc-head .no b {
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+.odoc-title {
+  margin: 0;
+  padding: 8px 20px;
+  font-size: 0.9rem;
+  font-weight: 700;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  text-align: center;
+  border-bottom: 1px solid #111;
+}
+
+/* the labelled grid: rules come from a 1 px gap over a grey ground */
+.odoc-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  background: #8a8a8a;
+  border-bottom: 1px solid #8a8a8a;
+}
+.odoc-grid > div {
+  background: #fff;
+  padding: 7px 14px 8px;
+  min-width: 0;
+}
+.odoc-grid .s2 {
+  grid-column: span 2;
+}
+.odoc-grid .s3 {
+  grid-column: span 3;
+}
+.odoc-grid .s4 {
+  grid-column: span 4;
+}
+.odoc-grid dd {
+  margin: 1px 0 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.odoc-grid .mono dd {
+  font-family: var(--font-mono);
+  font-size: 0.86rem;
+  font-weight: 500;
+}
+.odoc-grid .big dd {
+  font-size: 1.2rem;
+  line-height: 1.25;
+}
+.odoc-grid.c3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.odoc-grid.c3 .s4 {
+  grid-column: span 3;
+}
+.odoc-grid ol {
+  margin: 2px 0 0;
+  padding-left: 18px;
+  font-weight: 600;
+}
+.odoc-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 176px;
+  border-bottom: 1px solid #8a8a8a;
+}
+.odoc-split .odoc-grid {
+  border-bottom: 0;
+  height: 100%;
+}
+.odoc-split .side {
+  margin: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-left: 1px solid #8a8a8a;
+  background: #fff;
+}
+.odoc-split .side figcaption {
+  font-size: 0.68rem;
+  line-height: 1.3;
+  text-align: center;
+  color: #444;
+}
+.odoc-split .pp-portrait {
+  border-color: #111;
+}
+.odoc-foot {
+  padding: 9px 20px 11px;
+  border-top: 1px solid #111;
+  font-size: 0.74rem;
+  color: #333;
+}
+.odoc-foot p {
+  margin: 0;
+}
+.odoc-foot p + p {
+  margin-top: 2px;
+}
+@media (max-width: 640px) {
+  .odoc-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .odoc-grid .s3,
+  .odoc-grid .s4,
+  .odoc-grid.c3 .s4 {
+    grid-column: span 2;
+  }
+  .odoc-grid.c3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .odoc-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .odoc-split .side {
+    border-left: 0;
+    border-top: 1px solid #8a8a8a;
+  }
+  .odoc-head {
+    padding: 12px 14px 10px;
+    flex-wrap: wrap;
+  }
+  .odoc-head .no {
+    margin-left: 0;
+    flex-direction: row;
+    gap: 8px;
+    align-items: baseline;
+    width: 100%;
+  }
+}
+@media print {
+  .odoc {
+    box-shadow: none;
+    border: 1px solid #000;
+    max-width: none;
+    break-inside: avoid;
+  }
+  .odoc-grid {
+    background: #777;
+  }
+}

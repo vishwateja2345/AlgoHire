@@ -4,15 +4,15 @@ import { Link } from 'react-router-dom';
 import { ApiError, api, fmtInr, serverNow } from '../../lib/api';
 import type { Exam } from '../../lib/exam';
 import { useExam, useExamPath } from '../../lib/exam';
-import { fmtCount, fmtDay, fmtEta, fmtHms, ordinal } from '../../lib/format';
+import { fmtDay, fmtEta, fmtHms, ordinal } from '../../lib/format';
 import { useResultsGate } from '../../lib/gate';
 import type { Gate } from '../../lib/gate';
 import { useDocTitle, usePoll } from '../../lib/hooks';
 import { districtName } from '../../lib/reference';
-import { Accordion, Alert, Badge, Btn, ErrorNote, Field, KV, LinkBtn, Meter, Panel } from '../../ui/comp';
-import { Icon } from '../../ui/Icon';
+import { searchItems } from '../../lib/search';
+import { Accordion, Alert, Btn, ErrorNote, Field, KV, LinkBtn, Panel } from '../../ui/comp';
 import { PageHead } from '../../ui/shell';
-import { ContactLines, Rich, fmtWhen, plain } from './infokit';
+import { ContactLines, Nothing, Rich, fmtWhen, plain, useHashScroll } from './infokit';
 import './info.css';
 
 /* ------------------------------------------------------------------ the public admit card status tool */
@@ -35,18 +35,19 @@ const DOB_RE = /^\d{4}-\d{2}-\d{2}$/;
 const todayIso = (): string => new Date(serverNow() + 5.5 * 3600_000).toISOString().slice(0, 10);
 
 /** What each status means and what to do next, in the three-column form of a status table. */
-const STATUS: Record<CardState, { tag: string; tone: 'ok' | 'warn' | 'info' | undefined; means: string; next: string }> = {
-  NOT_RELEASED: { tag: 'Not released', tone: undefined, means: 'Admit cards have not been released for this roll number yet, or the application was withdrawn.', next: 'Nothing to do yet. Cards are made after centres are allotted. Check again later.' },
-  QUEUED: { tag: 'Waiting to be generated', tone: 'info', means: 'Your card is in the queue of the background run, in a fixed order.', next: 'Nothing to do. The place in the queue and the time left are shown here and update by themselves.' },
-  GENERATING: { tag: 'Being generated', tone: 'info', means: 'The run has reached your card and it is being made now.', next: 'Wait a moment. This page checks again by itself.' },
-  READY: { tag: 'Ready', tone: 'ok', means: 'Your admit card is issued. It names your centre, shift and seat, and carries a QR code anyone can check.', next: 'Sign in to download it, and carry it to the centre.' },
-  REPLACED: { tag: 'Replaced', tone: 'warn', means: 'The card you had is no longer valid: your seat or centre changed, or you updated your photograph. A new card is being made.', next: 'Do not use the old card, printed or not. Check again for the new one.' },
+const STATUS: Record<CardState, { tag: string; means: string; next: string }> = {
+  NOT_RELEASED: { tag: 'Not released', means: 'Admit cards have not been released for this roll number yet, or the application was withdrawn.', next: 'Nothing to do yet. Cards are made after centres are allotted. Check again later.' },
+  QUEUED: { tag: 'Waiting to be generated', means: 'Your card is in the queue of the background run, in a fixed order.', next: 'Nothing to do. The place in the queue and the time left are shown here and update by themselves.' },
+  GENERATING: { tag: 'Being generated', means: 'The run has reached your card and it is being made now.', next: 'Wait a moment. This page checks again by itself.' },
+  READY: { tag: 'Ready', means: 'Your admit card is issued. It names your centre, shift and seat, and carries a QR code anyone can check.', next: 'Sign in to download it, and carry it to the centre.' },
+  REPLACED: { tag: 'Replaced', means: 'The card you had is no longer valid: your seat or centre changed, or you updated your photograph. A new card is being made.', next: 'Do not use the old card, printed or not. Check again for the new one.' },
 };
 
 const fmtShift = (s: NonNullable<CardStatus['shift']>): string => `${s.label}, ${s.date ? fmtDay(`${s.date}T00:00:00+05:30`) : ''}${s.startTime ? `, ${s.startTime}${s.endTime ? ` to ${s.endTime}` : ''} IST` : ''}`;
 
 function CardLookup() {
   const ex = useExamPath();
+  const { examId, loading: examLoading, error: examError, reload: reloadExam } = useExam();
   const [roll, setRoll] = useState('');
   const [dob, setDob] = useState('');
   const [errs, setErrs] = useState<{ roll?: string; dob?: string }>({});
@@ -110,7 +111,7 @@ function CardLookup() {
   const st = data ? STATUS[data.state] : null;
 
   return (
-    <Panel title="Where is my admit card?" icon="ticket">
+    <Panel title="Where is my admit card?">
       <p className="tool-lede">Enter your roll number and date of birth to see where your admit card is. No login is needed.</p>
       <form className="form" onSubmit={submit} noValidate>
         <div className="fgrid">
@@ -122,11 +123,14 @@ function CardLookup() {
           </Field>
         </div>
         <div className="row">
-          <Btn type="submit" busy={busy} icon="search">
+          <Btn type="submit" busy={busy || (!examId && examLoading)} disabled={!examId}>
             Check status
           </Btn>
-          <span className="muted small">The date of birth is sent in the body of the request, never in the page address.</span>
+          <span className="muted small">
+            {!examId && examLoading ? 'Loading the examination…' : 'Your date of birth is sent with the request and is never part of the page address.'}
+          </span>
         </div>
+        {!examId && examError ? <ErrorNote error={examError} title="The examination could not be loaded" onRetry={() => void reloadExam()} /> : null}
       </form>
 
       <div className="tool-out" aria-live="polite">
@@ -148,11 +152,7 @@ function CardLookup() {
         {down ? <ErrorNote error={problem} title="The status lookup is not answering" onRetry={asked ? () => void check(asked) : undefined} /> : null}
 
         {data && st ? (
-          <div className={`status-card ${data.state.toLowerCase()}`}>
-            <div className="status-head">
-              <Badge tone={st.tone}>{st.tag}</Badge>
-              {data.version ? <span className="muted small">Version {data.version}</span> : null}
-            </div>
+          <div className="status-card">
             {data.position && (data.state === 'QUEUED' || data.state === 'REPLACED') ? (
               <p className="status-big">
                 Your admit card is <b>{ordinal(data.position.ordinal)}</b> in the queue; {data.position.aheadOfYou > 0 ? <><b>{fmtEta(data.position.etaSeconds)}</b> to go.</> : 'it is being finished now.'}
@@ -164,14 +164,6 @@ function CardLookup() {
             ) : (
               <p className="status-big">{data.message ?? st.means}</p>
             )}
-            {data.position && data.position.runTotal > 0 ? (
-              <div className="queue-meter">
-                <Meter value={data.position.runDone / data.position.runTotal} label="Cards generated so far" />
-                <span className="muted small">
-                  {fmtCount(data.position.runDone)} of {fmtCount(data.position.runTotal)} cards generated · {fmtCount(data.position.aheadOfYou)} ahead of you
-                </span>
-              </div>
-            ) : null}
             {data.state === 'READY' && (data.centre || data.shift || data.seatNo) ? (
               <KV
                 table
@@ -179,37 +171,21 @@ function CardLookup() {
                   ['Centre', data.centre ? `${data.centre.name}, ${districtName(data.centre.district)}` : '—'],
                   ['Shift', data.shift ? fmtShift(data.shift) : '—'],
                   ['Seat', data.seatNo ?? '—'],
+                  ...(data.version ? ([['Card version', data.version]] as Array<[string, ReactNode]>) : []),
                   ['Arrangements', data.accommodations && (data.accommodations.groundFloor || data.accommodations.scribe) ? [data.accommodations.groundFloor ? 'Ground-floor seat' : '', data.accommodations.scribe ? 'Scribe' : ''].filter(Boolean).join(' and ') : 'None requested'],
                 ]}
               />
             ) : null}
-            <div className="table-wrap">
-              <table className="dt dense stat-table stackable">
-                <thead>
-                  <tr>
-                    <th scope="col">Your status</th>
-                    <th scope="col">What this means</th>
-                    <th scope="col">What to do next</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>
-                      <Badge tone={st.tone}>{st.tag}</Badge>
-                    </td>
-                    <td data-label="What this means">{data.state === 'REPLACED' && data.message ? data.message : st.means}</td>
-                    <td data-label="What to do next">{st.next}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
+            <p className="status-next">
+              <b>What to do next.</b> {st.next}
+            </p>
             <div className="row status-foot">
               {data.state === 'READY' ? (
-                <LinkBtn to="/portal/admit-card" iconRight="arrow-right">
+                <LinkBtn to="/portal/admit-card">
                   Sign in to download
                 </LinkBtn>
               ) : null}
-              <Btn variant="outline" size="sm" icon="refresh" busy={busy} onClick={() => asked && void check(asked)}>
+              <Btn variant="outline" size="sm" busy={busy} onClick={() => asked && void check(asked)}>
                 Check again
               </Btn>
               <span className="muted small">
@@ -224,45 +200,22 @@ function CardLookup() {
 }
 
 /* ------------------------------------------------------------------ the QR check */
-const VERIFY_ROWS: Array<{ tag: string; tone: 'ok' | 'warn' | 'bad' | undefined; means: string; next: string }> = [
-  { tag: 'Valid', tone: 'ok', means: 'The card is genuine and is the current version. The page shows the centre and shift it admits to.', next: 'Carry it. Admit the candidate if the printed card matches what the page shows.' },
-  { tag: 'Replaced', tone: 'warn', means: 'A newer version exists, because the seat or centre changed or the photograph was updated. This one is not valid any more.', next: 'Use the newer card from the candidate corner.' },
-  { tag: 'Withdrawn', tone: 'bad', means: 'The application was withdrawn, so the card is cancelled.', next: 'Do not admit. The candidate should call the helpline.' },
-  { tag: 'Not recognised', tone: undefined, means: 'The code was not recognised: it may be mistyped, cut off, or not from this portal.', next: 'Scan the QR again or paste the whole address. If it still fails, call the helpline.' },
+const VERIFY_ROWS: Array<{ tag: string; means: string; next: string }> = [
+  { tag: 'Valid', means: 'The card is genuine and is the current version. The page shows the centre and shift it admits to.', next: 'Carry it. Admit the candidate if the printed card matches what the page shows.' },
+  { tag: 'Replaced', means: 'A newer version exists, because the seat or centre changed or the photograph was updated. This one is not valid any more.', next: 'Use the newer card from the candidate corner.' },
+  { tag: 'Withdrawn', means: 'The application was withdrawn, so the card is cancelled.', next: 'Do not admit. The candidate should call the helpline.' },
+  { tag: 'Not recognised', means: 'The code was not recognised: it may be mistyped, cut off, or not from this portal.', next: 'Scan the QR again or paste the whole address. If it still fails, call the helpline.' },
 ];
 
 function VerifyCard() {
   return (
-    <Panel title="Check an admit card" icon="qr">
+    <Panel title="Check an admit card">
       <p className="tool-lede">
-        Anyone can check a card, with no login. Scan the QR code on it, or paste the code into the checker. The result shows where and when the card admits someone, and never a name, roll number or photograph.
+        Anyone can check a card, with no sign-in: scan the QR code on it, or paste its link or code. The result says where and when the card admits someone, and never shows a name, roll number or photograph.
       </p>
-      <LinkBtn to="/verify" variant="outline" iconRight="arrow-right">
+      <LinkBtn to="/verify" variant="outline">
         Open the admit card checker
       </LinkBtn>
-      <div className="table-wrap" style={{ marginTop: 14 }}>
-        <table className="dt dense stat-table stackable">
-          <caption className="sr-only">What each result of the admit card checker means</caption>
-          <thead>
-            <tr>
-              <th scope="col">The checker says</th>
-              <th scope="col">What this means</th>
-              <th scope="col">What to do next</th>
-            </tr>
-          </thead>
-          <tbody>
-            {VERIFY_ROWS.map((r) => (
-              <tr key={r.tag}>
-                <td>
-                  <Badge tone={r.tone}>{r.tag}</Badge>
-                </td>
-                <td data-label="What this means">{r.means}</td>
-                <td data-label="What to do next">{r.next}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </Panel>
   );
 }
@@ -308,7 +261,7 @@ function topics(exam: Exam | null, gate: Gate | undefined): Topic[] {
       title: 'Fee and payment',
       items: [
         { q: 'I was charged twice. What now?', a: [`The portal takes one fee of ${fee} per applicant. If the bank captures the payment twice anyway, the second amount is refunded automatically, once. Open [Fee and receipts](/portal/fee): you will see the charge and a refund line for the duplicate, so the net is one fee.`, 'A refund travels through the bank, which sets how long it takes. If the refund line is missing, call the helpline with your roll number and the payment reference.'] },
-        { q: 'The bank took the money but the portal says pending.', a: ['A payment stays pending until the bank confirms it. The portal asks the bank for the authoritative answer, and your application completes as soon as the bank confirms the amount. A timeout is never treated as a failure, and a callback alone is not trusted.', 'Do not pay again: while one payment is pending a second cannot be started. If the bank’s answers disagree, the payment is held for review by Finance instead of being guessed, and its status shows on your Fee page.'] },
+        { q: 'The bank took the money but the portal says pending.', a: ['A payment stays pending until the bank confirms it. The portal asks the bank directly, and your application completes as soon as the bank confirms the amount. A slow answer is never treated as a failure.', 'Do not pay again: while one payment is pending a second cannot be started. If the bank’s answers disagree, the payment is held for review by Finance instead of being guessed, and its status shows on your Fee page.'] },
         { q: 'Where is my receipt?', a: ['In [Fee and receipts](/portal/fee) in your candidate corner, where it can be printed. A receipt exists only for a payment the bank has confirmed.'] },
       ],
     },
@@ -333,9 +286,7 @@ function topics(exam: Exam | null, gate: Gate | undefined): Topic[] {
                 <tbody>
                   {(Object.keys(STATUS) as CardState[]).map((k) => (
                     <tr key={k}>
-                      <td>
-                        <Badge tone={STATUS[k].tone}>{STATUS[k].tag}</Badge>
-                      </td>
+                      <th scope="row">{STATUS[k].tag}</th>
                       <td data-label="What this means">{STATUS[k].means}</td>
                       <td data-label="What to do next">{STATUS[k].next}</td>
                     </tr>
@@ -347,7 +298,36 @@ function topics(exam: Exam | null, gate: Gate | undefined): Topic[] {
         },
         { q: 'My admit card shows as replaced or invalid.', a: ['A card is replaced when your seat or centre changes, for example when a centre cancels, or when you update your photograph. The new card is issued automatically and the old one, its QR code included, shows as invalid at once, even if you printed it. Use the newest card; its version number is printed on it.', 'Check any card with the [admit card checker](/verify). A replaced card must not be used.'] },
         { q: 'I changed my photograph. Which card do I use?', a: ['The new one. Only your card is made again, and it goes ahead of the bulk run. Until it is issued, the status above shows Replaced, with your place in the queue.'] },
-        { q: 'What does the QR check show?', a: ['Whether the card is valid, and the centre and shift it admits to. It never shows a name, roll number or photograph, so anyone can check a card without seeing anyone’s details.'] },
+        {
+          q: 'What does the admit card checker say, and what should I do?',
+          text: 'qr check valid replaced withdrawn not recognised what this means what to do next centre shift never shows a name roll number photograph',
+          a: (
+            <>
+              <p>The checker says whether the card is valid, and the centre and shift it admits to. It never shows a name, roll number or photograph, so anyone can check a card without seeing anyone’s details.</p>
+              <div className="table-wrap">
+                <table className="dt dense stat-table stackable">
+                  <caption className="sr-only">What each result of the admit card checker means</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">The checker says</th>
+                      <th scope="col">What this means</th>
+                      <th scope="col">What to do next</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {VERIFY_ROWS.map((r) => (
+                      <tr key={r.tag}>
+                        <th scope="row">{r.tag}</th>
+                        <td data-label="What this means">{r.means}</td>
+                        <td data-label="What to do next">{r.next}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ),
+        },
       ],
     },
     {
@@ -404,8 +384,8 @@ function topics(exam: Exam | null, gate: Gate | undefined): Topic[] {
       title: 'Privacy',
       items: [
         { q: 'Who can see my details?', a: ['You can. Nobody can see another candidate’s details, photograph or answer sheet. The helpdesk sees a timeline of your application with your name masked (for example V*** T***) and no date of birth, phone or email. A recruiting department sees the name, roll number, rank and normalised marks of candidates selected for its own posts, and nothing more.', 'The admit card checker shows no personal data at all.'] },
-        { q: 'Why do lookups ask for my date of birth?', a: ['A roll number alone does not prove it is you. The date of birth is checked against a keyed hash, and the lookup keeps no copy of it in clear. A wrong roll number and a wrong date of birth get the same answer, so the page cannot be used to find which roll numbers exist, and repeated wrong attempts lock that roll number for a while.'] },
-        { q: 'Does the lookup put my date of birth in the page address?', a: ['No. It is sent in the body of the request, so it does not end up in your browser history or in a server log.'] },
+        { q: 'Why do lookups ask for my date of birth?', a: ['A roll number alone does not prove it is you. The lookup does not keep your date of birth in readable form, only a one-way check value. A wrong roll number and a wrong date of birth get the same answer, so the page cannot be used to find which roll numbers exist, and repeated wrong attempts lock that roll number for a while.'] },
+        { q: 'Does the lookup put my date of birth in the page address?', a: ['No. It is sent with the request, not in the address, so it does not end up in your browser history or in server logs.'] },
       ],
     },
   ];
@@ -415,12 +395,13 @@ const textOf = (f: Faq): string => `${f.q} ${Array.isArray(f.a) ? (f.a as string
 
 export default function Help() {
   useDocTitle('Help');
+  useHashScroll();
   const { exam } = useExam();
   const { gate } = useResultsGate();
   const [q, setQ] = useState('');
   const all = useMemo(() => topics(exam, gate), [exam, gate]);
-  const term = q.trim().toLowerCase();
-  const shown = all.map((t) => ({ ...t, items: t.items.filter((f) => !term || textOf(f).includes(term)) })).filter((t) => t.items.length);
+  const term = q.trim();
+  const shown = all.map((t) => ({ ...t, items: searchItems(t.items, term, textOf) })).filter((t) => t.items.length);
   const hits = shown.reduce((n, t) => n + t.items.length, 0);
 
   return (
@@ -429,6 +410,7 @@ export default function Help() {
       <div className="wrap info-page help">
         <div className="main-sidebar">
           <div className="stack help-main">
+            <h2 className="sr-only">Two tools that need no sign-in</h2>
             <CardLookup />
             <VerifyCard />
 
@@ -437,27 +419,19 @@ export default function Help() {
                 <h2 id="faq-h">Frequently asked questions</h2>
                 <label className="reg-search">
                   <span className="sr-only">Search the questions</span>
-                  <Icon name="search" size={17} />
                   <input type="search" placeholder="Search the questions" value={q} onChange={(e) => setQ(e.target.value)} />
                 </label>
               </div>
-              <nav className="topic-chips" aria-label="Topics">
-                {all.map((t) => (
-                  <a key={t.id} href={`#faq-${t.id}`}>
-                    {t.title}
-                  </a>
-                ))}
-              </nav>
               <p className="muted small" role="status" aria-live="polite" style={{ margin: '0 0 8px' }}>
                 {term ? `${hits} ${hits === 1 ? 'question matches' : 'questions match'} “${q.trim()}”.` : ''}
               </p>
               {shown.length === 0 ? (
-                <Alert tone="info" title="Nothing matches that">
+                <Nothing title={`No question matches “${q.trim()}”`}>
                   Try one word, such as “refund” or “photo”, or call the helpline: the numbers are on this page.{' '}
                   <button type="button" className="linkbtn" onClick={() => setQ('')}>
                     Clear the search
                   </button>
-                </Alert>
+                </Nothing>
               ) : (
                 shown.map((t) => (
                   <section key={t.id} id={`faq-${t.id}`} className="faq-topic" aria-labelledby={`h-${t.id}`}>
@@ -483,14 +457,14 @@ export default function Help() {
           </div>
 
           <aside className="stack" aria-label="Contact and result day">
-            <Panel title="Contact the helpdesk" icon="headset" dense>
+            <Panel title="Contact the helpdesk" dense>
               <ContactLines compact />
               <p className="small" style={{ margin: '10px 0 0' }}>
-                Have ready your <b>roll number</b>; for a payment, the payment reference. With the roll number the helpdesk can read a timeline of your application in plain words; your name is masked on their screen.
+                Have your <b>roll number</b> ready, and for a payment the payment reference. The helpdesk reads a timeline of your application in plain words; your name is masked on their screen.
               </p>
             </Panel>
             <div id="result-day">
-              <Panel title="Result day checklist" icon="check-circle" dense className="checklist">
+              <Panel title="Result day checklist" dense className="checklist">
                 <p className="small" style={{ marginTop: 0 }}>
                   {gate?.state === 'ANNOUNCED' && gate.publishAt ? (
                     <>
@@ -505,15 +479,15 @@ export default function Help() {
                   )}
                 </p>
                 <h4>Get ready now</h4>
-                <ul className="check-list">
+                <ul className="plain-list small">
                   <li>Find your roll number: it is on your application receipt and your admit card.</li>
                   <li>Remember the date of birth you gave in your application. The lookup expects that one.</li>
                   <li>Result messages go to the mobile number in your application.</li>
                 </ul>
                 <h4>On the day</h4>
-                <ul className="check-list">
+                <ul className="plain-list small">
                   <li>
-                    Open the <Link to="/results">Results</Link> page a few minutes early. Its countdown follows the server’s clock, not your phone’s, and the page opens by itself at the minute. There is nothing to refresh.
+                    Check the publication time on the <Link to="/results">Results</Link> page. If you enter your details early, leave the page open to see your scorecard when it is published.
                   </li>
                   <li>If the page is slow, wait and do not refresh again and again. It keeps checking by itself, and if the connection drops it keeps what it has shown and says it is reconnecting.</li>
                   <li>Your result is the same whether you open it in the first second or an hour later. Nothing is lost by waiting.</li>

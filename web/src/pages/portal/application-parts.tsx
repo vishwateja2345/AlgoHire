@@ -3,9 +3,9 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { fmtBytes } from '../../lib/format';
 import { CATEGORIES, DISTRICTS, POSTS, WAIVER_CATEGORIES, districtName, postTitle } from '../../lib/reference';
-import { Alert, Btn } from '../../ui/comp';
+import { Btn } from '../../ui/comp';
 import { Icon } from '../../ui/Icon';
-import { Portrait } from './kit';
+import { Note, Portrait } from './kit';
 import { MAX_PHOTO_BYTES, MAX_POSTS, MIN_DOB, categoryLabel, normalizePhone, waiverLabel } from './application-model';
 import type { Draft } from './application-model';
 
@@ -39,11 +39,8 @@ export function FormField({ name, label, hint, error, required, children }: { na
       ) : null}
       {error ? (
         <span className="error" id={errId}>
-          <Icon name="alert-circle" size={14} />
-          <span>
-            <span className="sr-only">Error: </span>
-            {error}
-          </span>
+          <span className="sr-only">Error: </span>
+          {error}
         </span>
       ) : null}
       {children({ id, 'aria-describedby': [hintId, errId].filter(Boolean).join(' ') || undefined, 'aria-invalid': error ? true : undefined, 'data-field': name })}
@@ -89,11 +86,8 @@ export function CategorySection({ d, set, err, feeText, waiverCategories }: Sect
         <p className="hint">As per your government-issued category certificate.</p>
         {err.category ? (
           <p className="error" id="ap-cat-err">
-            <Icon name="alert-circle" size={14} />
-            <span>
-              <span className="sr-only">Error: </span>
-              {err.category}
-            </span>
+            <span className="sr-only">Error: </span>
+            {err.category}
           </p>
         ) : null}
         <div className="ap-choices">
@@ -134,9 +128,9 @@ export function CategorySection({ d, set, err, feeText, waiverCategories }: Sect
             <FormField name="certificateNo" label="Certificate number" hint="3 to 40 characters, as printed on the certificate." error={err.certificateNo} required>
               {(a) => <input {...a} type="text" autoComplete="off" value={d.certificateNo} onChange={(e) => set({ certificateNo: e.target.value })} />}
             </FormField>
-            <Alert tone="info" title="What happens to a claim">
+            <Note title="What happens to a claim">
               When you submit, a claim in a category the fee policy waives is applied automatically and your application is complete without any payment. The certificate number is kept on your application record. If the category is not waived, the fee stays due and the fee page says so.
-            </Alert>
+            </Note>
           </div>
         ) : null}
       </fieldset>
@@ -250,11 +244,8 @@ export function PostsSection({ d, set, err }: SectionProps) {
         <span className="hint">Choose up to {MAX_POSTS}. The order matters: your first choice is your most preferred post.</span>
         {err.posts ? (
           <span className="error" id={errId}>
-            <Icon name="alert-circle" size={14} />
-            <span>
-              <span className="sr-only">Error: </span>
-              {err.posts}
-            </span>
+            <span className="sr-only">Error: </span>
+            {err.posts}
           </span>
         ) : null}
       </div>
@@ -311,7 +302,6 @@ export function PostsSection({ d, set, err }: SectionProps) {
                 const on = at >= 0;
                 return (
                   <button key={p.id} type="button" className={`ap-post ${on ? 'on' : ''}`} aria-pressed={on} disabled={!on && picked.length >= MAX_POSTS} onClick={() => toggle(p.id)} aria-label={`${p.title}${on ? `, choice ${at + 1}, press to remove` : ', press to add'}`}>
-                    {on ? <Icon name="check" size={14} stroke={2.6} /> : <Icon name="plus" size={14} />}
                     Post {p.k}
                     {on ? <span className="n">#{at + 1}</span> : null}
                   </button>
@@ -436,11 +426,8 @@ export function PhotoSection({ url, loading, version, name, error, frozen, uploa
         <div className="how">
           {error ? (
             <p className="error" id="ap-photo-err">
-              <Icon name="alert-circle" size={14} />
-              <span>
-                <span className="sr-only">Error: </span>
-                {error}
-              </span>
+              <span className="sr-only">Error: </span>
+              {error}
             </p>
           ) : null}
           <h3>A good photograph</h3>
@@ -451,22 +438,21 @@ export function PhotoSection({ url, loading, version, name, error, frozen, uploa
             <li>This photograph is printed on your admit card; the invigilator compares it with your face.</li>
           </ul>
           {frozen ? (
-            <Alert tone="warn" title="Changing it replaces your admit card">
+            <Note tone="warn" title="Changing it replaces your admit card">
               If an admit card has already been made, a new photograph makes a new card. The old card, including its QR code, stops being valid at once.
-            </Alert>
+            </Note>
           ) : null}
           <div className="row ap-photo-actions">
             <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/*" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => void choose(e.target.files?.[0])} />
             <input ref={camRef} type="file" accept="image/*" capture="user" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={(e) => void choose(e.target.files?.[0])} />
-            <Btn variant="outline" icon="image" onClick={() => fileRef.current?.click()} busy={working}>
+            <Btn variant="outline" onClick={() => fileRef.current?.click()} busy={working}>
               {version || picked ? 'Choose a different file' : 'Choose a file'}
             </Btn>
-            <Btn variant="outline" icon="camera" className="ap-cam" onClick={() => camRef.current?.click()}>
+            <Btn variant="outline" className="ap-cam" onClick={() => camRef.current?.click()}>
               Take a photo
             </Btn>
             {picked ? (
               <Btn
-                icon="upload"
                 busy={uploading}
                 onClick={async () => {
                   await onUpload(picked.blob, picked.type);
@@ -484,8 +470,7 @@ export function PhotoSection({ url, loading, version, name, error, frozen, uploa
           {picked?.note ? <p className="ap-note">{picked.note}</p> : null}
           {problem ? (
             <p className="error" role="alert">
-              <Icon name="alert-circle" size={14} />
-              <span>{problem}</span>
+              {problem}
             </p>
           ) : null}
         </div>
@@ -509,11 +494,8 @@ export function DeclarationSection({ declared, setDeclared, err }: { declared: b
       <div className={`field ${err ? 'invalid' : ''}`}>
         {err ? (
           <span className="error" id="ap-decl-err">
-            <Icon name="alert-circle" size={14} />
-            <span>
-              <span className="sr-only">Error: </span>
-              {err}
-            </span>
+            <span className="sr-only">Error: </span>
+            {err}
           </span>
         ) : null}
         <label className="check">

@@ -4,13 +4,15 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
 import { asArray } from '../../lib/extract';
 import { useApi, useDocTitle } from '../../lib/hooks';
-import { ROLE_LABEL, homeFor } from '../../lib/reference';
+import { ROLE_LABEL, homeFor, landingFor } from '../../lib/reference';
+import { humanise } from '../../lib/labels';
 import { useSession } from '../../lib/session';
-import { Alert, Btn, Field, Tabs } from '../../ui/comp';
-import { Icon } from '../../ui/Icon';
+import { Alert, Btn, Field, Skeleton, Tabs } from '../../ui/comp';
+import { useAsk } from '../../ui/dialog';
 import { HELPLINE, PageHead } from '../../ui/shell';
-import { DEFAULT_DEMOS, safeNext } from './authkit';
+import { ROLE_NOTE, safeNext } from './authkit';
 import type { DemoAccount } from './authkit';
+import { useMediaQuery } from './infokit';
 import './auth.css';
 
 function errorText(e: unknown): string {
@@ -30,52 +32,101 @@ const GROUPS: Array<{ title: string; match: (a: DemoAccount) => boolean }> = [
 ];
 
 function DemoPanel({ onPick, busyEmail }: { onPick: (a: DemoAccount) => void; busyEmail: string | null }) {
-  const q = useApi<unknown>('/api/v1/auth/demo-accounts', { anonymous: true });
-  const list = useMemo(() => {
-    const got = asArray<DemoAccount>(q.data, 'accounts').filter((a) => a && typeof a.email === 'string' && typeof a.password === 'string');
-    return got.length ? got : DEFAULT_DEMOS;
-  }, [q.data]);
+  const cfg = useApi<{ demoMode?: boolean }>('/api/v1/config', { anonymous: true });
+  const active = cfg.data?.demoMode === true;
+  const q = useApi<unknown>(active ? '/api/v1/auth/demo-accounts' : null, { anonymous: true });
+  const wide = useMediaQuery('(min-width: 921px)');
+  const list = useMemo(() => asArray<DemoAccount>(q.data, 'accounts').filter((a) => a && typeof a.email === 'string' && typeof a.password === 'string'), [q.data]);
+  if (!active || (q.error instanceof ApiError && q.error.status === 404)) return null;
+
+  const intro = 'This is a demonstration: every account below is fictional and anyone may sign in with it. Each opens the desk of its role.';
+  const table =
+    q.error || (!q.loading && q.data && list.length === 0) ? (
+      <Alert tone="warn">
+        <p>Demonstration accounts are unavailable.</p>
+        <Btn size="sm" variant="outline" onClick={() => void q.reload()} busy={q.refreshing}>Try again</Btn>
+      </Alert>
+    ) : !q.data ? (
+      <div className="demo-wait">
+        <Skeleton lines={5} h={16} />
+      </div>
+    ) : (
+      <div className="table-wrap">
+        <table className="demo-table">
+          <caption className="sr-only">Demonstration accounts: role, email and password, and a button to sign in as that role</caption>
+          <thead>
+            <tr>
+              <th scope="col">Role</th>
+              <th scope="col">Email and password</th>
+              <th scope="col">
+                <span className="sr-only">Sign in</span>
+              </th>
+            </tr>
+          </thead>
+          {GROUPS.map((g) => {
+            const rows = list.filter(g.match);
+            return rows.length ? (
+              <tbody key={g.title}>
+                <tr className="grp">
+                  <th scope="colgroup" colSpan={3}>
+                    {g.title}
+                  </th>
+                </tr>
+                {rows.map((a) => {
+                  const label = ROLE_LABEL[a.role] ?? humanise(a.role);
+                  return (
+                    <tr key={a.email}>
+                      <th scope="row">
+                        <b>{label}</b>
+                        <span>{ROLE_NOTE[a.role] ?? a.note}</span>
+                      </th>
+                      <td className="cred">
+                        <code>{a.email}</code>
+                        <code>{a.password}</code>
+                      </td>
+                      <td className="act">
+                        <Btn size="sm" variant="outline" busy={busyEmail === a.email} disabled={!!busyEmail && busyEmail !== a.email} onClick={() => onPick(a)} aria-label={`Sign in as ${label}, ${a.email}`}>
+                          Sign in as
+                        </Btn>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            ) : null;
+          })}
+        </table>
+      </div>
+    );
+
+  // on a phone the long list stays folded away until it is wanted
   return (
     <aside className="auth-card demo" aria-labelledby="demo-h">
-      <header>
-        <h2 id="demo-h">
-          <Icon name="users" size={18} /> Demo logins
-        </h2>
-        <p>
-          This is a demonstration environment: every account below is fictional and anyone may sign in with it. Each opens the desk of its role.
-        </p>
-      </header>
-      {GROUPS.map((g) => {
-        const rows = list.filter(g.match);
-        return rows.length ? (
-          <section key={g.title} aria-label={g.title}>
-            <h3>{g.title}</h3>
-            <ul>
-              {rows.map((a) => (
-                <li key={a.email}>
-                  <div className="who">
-                    <b>{ROLE_LABEL[a.role] ?? a.role}</b>
-                    {a.note ? <span>{a.note}</span> : null}
-                    <code>
-                      {a.email} <span aria-hidden="true">/</span> {a.password}
-                    </code>
-                  </div>
-                  <Btn size="sm" variant="outline" busy={busyEmail === a.email} disabled={!!busyEmail && busyEmail !== a.email} onClick={() => onPick(a)} aria-label={`Sign in as ${ROLE_LABEL[a.role] ?? a.role}, ${a.email}`}>
-                    Sign in as
-                  </Btn>
-                </li>
-              ))}
-            </ul>
-          </section>
-        ) : null;
-      })}
+      {wide ? (
+        <>
+          <header>
+            <h2 id="demo-h">Demonstration accounts</h2>
+            <p>{intro}</p>
+          </header>
+          {table}
+        </>
+      ) : (
+        <details className="demo-fold">
+          <summary>
+            <h2 id="demo-h">Demonstration accounts</h2>
+          </summary>
+          <p>{intro}</p>
+          {table}
+        </details>
+      )}
     </aside>
   );
 }
 
 export default function Login() {
-  useDocTitle('Login');
+  useDocTitle('Sign in');
   const { login, session, expired, logout } = useSession();
+  const ask = useAsk();
   const nav = useNavigate();
   const [sp, setSp] = useSearchParams();
   const next = safeNext(sp.get('next'));
@@ -95,13 +146,24 @@ export default function Login() {
     else setBusy(true);
     try {
       const s = await login(em, pw);
-      nav(next ?? homeFor(s.role), { replace: true });
+      // a demonstration account is picked to see that role's own desk; a typed sign-in goes back to the page that asked for it
+      nav(demo ? homeFor(s.role) : landingFor(s.role, next), { replace: true });
     } catch (e) {
       setError(e);
     } finally {
       setBusy(false);
       setBusyEmail(null);
     }
+  };
+  const pickDemo = async (a: DemoAccount) => {
+    const label = ROLE_LABEL[a.role] ?? humanise(a.role);
+    const leaving = session ? ` You will be signed out of ${session.name ?? 'the current account'} (${ROLE_LABEL[session.role] ?? humanise(session.role)}).` : '';
+    const answer = await ask({
+      title: `Sign in as ${label}?`,
+      body: `This signs in the demonstration account ${a.email} and opens its page.${leaving}`,
+      confirmLabel: 'Sign in',
+    });
+    if (answer.ok) void enter(a.email, a.password, true);
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -116,7 +178,7 @@ export default function Login() {
 
   return (
     <>
-      <PageHead title="Login" crumbs={[{ label: 'Login' }]} lede="Candidates sign in to the application, fee, admit card and result pages. Officials sign in to their desk." />
+      <PageHead title="Sign in" crumbs={[{ label: 'Sign in' }]} />
       <div className="wrap auth-page">
         <div className="auth-grid">
           <section className="auth-card" aria-labelledby="login-h">
@@ -144,9 +206,9 @@ export default function Login() {
               ) : null}
               {session ? (
                 <Alert tone="info" title={`You are signed in as ${session.name ?? 'a user'}`}>
-                  <span>{ROLE_LABEL[session.role] ?? session.role}</span>
+                  <span>{ROLE_LABEL[session.role] ?? humanise(session.role)}</span>
                   <div className="row" style={{ marginTop: 8 }}>
-                    <Btn size="sm" onClick={() => nav(next ?? homeFor(session.role))}>
+                    <Btn size="sm" onClick={() => nav(landingFor(session.role, next))}>
                       Continue
                     </Btn>
                     <Btn size="sm" variant="outline" onClick={logout}>
@@ -176,8 +238,8 @@ export default function Login() {
                     {error instanceof ApiError && error.traceId ? <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem' }}>Reference {error.traceId}</span> : null}
                   </Alert>
                 ) : null}
-                <Btn type="submit" size="lg" block busy={busy} disabled={!email || !password} iconRight="arrow-right">
-                  Login
+                <Btn type="submit" size="lg" block busy={busy} disabled={!email || !password}>
+                  Sign in
                 </Btn>
               </form>
 
@@ -196,7 +258,7 @@ export default function Login() {
             </div>
           </section>
 
-          <DemoPanel busyEmail={busyEmail} onPick={(a) => void enter(a.email, a.password, true)} />
+          <DemoPanel busyEmail={busyEmail} onPick={(a) => void pickDemo(a)} />
         </div>
       </div>
     </>

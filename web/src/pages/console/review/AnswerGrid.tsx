@@ -96,11 +96,11 @@ export const AnswerGrid = forwardRef<GridHandle, {
         </span>
         <span className="grow" />
         {machine ? (
-          <Btn size="sm" variant="outline" icon="cpu" onClick={onAccept} disabled={disabled} title="Fill every empty cell with what the machine read; cells it was unsure of stay outlined until you check them">
+          <Btn size="sm" variant="outline" onClick={onAccept} disabled={disabled} title="Fill every empty cell with what the machine read; cells it was unsure of stay outlined until you check them">
             Accept machine reading
           </Btn>
         ) : null}
-        <Btn size="sm" variant="ghost" icon="undo" onClick={onClear} disabled={disabled || entered === 0}>
+        <Btn size="sm" variant="ghost" onClick={onClear} disabled={disabled || entered === 0}>
           Clear all
         </Btn>
       </div>

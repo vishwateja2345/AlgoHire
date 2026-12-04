@@ -16,6 +16,17 @@
   gap: 5px;
   align-items: center;
 }
+.ky-amber {
+  color: var(--amber-800);
+}
+.ky-status {
+  margin: 0;
+  font-size: 0.95rem;
+  color: var(--ink-2);
+}
+.ky-status b {
+  color: inherit;
+}
 
 /* ---------------------------------------------------------------- version detail */
 .ky-meta {
@@ -111,22 +122,24 @@ button.kg-cell {
   white-space: nowrap;
 }
 .kg-cell.k-multi {
-  background: var(--amber-100);
-  border-color: var(--sun-600);
+  background: var(--blue-50);
+  border-color: var(--navy-600);
 }
 .kg-cell.k-multi b {
   font-size: 0.72rem;
   letter-spacing: -0.02em;
-  color: var(--amber-800);
+  color: var(--navy-900);
 }
 .kg-cell.k-drop {
-  background: var(--red-100);
-  border-color: var(--red-600);
+  background: var(--bg-strip);
+  border: 1px dashed var(--ink-3);
 }
 .kg-cell.k-drop b {
   font-size: 0.56rem;
   letter-spacing: 0.04em;
-  color: var(--red-700);
+  font-weight: 600;
+  color: var(--ink-3);
+  text-decoration: line-through;
 }
 .kg-cell.k-changed {
   outline: 2px solid var(--navy-800);
@@ -150,12 +163,12 @@ button.kg-cell {
   border: 1px solid var(--line);
 }
 .kg-legend .sw.multi {
-  background: var(--amber-100);
-  border-color: var(--sun-600);
+  background: var(--blue-50);
+  border-color: var(--navy-600);
 }
 .kg-legend .sw.drop {
-  background: var(--red-100);
-  border-color: var(--red-600);
+  background: var(--bg-strip);
+  border: 1px dashed var(--ink-3);
 }
 .kg-legend .sw.chg {
   background: var(--paper);
@@ -196,11 +209,8 @@ button.kg-cell {
 }
 .ky-impact {
   margin-top: 10px;
-  padding: 9px 11px;
-  background: var(--blue-50);
-  border: 1px solid var(--blue-100);
-  border-left: 3px solid var(--navy-600);
-  border-radius: 0 var(--r-1) var(--r-1) 0;
+  padding: 9px 0 0;
+  border-top: 1px solid var(--line);
   font-size: 0.9rem;
 }
 .ky-impact p {
@@ -211,63 +221,20 @@ button.kg-cell {
 }
 
 /* ---------------------------------------------------------------- objections */
-.ky-heat {
-  display: grid;
-  gap: 10px;
-}
-.ky-strip {
-  display: grid;
-  grid-template-columns: 64px minmax(0, 1fr);
-  align-items: center;
-  row-gap: 1px;
-}
-.ky-strip-l {
-  font-size: 0.8rem;
-  font-weight: 700;
+.ky-refunds {
+  margin: 8px 0 0;
+  font-size: 0.9rem;
   color: var(--ink-2);
 }
-.ky-cells {
+.ky-decide {
   display: grid;
-  grid-template-columns: repeat(150, minmax(0, 1fr));
-  gap: 1px;
+  gap: 8px;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
 }
-.ky-cells button {
-  height: 24px;
-  min-width: 0;
-  padding: 0;
-  border: 0;
-  background: var(--blue-50);
-  cursor: pointer;
-}
-.ky-cells button.hot {
-  box-shadow: inset 0 -2px 0 rgba(127, 27, 43, 0.55);
-}
-.ky-cells button:hover,
-.ky-cells button:focus-visible {
-  outline: 2px solid var(--navy-900);
-  outline-offset: 1px;
-  position: relative;
-  z-index: 1;
-}
-.ky-ticks {
-  grid-column: 2;
-  position: relative;
-  height: 14px;
-  font-size: 0.66rem;
-  color: var(--ink-3);
-  font-variant-numeric: tabular-nums;
-}
-.ky-ticks span {
-  position: absolute;
-  top: 1px;
-  transform: translateX(-50%);
-}
-.ky-top {
-  margin: 8px 0 0;
-  padding-left: 1.2em;
-  display: grid;
-  gap: 2px;
-  font-size: 0.88rem;
+.ky-decide .dk-sub {
+  margin: 0;
 }
 .ky-trail {
   margin: 0;

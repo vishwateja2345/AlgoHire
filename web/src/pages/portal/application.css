@@ -1,4 +1,4 @@
-/* /portal/application */
+/* /portal/application: calm, white, navy. Saffron marks only the section you are in. Amber appears only in the last day of the window. */
 .appl .ap-body {
   display: flex;
   flex-direction: column;
@@ -13,10 +13,15 @@
   gap: 6px 28px;
   align-items: center;
   padding: 12px 16px;
-  background: var(--sun-50);
-  border: 1px solid var(--sun-100);
-  border-left: 4px solid var(--sun-500);
+  background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: var(--r-1);
+}
+.ap-deadline.urgent {
+  border-color: var(--sun-600);
+}
+.ap-deadline.urgent .pp-count {
+  color: var(--amber-800);
 }
 .ap-deadline .k {
   display: block;
@@ -57,7 +62,6 @@
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--r-2);
-  box-shadow: var(--shadow-1);
 }
 .ap-nav-toggle {
   display: none;
@@ -81,9 +85,6 @@
   font-size: 0.86rem;
   color: var(--ink-2);
 }
-.ap-nav .meter {
-  margin: 0 6px 10px;
-}
 .ap-nav ol {
   list-style: none;
   margin: 0;
@@ -91,10 +92,10 @@
 }
 .ap-nav li button {
   width: 100%;
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 3px 10px;
-  align-items: start;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
   text-align: left;
   font: inherit;
   color: var(--ink);
@@ -102,59 +103,33 @@
   border: 0;
   border-left: 3px solid transparent;
   border-radius: var(--r-1);
-  padding: 9px 8px;
+  padding: 9px 10px;
   cursor: pointer;
 }
 .ap-nav li button:hover {
-  background: var(--blue-50);
+  background: var(--bg);
 }
 .ap-nav li.here button {
-  background: var(--blue-100);
+  background: var(--bg);
   border-left-color: var(--sun-500);
 }
-.ap-nav .n {
-  grid-row: 1 / span 2;
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-size: 0.8rem;
-  font-weight: 700;
-  border: 2px solid var(--line);
-  color: var(--ink-2);
-  background: var(--paper);
-}
-.ap-nav li.here .n {
-  border-color: var(--navy-800);
-  background: var(--sun-500);
-  color: var(--navy-950);
-}
-.ap-nav .n:has(svg) {
-  background: var(--green-600);
-  border-color: var(--green-600);
-  color: #fff;
-}
-.ap-nav .t b {
-  display: block;
+.ap-nav li button b {
   font-size: 0.92rem;
   line-height: 1.25;
 }
-.ap-nav .t small {
-  display: block;
+.ap-nav li.here button b {
+  color: var(--navy-900);
+}
+.ap-nav li button small {
   color: var(--ink-3);
   font-size: 0.78rem;
   line-height: 1.3;
-}
-.ap-nav .ptag {
-  justify-self: start;
 }
 
 .ap-card {
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--r-2);
-  box-shadow: var(--shadow-1);
   padding: 20px 22px 18px;
   display: flex;
   flex-direction: column;
@@ -237,25 +212,26 @@
 }
 .ap-nested {
   margin-top: 12px;
-  padding: 4px 0 0 16px;
-  border-left: 3px solid var(--blue-100);
+  padding: 2px 0 0 16px;
+  border-left: 2px solid var(--line);
   display: flex;
   flex-direction: column;
   gap: 14px;
   max-width: 540px;
 }
 
+/* how it works: plain text under a plain rule */
 .ap-explain {
-  background: var(--blue-50);
-  border: 1px solid var(--blue-100);
-  border-left: 4px solid var(--navy-600);
+  border: 1px solid var(--line);
   border-radius: var(--r-1);
   padding: 12px 16px 6px;
   font-size: 0.92rem;
+  color: var(--ink-2);
 }
 .ap-explain h3 {
   font-size: 0.98rem;
   margin: 0 0 6px;
+  color: var(--navy-900);
 }
 .ap-explain ol,
 .ap-explain ul,
@@ -286,7 +262,7 @@
   justify-content: space-between;
   gap: 12px;
   padding: 9px 14px;
-  background: var(--blue-50);
+  background: var(--bg);
   border-bottom: 1px solid var(--line);
   font-size: 0.9rem;
 }
@@ -297,7 +273,7 @@
 }
 .ap-picked li {
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr) auto;
+  grid-template-columns: 26px minmax(0, 1fr) auto;
   gap: 10px;
   align-items: center;
   padding: 8px 12px;
@@ -307,15 +283,14 @@
   border-bottom: 0;
 }
 .ap-picked .rank {
-  width: 26px;
-  height: 26px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  background: var(--navy-800);
-  color: #fff;
-  font-size: 0.8rem;
+  font-size: 0.92rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--navy-800);
+  text-align: right;
+}
+.ap-picked .rank::after {
+  content: '.';
 }
 .ap-picked .t {
   font-weight: 600;
@@ -341,7 +316,7 @@
   cursor: pointer;
 }
 .ap-icon:hover:not(:disabled) {
-  background: var(--blue-50);
+  background: var(--bg);
   border-color: var(--line);
 }
 .ap-icon:disabled {
@@ -365,9 +340,6 @@
   flex-wrap: wrap;
   padding: 8px 12px;
   border-bottom: 1px solid var(--line-2);
-}
-.ap-depts li:nth-child(even) {
-  background: var(--blue-50);
 }
 .ap-depts li:last-child {
   border-bottom: 0;
@@ -395,7 +367,7 @@
   cursor: pointer;
 }
 .ap-post:hover:not(:disabled) {
-  background: var(--blue-50);
+  background: var(--bg);
 }
 .ap-post.on {
   background: var(--navy-800);
@@ -403,11 +375,10 @@
   border-color: var(--navy-800);
 }
 .ap-post .n {
-  font-size: 0.74rem;
-  background: var(--sun-500);
-  color: var(--navy-950);
-  border-radius: 99px;
-  padding: 0 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.55);
 }
 .ap-post:disabled {
   opacity: 0.45;
@@ -479,8 +450,9 @@
   margin: 10px 0 0;
   font-size: 0.86rem;
   color: var(--ink-2);
-  background: var(--sun-50);
-  border-left: 4px solid var(--sun-500);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
   padding: 8px 12px;
 }
 @media (max-width: 560px) {
@@ -602,54 +574,29 @@
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
-  justify-content: space-between;
 }
-
-/* the printable record */
-.ap-printdoc {
-  padding-top: 22px;
-}
-.ap-print-head {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  flex-wrap: wrap;
-  padding-bottom: 12px;
-  margin-bottom: 4px;
-  border-bottom: 2px solid var(--navy-800);
-}
-.ap-print-head .b {
-  margin: 0;
-  font-size: 0.74rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-.ap-print-head h2 {
-  margin: 0;
-  font-family: var(--font-serif);
-  font-size: 1.35rem;
-}
-.ap-print-head .r {
-  margin-left: auto;
+.ap-stack {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
+  gap: 16px;
 }
-.ap-print-head .r .k {
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-3);
+.btn.ap-withdraw {
+  --b-bg: transparent;
+  --b-fg: var(--red-700);
+  --b-bd: var(--red-600);
 }
-.ap-print-head .r b {
-  font-size: 1.15rem;
+.btn.ap-withdraw:hover:not(:disabled) {
+  --b-bg: var(--red-100);
+  --b-fg: var(--red-700);
+  --b-bd: var(--red-700);
 }
-.ap-print-foot {
-  margin: 10px 0 0;
+.ap-foot .ap-withdraw {
+  margin-left: auto;
+}
+@media (max-width: 560px) {
+  .ap-foot .ap-withdraw {
+    margin-left: 0;
+  }
 }
 
 @media (max-width: 1180px) {
@@ -681,13 +628,18 @@
   }
 }
 
+/* the printable record is the only thing on the printed page */
 @media print {
-  body:has(.ap-printdoc) .masthead,
-  body:has(.ap-printdoc) .pagehead {
+  body:has(.ap-doc) .masthead,
+  body:has(.ap-doc) .pagehead {
     display: none !important;
   }
-  .ap-printdoc {
-    margin: 0;
+  body:has(.ap-doc) .pshell-in {
+    display: block;
+  }
+  body:has(.ap-doc) .pshell {
+    padding: 0;
+    background: #fff;
   }
   .appl .ap-body {
     padding-top: 0;

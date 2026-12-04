@@ -2,25 +2,27 @@
 
    The status comes from the lookup read model (useMyCard); it is polled every 2.5 s while a card is queued, being made or being replaced,
    and every 10 s while one is ready, so a card the Board replaces turns into "replaced" and then into the new card without a reload.
-   The old card's QR is checked live against the public verify endpoint, so "the old card is no longer valid" is shown, not just stated. */
+   The old card's QR is checked live against the public verify endpoint, so "the old card is no longer valid" is shown, not just stated.
+   The card itself (admit-sheet.tsx) is the PDF, drawn zone for zone; this file is the calm page around it. */
 import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { apiBlob } from '../../lib/api';
 import { useExam, useExamPath } from '../../lib/exam';
-import { fmtCount, fmtDay, fmtEta, fmtHm, fmtHms, fmtStamp } from '../../lib/format';
+import { fmtCount, fmtEta, fmtHms, fmtStamp } from '../../lib/format';
 import { useApi, useDocTitle, useStored } from '../../lib/hooks';
 import { useMyApplication, useMyCard } from '../../lib/portal';
 import type { AppDoc, CardStatus } from '../../lib/portal';
 import { districtName } from '../../lib/reference';
 import { saveBlob } from '../../lib/download';
-import { Alert, Btn, CopyButton, ErrorNote, LinkBtn, Meter, SectionTitle, Skeleton, Spinner } from '../../ui/comp';
-import { Emblem, QR } from '../../ui/graphics';
-import { Icon } from '../../ui/Icon';
+import { Alert, Btn, CopyButton, ErrorNote, LinkBtn, Skeleton } from '../../ui/comp';
 import { BOARD, HELPLINE, PageHead } from '../../ui/shell';
-import { fmtDob } from './application-parts';
-import { buildIcs, instructions, mapsUrl, reasonText, tokenFromEtag, verifyUrl, versionsFromTimeline } from './admit-helpers';
+import { buildIcs, categoryText, fmtDate, fmtDay, mapsUrl, reasonText, timesOf, tokenFromEtag, verifyPage, verifyUrl, versionsFromTimeline } from './admit-helpers';
 import type { CardVersion, TimelineEntry } from './admit-helpers';
-import { HOURS, Live, Portrait, ServerError, StatusTable, StatusTag, fmtWhen, istMs, leftText, resolveShift, useExamClock, useMyPhoto } from './kit';
+import { CardQrButton } from './admit-qr';
+import { FitSheet, PrintCopy } from './admit-sheet';
+import type { SheetData } from './admit-sheet';
+import { HOURS, Live, ServerError, StatusTable, StatusTag, fmtWhen, istMs, resolveShift, useExamClock, useMyPhoto } from './kit';
 import './admit.css';
 
 interface Verify {
@@ -48,28 +50,33 @@ function useCardToken(card: CardStatus | undefined): { token: string | null; loa
   const version = card?.version;
   const given = card?.token;
   const path = card?.downloadUrl ?? ex('/cards/me/download');
-  const [s, set] = useState<{ token: string | null; loading: boolean; error: unknown }>({ token: null, loading: false, error: null });
+  const key = ready && path && !given ? `${path}#${version ?? ''}` : null;
+  const [s, set] = useState<{ key: string; token: string; error: null } | { key: string; token: null; error: unknown } | null>(null);
   const [again, setAgain] = useState(0);
   useEffect(() => {
-    if (!ready) {
-      set({ token: null, loading: false, error: null });
-      return;
-    }
-    if (given) {
-      set({ token: given, loading: false, error: null });
-      return;
-    }
-    if (!path) return;
-    let live = true;
-    set((x) => ({ ...x, token: null, loading: true, error: null }));
-    apiBlob(path)
-      .then((r) => live && set({ token: tokenFromEtag(r.headers?.get('etag')), loading: false, error: null }))
-      .catch((e) => live && set({ token: null, loading: false, error: e }));
-    return () => {
-      live = false;
-    };
-  }, [ready, version, given, path, again]);
-  return { ...s, retry: () => setAgain((n) => n + 1) };
+    if (!key || !path) return;
+    const controller = new AbortController();
+    apiBlob(path, { signal: controller.signal, headers: { 'Cache-Control': 'no-cache' } })
+      .then(({ headers }) => {
+        if (controller.signal.aborted) return;
+        const downloadedVersion = headers?.get('x-card-version');
+        const token = tokenFromEtag(headers?.get('etag'));
+        if (version !== undefined && downloadedVersion && Number(downloadedVersion) !== version) {
+          throw new Error('The admit card has changed. Check again for the latest version.');
+        }
+        if (!token) throw new Error('The download did not include a verification code.');
+        set({ key, token, error: null });
+      })
+      .catch((error) => { if (!controller.signal.aborted) set({ key, token: null, error }); });
+    return () => controller.abort();
+  }, [key, path, version, again]);
+  const current = s?.key === key ? s : null;
+  return {
+    token: ready ? given ?? current?.token ?? null : null,
+    loading: Boolean(key && !current),
+    error: current?.error ?? null,
+    retry: () => { set(null); setAgain((n) => n + 1); },
+  };
 }
 
 /** The last cards this tab saw, by version, so that a replaced card can still be checked (its token is not in the status any more). Kept per candidate and per tab only. */
@@ -102,22 +109,6 @@ function useRemembered(examId: string | undefined, roll: string | null | undefin
   return mem;
 }
 
-/** Cards generated per second, measured between polls when the service does not say. */
-function useObservedRate(done: number | undefined, at: number | null): number | null {
-  const prev = useRef<{ done: number; at: number } | null>(null);
-  const [rate, setRate] = useState<number | null>(null);
-  useEffect(() => {
-    if (done === undefined || at === null) return;
-    const p = prev.current;
-    if (p && at > p.at && done >= p.done) {
-      const r = ((done - p.done) / (at - p.at)) * 1000;
-      if (r > 0) setRate((old) => (old ? old * 0.6 + r * 0.4 : r));
-    }
-    prev.current = { done, at };
-  }, [done, at]);
-  return rate;
-}
-
 /* ------------------------------------------------------------------ page */
 export default function AdmitCard() {
   useDocTitle('Admit card');
@@ -130,9 +121,8 @@ export default function AdmitCard() {
   const head = (
     <PageHead
       title="Admit card"
-      icon="ticket"
       crumbs={[{ label: 'Candidate portal', to: '/portal' }, { label: 'Admit card' }]}
-      lede={exam ? `${exam.name}. Your admit card, its QR code and what to do on the day.` : undefined}
+      lede={exam?.name ? `Your admit card for the ${exam.name}.` : undefined}
     />
   );
 
@@ -159,6 +149,7 @@ export default function AdmitCard() {
     );
   }
 
+  const known = ['NOT_RELEASED', 'QUEUED', 'GENERATING', 'REPLACED', 'READY'].includes(s.state);
   return (
     <div className="admit-page">
       {head}
@@ -172,12 +163,16 @@ export default function AdmitCard() {
         {s.state === 'QUEUED' || s.state === 'GENERATING' ? <Making s={s} at={card.updatedAt} /> : null}
         {s.state === 'REPLACED' ? <Replaced s={s} versions={versions} mem={mem} /> : null}
         {s.state === 'READY' ? <Ready s={s} tok={tok} versions={versions} mem={mem} /> : null}
-        {!['NOT_RELEASED', 'QUEUED', 'GENERATING', 'REPLACED', 'READY'].includes(s.state) ? (
-          <Alert tone="warn" title={`Unexpected status: ${s.state}`}>
-            {s.message ?? 'The admit card service sent a status this page does not know. Call the helpline.'} {HELPLINE}
+        {!known ? (
+          <Alert tone="warn" title="We could not read the status of your admit card">
+            {s.message ?? 'Try again in a few minutes.'} If it stays like this, call the helpline on {HELPLINE} ({HOURS}).
           </Alert>
         ) : null}
-        <Help />
+        {s.state !== 'READY' ? (
+          <p className="muted small no-print">
+            Questions about your admit card? Call the helpline on <a href={`tel:${HELPLINE.replace(/-/g, '')}`}>{HELPLINE}</a> ({HOURS}).
+          </p>
+        ) : null}
       </div>
       <Live text={s.state === 'READY' ? `Your admit card, version ${s.version}, is ready.` : s.state === 'REPLACED' ? 'Your admit card was replaced. A new card is being generated.' : ''} />
     </div>
@@ -204,23 +199,12 @@ function NotReleased({ s, app }: { s: CardStatus; app?: AppDoc | null }) {
             means: closed
               ? 'Applications have closed. The Board issues admit cards after assigning seats.'
               : <>The Board assigns seats and issues admit cards after applications close{closes ? <> on <time dateTime={closes}>{fmtWhen(closes)}</time></> : null}.</>,
-            next: 'Check this page for updates. It will show your queue position when card generation starts.',
+            next: 'Check this page for updates. It will show your place in the queue when card generation starts.',
           };
   return (
     <>
       <StatusTable caption="Your admit card status" rows={[{ label: 'Your admit card', tag: what.tag, means: what.means, next: what.next }]} />
-      {!withdrawn ? (
-        <section className="ad-explain" aria-labelledby="ad-ex-h">
-          <h2 id="ad-ex-h">What your admit card will show</h2>
-          <ul>
-            <li>Your photograph, name, roll number and date of birth.</li>
-            <li>Your examination centre, its address, your shift, date and time, and your seat number.</li>
-            <li>Any arrangement you asked for: a ground-floor seat or a scribe.</li>
-            <li>A QR code that anyone, including the invigilator, can scan to check that the card is genuine and current.</li>
-          </ul>
-          <p className="muted small">If your seat or photograph changes after the card is made, a new card replaces it and the old one stops verifying at once.</p>
-        </section>
-      ) : null}
+      {!withdrawn ? <p className="muted">Your admit card will show your photograph, centre, shift, reporting time and seat, and a QR code that anyone can scan to check it. If your seat or photograph changes, a new card replaces it and the old one stops verifying.</p> : null}
     </>
   );
 }
@@ -228,11 +212,7 @@ function NotReleased({ s, app }: { s: CardStatus; app?: AppDoc | null }) {
 /* ------------------------------------------------------------------ queued / generating */
 function Making({ s, at }: { s: CardStatus; at: number | null }) {
   const p = s.position;
-  const rate = useObservedRate(p?.runDone, at);
-  const shownRate = p?.ratePerSec ?? rate;
   const finishing = s.state === 'GENERATING' && (p?.aheadOfYou ?? 1) === 0;
-  const total = p?.runTotal ?? 0;
-  const done = p?.runDone ?? 0;
   const spoken = p ? `${fmtCount(p.aheadOfYou)} ahead of you, ${fmtEta(p.etaSeconds)}` : 'Your admit card is being prepared';
   // announce at most every 15 seconds, so a screen reader is not interrupted by every poll
   const [announced, setAnnounced] = useState(spoken);
@@ -246,60 +226,24 @@ function Making({ s, at }: { s: CardStatus; at: number | null }) {
   }, [spoken]);
   return (
     <>
-      <section className="card accent sun ad-making" aria-labelledby="ad-mk-h">
-        <div className="in">
-          <h2 id="ad-mk-h">{finishing ? 'Your admit card is being finished' : 'Your admit card is being generated'}</h2>
-          {p ? (
-            <>
-              <p className="ad-ahead">
-                <b>{fmtCount(p.aheadOfYou)}</b> {p.aheadOfYou === 1 ? 'card is' : 'cards are'} ahead of yours
-              </p>
-              <p className="muted">
-                {finishing ? 'Yours is next: it should be ready within a few seconds.' : `About ${fmtEta(p.etaSeconds).replace(/^about /, '')} at the current speed.`} You do not need to wait here: this page switches to your card by itself.
-              </p>
-              <div className="ad-meter">
-                <Meter value={total ? done / total : 0} tone="sun" label="Cards generated in this run" />
-                <span className="muted small">
-                  {fmtCount(done)} of {fmtCount(total)} cards generated in this run
-                </span>
-              </div>
-              <dl className="pp-facts">
-                <div>
-                  <dt>Your place in the run</dt>
-                  <dd className="num">
-                    {fmtCount(p.ordinal)} of {fmtCount(total)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>Ahead of you</dt>
-                  <dd className="num">{fmtCount(p.aheadOfYou)}</dd>
-                </div>
-                <div>
-                  <dt>Speed</dt>
-                  <dd className="num">{shownRate ? `${fmtCount(shownRate)} cards a second` : 'measuring…'}</dd>
-                </div>
-                <div>
-                  <dt>Estimated wait</dt>
-                  <dd className="num">{fmtEta(p.etaSeconds)}</dd>
-                </div>
-              </dl>
-            </>
-          ) : (
-            <p>{s.message ?? 'Your admit card is waiting to be generated. This page updates by itself.'}</p>
-          )}
-          <p className="ad-checking">
-            <Spinner />
-            <span className="muted small">Checking every few seconds{at ? `. Last checked ${fmtHms(at)} IST` : ''}.</span>
+      <section className="ad-making" aria-labelledby="ad-mk-h">
+        <h2 id="ad-mk-h">{finishing ? 'Your admit card is being finished' : 'Your admit card is being generated'}</h2>
+        {p ? (
+          <p>
+            {finishing ? (
+              'Yours is next: it should be ready within a few seconds.'
+            ) : (
+              <>
+                {fmtCount(p.aheadOfYou)} {p.aheadOfYou === 1 ? 'card is' : 'cards are'} ahead of yours; {fmtEta(p.etaSeconds)} at the current speed.
+              </>
+            )}
           </p>
-        </div>
-      </section>
-      <section className="ad-explain" aria-labelledby="ad-mk-ex">
-        <h2 id="ad-mk-ex">While you wait</h2>
-        <ul>
-          <li>Cards are generated in roll-number order, so waiting is not a sign that anything is wrong.</li>
-          <li>If your photograph or seat changes after your card is queued or made, a replacement is generated at once, ahead of the queue, and the older card stops verifying.</li>
-          <li>You do not need to stay on this page: your card will be here when it is ready, and you can come back to download it at any time.</li>
-        </ul>
+        ) : (
+          <p>{s.message ?? 'Your admit card is waiting to be generated.'}</p>
+        )}
+        <p className="muted small">
+          You do not need to wait here: this page switches to your card by itself and checks again every few seconds{at ? ` (last checked ${fmtHms(at)} IST)` : ''}.
+        </p>
       </section>
       <Live text={announced} />
     </>
@@ -321,12 +265,11 @@ function Replaced({ s, versions, mem }: { s: CardStatus; versions: CardVersion[]
           It stopped being valid because {reasonText(reason)}. Its QR code now shows as not valid when anyone scans it.{' '}
           {cancelled ? 'No new card will be issued.' : 'A new card is being generated; this page switches to it by itself, and you will be told by SMS when it is ready.'}
         </p>
-        {s.message ? <p className="muted small">The service said: “{s.message}”</p> : null}
       </Alert>
 
       <section className="ad-replaced" aria-labelledby="ad-rp-h">
         <h2 id="ad-rp-h">The old card</h2>
-        <dl className="pp-facts">
+        <dl className="ad-kv">
           <div>
             <dt>Version</dt>
             <dd>{s.version ?? '—'}</dd>
@@ -337,7 +280,7 @@ function Replaced({ s, versions, mem }: { s: CardStatus; versions: CardVersion[]
           </div>
           <div>
             <dt>Seat</dt>
-            <dd className="num">{old?.seatNo ?? oldVersion?.seatNo ?? '—'}</dd>
+            <dd>{old?.seatNo ?? oldVersion?.seatNo ?? '—'}</dd>
           </div>
           <div>
             <dt>Replaced</dt>
@@ -346,23 +289,16 @@ function Replaced({ s, versions, mem }: { s: CardStatus; versions: CardVersion[]
           {old?.token ? (
             <div>
               <dt>Its QR code says</dt>
-              <dd>{chk.data ? <VerifyBadge v={chk.data} /> : <Spinner label="Checking" />}</dd>
+              <dd>{chk.data ? <VerifyBadge v={chk.data} /> : 'Checking…'}</dd>
             </div>
           ) : null}
         </dl>
       </section>
 
       {cancelled ? null : (
-        <section className="card ad-making" aria-labelledby="ad-new-h">
-          <div className="in">
-            <h2 id="ad-new-h">The new card is being generated</h2>
-            <p className="ad-checking">
-              <Spinner />
-              <span>
-                {p ? `${fmtCount(p.aheadOfYou)} ahead of you, ${fmtEta(p.etaSeconds)}.` : 'A replacement card goes ahead of the main queue, so this is usually quick.'} Checking every few seconds.
-              </span>
-            </p>
-          </div>
+        <section className="ad-making" aria-labelledby="ad-new-h">
+          <h2 id="ad-new-h">The new card is being generated</h2>
+          <p>{p ? `${fmtCount(p.aheadOfYou)} ahead of you, ${fmtEta(p.etaSeconds)}.` : 'A replacement card goes ahead of the main queue, so this is usually quick.'} This page checks again every few seconds.</p>
         </section>
       )}
     </>
@@ -389,14 +325,14 @@ function Ready({ s, tok, versions, mem }: { s: CardStatus; tok: ReturnType<typeo
   const shift = s.shift ? { ...s.shift, ...(resolveShift(exam, s.shift) ?? {}) } : undefined;
   const startMs = shift?.date && shift.startTime ? istMs(shift.date, shift.startTime) : null;
   const endMs = shift?.date && (shift.endTime || shift.startTime) ? istMs(shift.date, shift.endTime || shift.startTime) : null;
-  const report = startMs ? fmtHm(startMs - 60 * 60_000) : undefined;
-  const gates = startMs ? fmtHm(startMs - 15 * 60_000) : undefined;
-  const name = a?.profile?.name ?? '';
+  const times = timesOf({ startTime: shift?.startTime, endTime: shift?.endTime });
   const roll = a?.rollNo ?? '';
+  // the exam's title once: its name, with the year only when the name does not carry it; never the short code
+  const examLine = exam?.name ? (exam.year && !exam.name.includes(String(exam.year)) ? `${exam.name} ${exam.year}` : exam.name) : 'Examination';
   const url = tok.token ? verifyUrl(tok.token) : null;
   const centre = s.centre;
   const acc = s.accommodations;
-  const accText = [acc?.groundFloor ? 'Ground-floor seating' : null, acc?.scribe ? 'Scribe provided' : null].filter(Boolean).join(' + ') || 'None';
+  const accText = [acc?.groundFloor ? 'Ground-floor seating' : null, acc?.scribe ? 'Scribe provided' : null].filter(Boolean).join(', ') || 'None';
 
   const check = useApi<Verify>(tok.token ? `/api/v1/verify/${encodeURIComponent(tok.token)}` : null, { anonymous: true, pollMs: 15_000 });
 
@@ -426,195 +362,90 @@ function Ready({ s, tok, versions, mem }: { s: CardStatus; tok: ReturnType<typeo
       uid: `${roll || 'card'}-v${version}-${shift.date}`,
       startMs,
       endMs,
-      summary: `${exam?.shortName ?? 'Examination'}: ${shift.label}`,
+      summary: `${examLine}: ${shift.label}`,
       location: place,
-      description: `Roll number ${roll}. Seat ${s.seatNo ?? ''}. Reach the centre by ${report} IST (60 minutes before the start); entry closes at ${gates} IST. Bring your printed admit card and an original photo ID.`,
+      description: `Roll number ${roll}. Seat ${s.seatNo ?? ''}. Report by ${times.report ?? 'the reporting time'} IST; the gate closes at ${times.gate ?? 'the gate closing time'} IST. Bring your printed admit card and an original photo ID.`,
     });
     saveBlob(new Blob([ics], { type: 'text/calendar;charset=utf-8' }), `exam-${roll || 'admit-card'}.ics`);
   };
 
-  // the roll number tiled faintly behind the text, as on a security print
-  const wm = useMemo(() => {
-    const t = roll.replace(/[^A-Za-z0-9-]/g, '');
-    if (!t) return undefined;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="250" height="100"><text x="125" y="54" text-anchor="middle" transform="rotate(-18 125 50)" font-family="monospace" font-size="15" font-weight="700" letter-spacing="3" fill="#0d2144">${t}</text></svg>`;
-    return { backgroundImage: `url("data:image/svg+xml,${encodeURIComponent(svg)}")` };
-  }, [roll]);
-  const micro = `${BOARD} · ParikshaHub · `.repeat(14);
-  const title = exam?.name && exam.year && !exam.name.includes(String(exam.year)) ? `${exam.name} ${exam.year}` : (exam?.name ?? 'Examination');
+  const sheet: SheetData = {
+    board: BOARD,
+    examLine,
+    rollNo: roll,
+    name: a?.profile?.name ?? '',
+    dob: fmtDate(a?.profile?.dob),
+    category: categoryText(a?.profile?.category),
+    photoUrl: photo.url,
+    photoAlt: a?.profile?.name ? `Photograph of ${a.profile.name}` : 'Your photograph',
+    arrangements: accText,
+    dateText: shift?.date ? fmtDay(shift.date) : '',
+    shiftLabel: shift?.label ?? '',
+    seatNo: s.seatNo === undefined ? '' : String(s.seatNo),
+    times,
+    centre: { name: centre?.name ?? '', address: centre?.address ?? '', district: centre?.district ? districtName(centre.district) : '', code: centre?.id ?? '' },
+    qrUrl: url,
+    token: tok.token,
+    verifyPage: verifyPage(),
+    version,
+    issued: fmtStamp(s.issuedAt),
+    help: { phone: HELPLINE, hours: HOURS },
+  };
 
   return (
     <>
       {version > 1 ? <Reissued s={s} prev={prev} cur={cur} prevCheck={prevCheck.data} /> : null}
 
       <div className="ad-tools no-print" role="group" aria-label="Admit card actions">
-        <Btn icon="download" busy={busy === 'pdf'} onClick={() => void download()}>
+        <Btn busy={busy === 'pdf'} onClick={() => void download()}>
           Download PDF
         </Btn>
-        <Btn variant="outline" icon="print" onClick={() => window.print()}>
+        <Btn variant="outline" onClick={() => window.print()}>
           Print
         </Btn>
-        <Btn variant="outline" icon="calendar" onClick={calendar} disabled={startMs === null}>
+        {tok.token ? <CardQrButton key={tok.token} token={tok.token} /> : null}
+        <Btn variant="outline" onClick={calendar} disabled={startMs === null}>
           Add to calendar
         </Btn>
         <a className="btn outline" href={mapsUrl({ name: centre?.name, address: centre?.address, district: centre?.district })} target="_blank" rel="noopener noreferrer">
-          <Icon name="map-pin" size={17} />
           Open centre in maps
         </a>
       </div>
       {err ? <ServerError error={err} title="The PDF could not be downloaded" onRetry={() => void download()} /> : null}
-      <ShiftIn startMs={startMs} />
-      <article className="doc pp-doc admit-doc" aria-labelledby="ad-doc-h">
-        <div className="pp-micro top" aria-hidden="true">
-          {micro}
-        </div>
-        <div className="ad-watermark" aria-hidden="true" style={wm} />
-        <header className="ad-head">
-          <Emblem size={64} />
-          <div className="t">
-            <p className="b">{BOARD}</p>
-            <p className="x">{title}</p>
-          </div>
-          <div className="ver">
-            <span className="k">Card version</span>
-            <b>{version}</b>
-            <small>Issued {fmtStamp(s.issuedAt)}</small>
-          </div>
-        </header>
-        <h2 id="ad-doc-h" className="ad-title">
-          ADMIT CARD
-        </h2>
+      {tok.error && !tok.token ? <ServerError error={tok.error} title="The QR code could not be prepared" onRetry={tok.retry} /> : null}
+      <ShiftIn startMs={startMs} endMs={endMs} day={shift?.date ? fmtDay(shift.date) : ''} times={times} />
 
-        <div className="ad-main">
-          <div className="ad-id">
-            <dl className="ad-cand">
-              <div>
-                <dt>Roll number</dt>
-                <dd className="roll mono">{roll || '—'}</dd>
-              </div>
-              <div>
-                <dt>Candidate’s name</dt>
-                <dd className="nm">{name || '—'}</dd>
-              </div>
-              <div>
-                <dt>Date of birth</dt>
-                <dd>{a?.profile?.dob ? fmtDob(a.profile.dob) : '—'}</dd>
-              </div>
-            </dl>
+      <FitSheet d={sheet} />
+      <PrintCopy d={sheet} />
 
-            <h3>Examination centre</h3>
-            <p className="ad-centre">
-              <b>{centre?.name ?? '—'}</b>
-              {centre?.address ? <span>{centre.address}</span> : null}
-              {centre?.district ? <span>District: {districtName(centre.district)}</span> : null}
-            </p>
-
-            <h3>Schedule and seat</h3>
-            <dl className="ad-sched">
-              <div>
-                <dt>Shift</dt>
-                <dd>{shift?.label ?? '—'}</dd>
-              </div>
-              <div>
-                <dt>Exam date</dt>
-                <dd>{shift?.date ? fmtDay(`${shift.date}T00:00:00+05:30`) : '—'}</dd>
-              </div>
-              <div>
-                <dt>Exam time</dt>
-                <dd>{shift?.startTime ? `${shift.startTime}${shift.endTime ? ` to ${shift.endTime}` : ''} IST` : '—'}</dd>
-              </div>
-              <div>
-                <dt>Report by</dt>
-                <dd>{report ? `${report} IST` : '—'}</dd>
-              </div>
-              <div>
-                <dt>Entry closes</dt>
-                <dd>{gates ? `${gates} IST` : '—'}</dd>
-              </div>
-              <div>
-                <dt>Seat number</dt>
-                <dd className="seat num">{s.seatNo ?? '—'}</dd>
-              </div>
-              <div className="wide">
-                <dt>Arrangements</dt>
-                <dd>{accText}</dd>
-              </div>
-            </dl>
-          </div>
-
-          <div className="ad-side">
-            <Portrait url={photo.url} name={name} size={118} loading={photo.loading} />
-            <figure className="ad-qr">
-              {tok.token ? (
-                <QR text={verifyUrl(tok.token)} size={132} label="QR code that verifies this admit card" />
-              ) : (
-                <div className="qr-wait" role="status">
-                  {tok.loading ? <Spinner label="Preparing QR code" /> : <span>QR code not available</span>}
-                </div>
-              )}
-              <figcaption>Scan to verify this admit card</figcaption>
-              {check.data ? (
-                <p className="ad-chk no-print">
-                  <VerifyBadge v={check.data} />
-                  <span className="muted small">checked {fmtHms(check.updatedAt ?? Date.now())} IST</span>
-                </p>
-              ) : null}
-              {url ? (
-                <Link className="ad-vlink no-print" to={`/v/${tok.token}`}>
-                  Check this card’s validity
-                </Link>
-              ) : null}
-            </figure>
-          </div>
-        </div>
-
-        {tok.error && !tok.token ? (
-          <div className="no-print">
-            <ServerError error={tok.error} title="The QR code could not be prepared" onRetry={tok.retry} />
-          </div>
-        ) : null}
-
-        <div className="ad-sign">
-          <div>
-            <span>Candidate’s signature</span>
-          </div>
-          <div>
-            <span>Invigilator’s signature</span>
-          </div>
-        </div>
-
-        <section className="ad-instr" aria-labelledby="ad-in-h">
-          <h3 id="ad-in-h">Instructions</h3>
-          <ol>
-            {instructions({ report, gates }).map((t) => (
-              <li key={t}>{t}</li>
-            ))}
-          </ol>
-        </section>
-
-        <footer className="ad-foot">
-          <span>
-            Version {version} · issued {fmtStamp(s.issuedAt)}
-          </span>
-          {url ? <span className="mono">{url}</span> : null}
-        </footer>
-        <div className="pp-micro bottom" aria-hidden="true">
-          {micro}
-        </div>
-      </article>
-
-      <div className="ad-urlbox no-print">
+      <section className="ad-sec no-print" aria-labelledby="ad-vf-h">
+        <h2 id="ad-vf-h">Checking this card</h2>
+        <p>
+          Anyone can check this card without signing in, by scanning the QR code or opening the address below. The check says whether the card is current; it never shows your name, roll number or photograph.
+          {check.data ? (
+            <>
+              {' '}
+              Right now it says: <VerifyBadge v={check.data} />
+            </>
+          ) : null}
+        </p>
         {url ? (
-          <>
-            <span className="muted small">If the QR code will not scan, anyone can open this address to check the card:</span>
-            <code className="mono">{url}</code>
+          <div className="ad-urlbox">
+            <code>{url}</code>
             <CopyButton text={url} label="Copy address" />
-          </>
+            <Link to={`/v/${tok.token}`}>Open the check</Link>
+          </div>
         ) : null}
-      </div>
+      </section>
 
       <Checklist roll={roll} />
-      <History versions={versions} version={version} />
+
+      {versions.length > 1 ? (
+        <details className="ad-more ad-sec no-print">
+          <summary>Earlier versions of this card</summary>
+          <VersionsTable versions={versions} version={version} />
+        </details>
+      ) : null}
     </>
   );
 }
@@ -634,20 +465,20 @@ function Reissued({ s, prev, cur, prevCheck }: { s: CardStatus; prev?: CardVersi
   const changed = rows.filter((r) => r.before !== r.after);
   return (
     <section className="ad-reissued no-print" aria-labelledby="ad-ri-h">
-      <Icon name="swap" size={22} />
-      <div>
-        <h2 id="ad-ri-h">This card replaces version {version - 1}</h2>
-        <p>
-          Version {version - 1} was replaced{prev?.replacedAt ? ` on ${fmtWhen(prev.replacedAt)}` : ''}
-          {reason ? ` because ${reasonText(reason)}` : ''}. <b>The old card is no longer valid</b>; use only this one.
-          {prevCheck ? (
-            <>
-              {' '}
-              The old card’s QR code now says: <VerifyBadge v={prevCheck} />.
-            </>
-          ) : null}
-        </p>
-        {rows.length ? (
+      <h2 id="ad-ri-h">This card replaces version {version - 1}</h2>
+      <p>
+        Version {version - 1} was replaced{prev?.replacedAt ? ` on ${fmtWhen(prev.replacedAt)}` : ''}
+        {reason ? ` because ${reasonText(reason)}` : ''}. <b>The old card is no longer valid</b>; use only this one.
+        {prevCheck ? (
+          <>
+            {' '}
+            The old card’s QR code now says: <VerifyBadge v={prevCheck} />.
+          </>
+        ) : null}
+      </p>
+      {rows.length ? (
+        <details>
+          <summary>What changed</summary>
           <div className="table-wrap">
             <table className="dt dense">
               <caption className="sr-only">What changed between version {version - 1} and version {version}</caption>
@@ -662,7 +493,7 @@ function Reissued({ s, prev, cur, prevCheck }: { s: CardStatus; prev?: CardVersi
                 {rows.map((r) => {
                   const diff = r.before !== r.after;
                   return (
-                    <tr key={r.k} className={diff ? 'hl' : ''}>
+                    <tr key={r.k}>
                       <th scope="row">{r.k}</th>
                       <td>{diff ? <del>{r.before}</del> : r.before}</td>
                       <td>{diff ? <ins>{r.after}</ins> : r.after}</td>
@@ -672,36 +503,39 @@ function Reissued({ s, prev, cur, prevCheck }: { s: CardStatus; prev?: CardVersi
               </tbody>
             </table>
           </div>
-        ) : null}
-        {rows.length && !changed.length ? <p className="muted small">Nothing in the table above changed{reason === 'PHOTO_UPDATED' ? ': the new card carries your new photograph' : ''}.</p> : null}
-      </div>
+          {!changed.length ? <p className="muted small">Nothing in the table changed{reason === 'PHOTO_UPDATED' ? ': the new card carries your new photograph' : ''}.</p> : null}
+        </details>
+      ) : null}
     </section>
   );
 }
 
-/** "Your shift starts Sat 12 Dec 2026, 14:30 IST, in 7 days 3 hours": on the examination's own clock. */
-function ShiftIn({ startMs }: { startMs: number | null }) {
+/** One short sentence about the day, in the right tense on the examination's own clock. */
+function ShiftIn({ startMs, endMs, day, times }: { startMs: number | null; endMs: number | null; day: string; times: ReturnType<typeof timesOf> }) {
   const clock = useExamClock();
   if (startMs === null) return null;
-  const left = startMs - clock;
-  return (
-    <p className="ad-until no-print muted small">
-      {left > 0 ? `Your shift starts ${fmtWhen(startMs)}, in ${leftText(left)}.` : `Your shift started ${fmtWhen(startMs)}.`}
-    </p>
-  );
+  const gateMs = times.gateLead !== null ? startMs - times.gateLead * 60_000 : null;
+  let line: ReactNode;
+  if (endMs !== null && endMs > startMs && clock >= endMs) line = <>Your shift was on {day}.</>;
+  else if (clock >= startMs) line = <>Your shift is under way.</>;
+  else if (gateMs !== null && clock >= gateMs) line = <>The gate has closed; your shift starts at {times.start} IST.</>;
+  else if (times.report && times.gate) {
+    line = (
+      <>
+        Report by <b>{times.report} IST</b> on {day}; the gate closes at <b>{times.gate} IST</b>.
+      </>
+    );
+  } else line = <>Your shift is on {day}.</>;
+  return <p className="ad-until no-print">{line}</p>;
 }
 
 /** The ticket's own checklist, from its instructions: things to do before the day, ticked on this device. */
 function Checklist({ roll }: { roll: string }) {
   const items = ['Print this admit card (or save the PDF and print it)', 'An original photo identity proof', 'A black or blue ball-point pen', 'I know the route to the centre and the time to report', 'I will leave mobile phones, smart watches and calculators behind'];
   const [done, setDone] = useStored<Record<string, boolean>>(`ph.checklist.${roll}`, {});
-  const n = items.filter((i) => done[i]).length;
   return (
-    <section className="ad-check no-print" aria-labelledby="ad-ck-h">
+    <section className="ad-sec ad-check no-print" aria-labelledby="ad-ck-h">
       <h2 id="ad-ck-h">Before you leave home</h2>
-      <p className="muted small">
-        {n} of {items.length} ticked. This list is kept on this device only.
-      </p>
       <ul>
         {items.map((i) => (
           <li key={i}>
@@ -717,13 +551,11 @@ function Checklist({ roll }: { roll: string }) {
 }
 
 /** Every version of the card, and what became of it. */
-function History({ versions, version }: { versions: CardVersion[]; version: number }) {
+function VersionsTable({ versions, version }: { versions: CardVersion[]; version: number }) {
   if (versions.length < 2) return null;
   return (
-    <section className="ad-hist no-print" aria-labelledby="ad-hi-h">
-      <SectionTitle id="ad-hi-h">Versions of this card</SectionTitle>
-      <div className="table-wrap">
-        <table className="dt ad-vtab">
+    <div className="table-wrap">
+      <table className="dt ad-vtab">
           <thead>
             <tr>
               <th scope="col">Version</th>
@@ -736,7 +568,7 @@ function History({ versions, version }: { versions: CardVersion[]; version: numb
             {[...versions].reverse().map((v) => {
               const live = v.version === version && !v.replacedAt;
               return (
-                <tr key={v.version} className={live ? 'hl' : ''}>
+                <tr key={v.version}>
                   <td className="num" data-label="Version">
                     {v.version}
                   </td>
@@ -763,22 +595,5 @@ function History({ versions, version }: { versions: CardVersion[]; version: numb
           </tbody>
         </table>
       </div>
-    </section>
-  );
-}
-
-function Help() {
-  return (
-    <aside className="ad-help no-print" aria-labelledby="ad-help-h">
-      <h2 id="ad-help-h">If something looks wrong</h2>
-      <ul>
-        <li>
-          The QR code does not verify, or a detail on the card is wrong: call the helpline on <a href={`tel:${HELPLINE.replace(/-/g, '')}`}>{HELPLINE}</a> ({HOURS}) with your roll number. Carry the card you have until it is sorted out.
-        </li>
-        <li>
-          Anyone can check a card without signing in on the <Link to="/verify">verification page</Link>. It shows the centre, shift and whether the card is still current; it never shows a name, roll number or photograph.
-        </li>
-      </ul>
-    </aside>
   );
 }

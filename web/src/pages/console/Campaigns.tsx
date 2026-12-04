@@ -1,17 +1,16 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { api, apiFull } from '../../lib/api';
+import { ApiError, api, apiFull } from '../../lib/api';
 import { useExamPath } from '../../lib/exam';
 import { asArray, num } from '../../lib/extract';
 import { fmtCount, fmtDur, fmtPct } from '../../lib/format';
 import { useApi, useDocTitle, useQuery } from '../../lib/hooks';
+import { alertLabel, humanise, serviceLabel } from '../../lib/labels';
 import { useToast } from '../../lib/toast';
-import { Alert, Btn, Empty, Field, KV, Meter, Panel, Timeline } from '../../ui/comp';
-import type { TimelineItem } from '../../ui/comp';
+import { Alert, Btn, Empty, Field, KV, Panel, Tabs } from '../../ui/comp';
 import { Dialog } from '../../ui/dialog';
-import { Icon } from '../../ui/Icon';
 import { ConsoleHead } from '../../ui/shell';
-import { ExamGate, AuditDrawer, Age, Consequences, DataTable, FilterField, KpiRow, PanelError, ResultNote, SegBar, ShortId, StatusTag, TableLegend, When, fmtLong, rupees, rupeesShort, useCan, useConfirmed, useCursorList } from './kit';
+import { ExamGate, AuditDrawer, Age, Consequences, DataTable, FilterField, KpiRow, PanelBoundary, PanelError, ResultNote, StatusTag, TableLegend, When, fmtLong, plainText, rupees, rupeesShort, useCan, useConfirmed, useCursorList } from './kit';
 import type { Col, KpiItem } from './kit';
 import './campaigns.css';
 
@@ -90,10 +89,10 @@ interface Alert_ {
 const KIND_WORD: Record<string, string> = { RESULT: 'Result', RESULT_REVISED: 'Revised result' };
 const PHASE: Record<Detail['phase'], { label: string; tone: 'ok' | 'warn' | 'bad' | 'info' }> = {
   COLLECTING: { label: 'Collecting results', tone: 'info' },
-  PLANNING: { label: 'Planning', tone: 'warn' },
-  SENDING: { label: 'Sending', tone: 'warn' },
-  COMPLETE: { label: 'Complete', tone: 'ok' },
-  WITHDRAWN: { label: 'Withdrawn', tone: 'bad' },
+  PLANNING: { label: 'Planning', tone: 'info' },
+  SENDING: { label: 'Sending', tone: 'info' },
+  COMPLETE: { label: 'Complete', tone: 'info' },
+  WITHDRAWN: { label: 'Withdrawn', tone: 'info' },
 };
 const CHANNEL_WORD: Record<string, string> = { SMS: 'SMS', WHATSAPP: 'WhatsApp', INAPP: 'In-app inbox' };
 const DELIVERY_WORD: Record<string, string> = { RESERVED: 'sending', SENT: 'awaiting receipt', UNKNOWN: 'outcome unclear', REJECTED: 'refused by vendor', DELIVERED: 'delivered', FAILED: 'failed', NO_RECEIPT: 'no receipt' };
@@ -129,10 +128,10 @@ function CampaignsDesk() {
     <div className="kit-page camp-page stack">
       <ConsoleHead
         title="Notification campaigns"
-        lede="Every notification is sent at most once on each channel. A candidate not reached on SMS is tried on WhatsApp, and last of all placed in the in-app inbox, which always succeeds. Nobody is told twice on the same channel."
+        lede="Each notification goes out at most once on each channel. Nobody is told twice on the same channel."
         actions={
           canRun ? (
-            <Btn icon="plus" onClick={() => setCreate(true)}>
+            <Btn onClick={() => setCreate(true)}>
               New campaign…
             </Btn>
           ) : null
@@ -144,27 +143,23 @@ function CampaignsDesk() {
         </ResultNote>
       ) : null}
 
-      <Ladder d={cur} />
-
-      <Panel title="Campaigns" icon="megaphone" dense actions={q.updatedAt ? <span className="kit-updated">{q.refreshing ? 'updating…' : 'updated just now'}</span> : null}>
+      <Panel title="Campaigns" dense actions={q.updatedAt ? <span className="kit-updated">{q.refreshing ? 'updating…' : 'updated just now'}</span> : null}>
         <CampaignList camps={camps} error={q.error} refreshing={q.refreshing} onRetry={() => void q.reload()} sel={sel} onSel={setSel} />
       </Panel>
 
       {cur ? (
-        <CampaignDetail
-          key={cur.id}
-          d={cur}
-          canRun={canRun}
-          onNote={setNote}
-          onChanged={() => void q.reload()}
-        />
+        <PanelBoundary what="The selected campaign">
+          <CampaignDetail key={cur.id} d={cur} canRun={canRun} onNote={setNote} onChanged={() => void q.reload()} />
+        </PanelBoundary>
       ) : camps && camps.length === 0 ? (
-        <Empty icon="megaphone" title="No campaign yet">
+        <Empty title="No campaign yet">
           A campaign appears when a result revision is staged and then published; it starts as soon as the revision goes live. {canRun ? 'You can also create one in advance with “New campaign”.' : ''}
         </Empty>
       ) : null}
 
-      <AlertsPanel />
+      <PanelBoundary what="Alerts">
+        <AlertsPanel />
+      </PanelBoundary>
       <NewCampaign open={create} onClose={() => setCreate(false)} existing={camps ?? []} onDone={(n) => { setNote(n); void q.reload(); }} />
     </div>
   );
@@ -175,41 +170,17 @@ function CampaignsDesk() {
 function Ladder({ d }: { d: Detail | null }) {
   const sms = d?.params.smsReceiptTimeoutSec ?? 120;
   const wa = d?.params.waReceiptTimeoutSec ?? 600;
-  const by = d?.reachedByChannel ?? {};
   return (
-    <Panel title="How a message reaches a candidate" icon="send" dense>
+    <Panel title="How a message reaches a candidate" dense>
       <ol className="camp-ladder">
         <li>
-          <span className="step">1</span>
-          <div>
-            <b>SMS</b>
-            <span className="muted small">sent once; 100 a second at most, and about 2% are dropped without a word</span>
-            {d ? <span className="reach">{fmtCount(by.SMS ?? 0)} reached</span> : null}
-          </div>
-        </li>
-        <li className="arrow" aria-hidden="true">
-          <Icon name="arrow-right" size={18} />
-          <span>no receipt in {fmtDur(sms)}</span>
+          <b>SMS</b>, once. The vendor takes at most 100 a second and silently drops about 2%.
         </li>
         <li>
-          <span className="step">2</span>
-          <div>
-            <b>WhatsApp</b>
-            <span className="muted small">sent once; more reliable, costs more, receipts arrive late</span>
-            {d ? <span className="reach">{fmtCount(by.WHATSAPP ?? 0)} reached</span> : null}
-          </div>
-        </li>
-        <li className="arrow" aria-hidden="true">
-          <Icon name="arrow-right" size={18} />
-          <span>no receipt in {fmtDur(wa)}</span>
+          No delivery receipt within {fmtDur(sms)}: <b>WhatsApp</b>, once. More reliable, costs more, receipts arrive late.
         </li>
         <li>
-          <span className="step">3</span>
-          <div>
-            <b>In-app inbox</b>
-            <span className="muted small">always succeeds; the guaranteed last step</span>
-            {d ? <span className="reach">{fmtCount(by.INAPP ?? 0)} placed</span> : null}
-          </div>
+          No delivery receipt within {fmtDur(wa)}: the <b>in-app inbox</b>, which always succeeds.
         </li>
       </ol>
       <p className="muted small" style={{ margin: '10px 0 0' }}>
@@ -224,7 +195,7 @@ function Ladder({ d }: { d: Detail | null }) {
 function CampaignList({ camps, error, refreshing, onRetry, sel, onSel }: { camps?: Detail[]; error: unknown; refreshing: boolean; onRetry: () => void; sel: string | null; onSel: (id: string) => void }) {
   const columns: Array<Col<Detail>> = [
     { key: 'rev', header: 'Revision', nowrap: true, sort: (c) => c.revision, csv: (c) => c.revision, cell: (c) => <b>Revision {c.revision}</b> },
-    { key: 'kind', header: 'For', nowrap: true, hide: 'md', sort: (c) => c.kind, csv: (c) => c.kind, cell: (c) => (c.kind ? (KIND_WORD[c.kind] ?? c.kind) : '—') },
+    { key: 'kind', header: 'For', nowrap: true, hide: 'md', sort: (c) => c.kind, csv: (c) => c.kind, cell: (c) => (c.kind ? (KIND_WORD[c.kind] ?? humanise(c.kind)) : '—') },
     { key: 'state', header: 'State', nowrap: true, sort: (c) => c.phase, csv: (c) => c.phase, cell: (c) => <StatusTag status={PHASE[c.phase].label} tone={PHASE[c.phase].tone} /> },
     { key: 'targets', header: 'Candidates', align: 'right', nowrap: true, sort: (c) => c.targets.total, csv: (c) => c.targets.total, cell: (c) => <span className="num">{fmtCount(c.targets.total)}</span> },
     { key: 'sms', header: 'On SMS', align: 'right', nowrap: true, hide: 'lg', sort: (c) => c.plannedByChannel.SMS, csv: (c) => c.plannedByChannel.SMS, cell: (c) => <span className="num">{fmtCount(c.plannedByChannel.SMS)}</span> },
@@ -232,14 +203,14 @@ function CampaignList({ camps, error, refreshing, onRetry, sel, onSel }: { camps
     {
       key: 'prog',
       header: 'Reached',
-      width: 170,
+      align: 'right',
       nowrap: true,
       sort: (c) => (c.targets.total ? c.reached / c.targets.total : 0),
       csv: (c) => c.reached,
       cell: (c) => (
-        <span className="camp-prog">
-          <Meter value={c.targets.total ? c.reached / c.targets.total : 0} tone={c.phase === 'COMPLETE' ? 'ok' : undefined} label={`Revision ${c.revision}: reached`} />
-          <span className="num">{fmtPct(c.targets.total ? c.reached / c.targets.total : 0, 1)}</span>
+        <span className="num">
+          {fmtCount(c.reached)}
+          <span className="muted"> · {fmtPct(c.targets.total ? c.reached / c.targets.total : 0, 1)}</span>
         </span>
       ),
     },
@@ -254,7 +225,7 @@ function CampaignList({ camps, error, refreshing, onRetry, sel, onSel }: { camps
         rowKey={(c) => c.id}
         error={error}
         onRetry={onRetry}
-        service="Notifications"
+        service={serviceLabel('notifications')}
         refreshing={refreshing}
         pageSize={10}
         csv="campaigns"
@@ -262,7 +233,7 @@ function CampaignList({ camps, error, refreshing, onRetry, sel, onSel }: { camps
         selectedKey={sel}
         initialSort={{ key: 'rev', dir: 'desc' }}
         emptyTitle="No campaign yet"
-        empty={<Empty icon="megaphone" title="No campaign yet">A campaign starts when a result revision is published.</Empty>}
+        empty={<Empty title="No campaign yet">A campaign starts when a result revision is published.</Empty>}
       />
       <TableLegend
         items={[
@@ -278,43 +249,55 @@ function CampaignList({ camps, error, refreshing, onRetry, sel, onSel }: { camps
 
 /* ================================================================== one campaign */
 
+type DetailTab = 'delivery' | 'capacity' | 'unreached';
+
 function CampaignDetail({ d, canRun, onNote, onChanged }: { d: Detail; canRun: boolean; onNote: (n: { title: string; text: ReactNode; traceId?: string }) => void; onChanged: () => void }) {
   const ex = useExamPath();
   const { run: confirm, busy } = useConfirmed();
+  const [tab, setTab] = useState<DetailTab>('delivery');
   const done = d.phase === 'COMPLETE';
+  // two figures; the channel split, the fallbacks and the clock are in the tabs below
   const kpis: KpiItem[] = [
-    { key: 't', label: 'Candidates', value: fmtCount(d.targets.total), sub: d.phase === 'COLLECTING' ? `${fmtCount(d.rows.seen)} result rows received so far` : `${fmtCount(d.targets.planned)} planned` },
-    { key: 'r', label: 'Reached', value: fmtCount(d.reached), tone: done ? 'ok' : undefined, sub: d.targets.total ? `${fmtPct(d.reached / d.targets.total, 1)} of candidates` : '—' },
-    { key: 'p', label: 'Not reached yet', value: fmtCount(d.pending), tone: d.pending > 0 && done ? 'bad' : d.pending > 0 ? 'sun' : 'ok', sub: done ? (d.pending > 0 ? 'must be zero when complete' : 'everyone reached') : 'still inside the ladder' },
-    { key: 'f', label: 'Fallbacks used', value: fmtCount(d.fallbacks), sub: 'needed a second channel' },
-    { key: 'e', label: 'Estimated cost', value: rupeesShort(d.cost.estimatedPaise), title: rupees(d.cost.estimatedPaise), sub: d.cost.estimatedPaise !== null ? `${rupees(d.cost.estimatedPaise)} for the plan` : 'known once planned' },
-    { key: 'a', label: 'Cost so far', value: rupeesShort(d.cost.actualPaise), title: rupees(d.cost.actualPaise), sub: `${rupees(d.cost.actualPaise)}: SMS ${rupees(d.cost.actualByChannelPaise.SMS)}, WhatsApp ${rupees(d.cost.actualByChannelPaise.WHATSAPP)}` },
+    {
+      key: 'r',
+      label: 'Candidates reached',
+      value: fmtCount(d.reached),
+      tone: done && d.pending > 0 ? 'bad' : undefined,
+      sub: d.phase === 'COLLECTING' ? `${fmtCount(d.rows.seen)} result rows received so far; nothing is sent before publication` : `of ${fmtCount(d.targets.total)} (${fmtPct(d.targets.total ? d.reached / d.targets.total : 0, 1)}); ${fmtCount(d.pending)} not reached yet`,
+    },
+    {
+      key: 'e',
+      label: d.cost.estimatedPaise !== null ? 'Estimated cost of the plan' : 'Cost so far',
+      value: rupeesShort(d.cost.estimatedPaise !== null ? d.cost.estimatedPaise : d.cost.actualPaise),
+      title: rupees(d.cost.estimatedPaise !== null ? d.cost.estimatedPaise : d.cost.actualPaise),
+      sub: d.cost.estimatedPaise !== null ? `${rupees(d.cost.actualPaise)} billed ${done ? 'in total' : 'so far'}: SMS ${rupees(d.cost.actualByChannelPaise.SMS)}, WhatsApp ${rupees(d.cost.actualByChannelPaise.WHATSAPP)}` : 'the estimate is known once the plan is made',
+    },
   ];
 
   const reconcile = () =>
     confirm(
       {
-        title: 'Run the receipt reconciler now?',
-        confirmLabel: 'Reconcile now',
+        title: 'Check for missing delivery receipts now?',
+        confirmLabel: 'Check now',
         body: (
           <Consequences
-            lead="This does what the background loop does every second, immediately."
+            lead="This does immediately what runs by itself every second."
             items={[
-              'Deliveries with no receipt past their time-out move to the next channel (SMS to WhatsApp, WhatsApp to the in-app inbox). A channel already used is never used again.',
-              'If every candidate is now reached, the campaign is completed (once).',
+              'Messages with no delivery receipt past their time-out move to the next channel (SMS to WhatsApp, WhatsApp to the in-app inbox). A channel already used is never used again.',
+              'If every candidate is now reached, the campaign is marked complete (once).',
               'It is safe to repeat.',
             ]}
           />
         ),
       },
       async () => apiFull<{ report: { timedOut?: number; escalatedWhatsapp?: number; escalatedInapp?: number; completed?: unknown[] }; requeued: number; campaign: { state: string } }>(ex(`/notifications/campaigns/${encodeURIComponent(d.id)}/reconcile`) ?? '', { method: 'POST', body: { sweep: false, requeueUnsent: false } }),
-      { errorPrefix: 'Reconcile failed' },
+      { errorPrefix: 'The check failed' },
     ).then((r) => {
       if (!r.ok) return;
       const rep = r.value.data.report ?? {};
       onNote({
-        title: 'Reconciler ran',
-        text: `${fmtCount(num(rep.timedOut) ?? 0)} deliveries passed their time-out: ${fmtCount(num(rep.escalatedWhatsapp) ?? 0)} moved to WhatsApp and ${fmtCount(num(rep.escalatedInapp) ?? 0)} to the in-app inbox. The campaign is ${r.value.data.campaign?.state === 'COMPLETE' ? 'complete' : 'still running'}.`,
+        title: 'Check finished',
+        text: `${fmtCount(num(rep.timedOut) ?? 0)} messages passed their time-out: ${fmtCount(num(rep.escalatedWhatsapp) ?? 0)} moved to WhatsApp and ${fmtCount(num(rep.escalatedInapp) ?? 0)} to the in-app inbox. The campaign is ${r.value.data.campaign?.state === 'COMPLETE' ? 'complete' : 'still running'}.`,
         traceId: r.value.traceId,
       });
       onChanged();
@@ -327,18 +310,43 @@ function CampaignDetail({ d, canRun, onNote, onChanged }: { d: Detail; canRun: b
           Revision {d.revision} <StatusTag status={PHASE[d.phase].label} tone={PHASE[d.phase].tone} />
         </h2>
         {canRun ? (
-          <Btn variant="outline" icon="refresh" busy={busy} onClick={() => void reconcile()} disabled={d.phase === 'COLLECTING'} title={d.phase === 'COLLECTING' ? 'Nothing is sent before the revision is published' : 'Run the receipt reconciler now'}>
-            Reconcile now…
+          <Btn variant="outline" busy={busy} onClick={() => void reconcile()} disabled={d.phase === 'COLLECTING'} title={d.phase === 'COLLECTING' ? 'Nothing is sent before the revision is published' : 'Check for missing delivery receipts now'}>
+            Check receipts now…
           </Btn>
         ) : null}
       </div>
       <KpiRow items={kpis} />
-      <div className="camp-two">
-        <Capacity d={d} />
-        <ClockTimes d={d} />
-      </div>
-      <Channels d={d} />
-      <Unreached d={d} />
+      <Tabs<DetailTab>
+        label="Campaign sections"
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { id: 'delivery', label: 'Delivery' },
+          { id: 'capacity', label: 'Capacity plan' },
+          { id: 'unreached', label: d.pending > 0 ? `Candidates not reached (${fmtCount(d.pending)})` : 'Candidates not reached' },
+        ]}
+      />
+      {tab === 'delivery' ? (
+        <div className="stack" role="tabpanel" aria-label="Delivery">
+          <Ladder d={d} />
+          {d.phase === 'COLLECTING' ? null : (
+            <>
+              <Channels d={d} />
+              <ClockTimes d={d} />
+            </>
+          )}
+        </div>
+      ) : null}
+      {tab === 'capacity' ? (
+        <div role="tabpanel" aria-label="Capacity plan">
+          <Capacity d={d} />
+        </div>
+      ) : null}
+      {tab === 'unreached' ? (
+        <div role="tabpanel" aria-label="Candidates not reached">
+          <Unreached d={d} />
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -382,43 +390,8 @@ function Capacity({ d }: { d: Detail }) {
               Even with both lanes full, {fmtCount(p.overflow)} candidates will not be reached inside {tm(p.windowSeconds)}. The campaign still runs, SMS first, and finishes late; a window of at least {tm(p.minimumWindowSeconds)} would fit.
             </Alert>
           ) : null}
-          <div className="table-wrap">
-            <table className="dt dense">
-              <caption className="sr-only">Cost and time of the options considered</caption>
-              <thead>
-                <tr>
-                  <th>Option</th>
-                  <th className="r">Time</th>
-                  <th className="r">Cost</th>
-                  <th>Fits the window</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td>Everything on SMS</td>
-                  <td className="r">{fmtDur(p.allSmsSeconds)}</td>
-                  <td className="r">{rupees(p.cost.allSmsPaise)}</td>
-                  <td>{p.allSmsSeconds <= p.windowSeconds ? 'yes' : 'no'}</td>
-                </tr>
-                <tr className="hl">
-                  <td>
-                    <b>This plan</b>: split by capacity
-                  </td>
-                  <td className="r">{fmtDur(p.finishSeconds)}</td>
-                  <td className="r">{rupees(p.cost.totalPaise)}</td>
-                  <td>{p.feasible ? 'yes' : 'no'}</td>
-                </tr>
-                <tr>
-                  <td>Everything on WhatsApp</td>
-                  <td className="r">{fmtDur(Math.ceil(p.targets / p.waRatePerSec))}</td>
-                  <td className="r">{rupees(p.cost.allWaPaise)}</td>
-                  <td>{Math.ceil(p.targets / p.waRatePerSec) <= p.windowSeconds ? 'yes' : 'no'}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-          <p className="muted small" style={{ margin: 0 }}>
-            Prices: SMS {rupees(d.cost.pricePaise.SMS)}, WhatsApp {rupees(d.cost.pricePaise.WHATSAPP)} a message. The split costs {rupees(p.cost.totalPaise - p.cost.allSmsPaise)} more than SMS alone but is the cheapest way to keep the window; it is {rupees(p.cost.savingVsAllWaPaise)} cheaper than WhatsApp alone.
+          <p style={{ margin: 0 }}>
+            Estimated cost <b className="num">{rupees(p.cost.totalPaise)}</b>: SMS {rupees(p.cost.smsPaise)}, WhatsApp {rupees(p.cost.waPaise)}. A message costs {rupees(d.cost.pricePaise.SMS)} on SMS and {rupees(d.cost.pricePaise.WHATSAPP)} on WhatsApp, which is why SMS takes as many candidates as its rate allows and WhatsApp only the rest.
           </p>
         </>
       ) : (
@@ -429,7 +402,7 @@ function Capacity({ d }: { d: Detail }) {
     </>
   );
   return (
-    <Panel title="Capacity: SMS first, then WhatsApp" icon="sliders" dense>
+    <Panel title="Capacity: SMS first, then WhatsApp" dense>
       <div className="stack-sm">{rows}</div>
     </Panel>
   );
@@ -437,12 +410,6 @@ function Capacity({ d }: { d: Detail }) {
 
 function Channels({ d }: { d: Detail }) {
   const ch = (c: string) => d.actual[c];
-  const parts = [
-    { key: 'sms', label: 'SMS', value: d.reachedByChannel.SMS ?? 0, tone: 'info' as const },
-    { key: 'wa', label: 'WhatsApp', value: d.reachedByChannel.WHATSAPP ?? 0, tone: 'ok' as const },
-    { key: 'app', label: 'In-app inbox', value: d.reachedByChannel.INAPP ?? 0, tone: 'mute' as const },
-    { key: 'not', label: 'Not reached yet', value: d.pending, tone: 'warn' as const },
-  ];
   const row = (c: 'SMS' | 'WHATSAPP') => {
     const a = ch(c);
     return (
@@ -458,9 +425,8 @@ function Channels({ d }: { d: Detail }) {
     );
   };
   return (
-    <Panel title="By channel" icon="radio" dense>
+    <Panel title="Messages by channel" dense>
       <div className="stack-sm">
-        <SegBar label="Where the candidates were reached" parts={parts} total={Math.max(d.targets.total, 1)} />
         <div className="table-wrap">
           <table className="dt dense camp-chan">
             <caption className="sr-only">Messages per channel and delivery state</caption>
@@ -490,12 +456,15 @@ function Channels({ d }: { d: Detail }) {
             </tbody>
           </table>
         </div>
+        <p style={{ margin: 0 }}>
+          <b className="num">{fmtCount(d.fallbacks)}</b> candidates needed a second or third channel; <b className="num">{fmtCount(d.pending)}</b> have not been reached yet.
+        </p>
         <TableLegend
           items={[
-            { term: 'Accepted', means: 'the vendor said yes (202); only these are billed' },
-            { term: 'Awaiting receipt', means: 'sent, no receipt yet' },
+            { term: 'Accepted', means: 'the vendor said yes; only these are billed' },
+            { term: 'Awaiting receipt', means: 'sent, no delivery receipt yet' },
             { term: 'Moved on', means: 'no receipt before the time-out, or the vendor reported a failure: the candidate went to the next channel' },
-            { term: 'Refused', means: 'the vendor said no before accepting (rate limit or outage); retried, nothing was sent' },
+            { term: 'Refused', means: 'the vendor said no before accepting (over its limit or out of service); tried again, nothing was sent' },
           ]}
         />
       </div>
@@ -506,18 +475,25 @@ function Channels({ d }: { d: Detail }) {
 function ClockTimes({ d }: { d: Detail }) {
   const t = d.durations;
   const windowEnd = t.publishedAt ? new Date(Date.parse(t.publishedAt) + t.windowMs).toISOString() : null;
-  const items: TimelineItem[] = [];
-  const add = (when: string | null, what: string, more?: string, state: TimelineItem['state'] = 'done') => {
-    if (when) items.push({ when: fmtLong(when, true), what, more, state });
+  const rows: Array<[ReactNode, ReactNode]> = [];
+  const add = (label: string, when: string | null, more?: string) => {
+    if (when)
+      rows.push([
+        label,
+        <span key={label}>
+          {fmtLong(when, true)}
+          {more ? <span className="muted"> · {more}</span> : null}
+        </span>,
+      ]);
   };
-  add(t.publishedAt, 'Result published', 'The campaign could only start now: rows alone are invisible and nothing is sent before this.');
-  add(t.planningDoneAt, 'Plan made', d.plan ? `${fmtCount(d.plan.smsPlanned)} on SMS, ${fmtCount(d.plan.waPlanned)} on WhatsApp.` : undefined);
-  add(t.firstSendAt, 'First message sent');
-  add(t.lastSendAt, d.phase === 'COMPLETE' ? 'Last primary message sent' : 'Latest message sent', undefined, d.phase === 'COMPLETE' ? 'done' : 'now');
-  add(t.completedAt, 'Every candidate reached', t.withinWindow === null ? undefined : t.withinWindow ? 'Inside the delivery window.' : 'Later than the delivery window.');
+  add('Result published', t.publishedAt);
+  add('Plan made', t.planningDoneAt, d.plan ? `${fmtCount(d.plan.smsPlanned)} on SMS, ${fmtCount(d.plan.waPlanned)} on WhatsApp` : undefined);
+  add('First message sent', t.firstSendAt);
+  add('Latest message sent', t.lastSendAt);
+  add('Every candidate reached', t.completedAt, t.withinWindow === null ? undefined : t.withinWindow ? 'inside the delivery window' : 'later than the delivery window');
   return (
-    <Panel title="Clock times" icon="clock" dense>
-      {items.length ? <Timeline items={items} /> : <p className="muted" style={{ margin: 0 }}>Times appear once the revision is published.</p>}
+    <Panel title="Clock times" dense>
+      {rows.length ? <KV items={rows} table /> : <p className="muted" style={{ margin: 0 }}>Times appear once the revision is published.</p>}
       {windowEnd ? (
         <p className="muted small" style={{ margin: '12px 0 0' }}>
           Delivery window: {fmtDur(t.windowMs / 1000)}, closing {fmtLong(windowEnd)}.{t.elapsedMs !== null ? ` ${d.phase === 'COMPLETE' ? 'Took' : 'Running for'} ${fmtDur(t.elapsedMs / 1000)}.` : ''}
@@ -542,20 +518,20 @@ function Unreached({ d }: { d: Detail }) {
     { enabled: open && !!base },
   );
   const columns: Array<Col<Unreached>> = [
-    { key: 'cand', header: 'Candidate', csvHeader: 'Candidate id', csv: (u) => u.candidateId, cell: (u) => <ShortId id={u.candidateId} n={10} label="candidate id" /> },
-    { key: 'n', header: 'Notification', hide: 'md', csv: (u) => u.notificationId, cell: (u) => <ShortId id={u.notificationId} label="notification id" /> },
     { key: 'plan', header: 'Planned on', nowrap: true, sort: (u) => u.plannedChannel, csv: (u) => u.plannedChannel, cell: (u) => CHANNEL_WORD[u.plannedChannel] ?? u.plannedChannel },
     { key: 'tried', header: 'Tried so far', csv: (u) => u.channels.map((c) => `${c.channel}:${c.state}`).join(' > '), cell: (u) => <Tried u={u} /> },
+    { key: 'since', header: 'Waiting since', nowrap: true, sort: (u) => u.createdAt, csv: (u) => u.createdAt, cell: (u) => <When at={u.createdAt} /> },
+    { key: 'cand', header: 'Candidate', csvOnly: true, csvHeader: 'Candidate id', csv: (u) => u.candidateId },
+    { key: 'n', header: 'Notification', csvOnly: true, csvHeader: 'Notification id', csv: (u) => u.notificationId },
   ];
   return (
     <Panel
       title="Candidates not reached yet"
-      icon="users"
       dense
       actions={
         d.phase === 'COLLECTING' || d.pending === 0 ? null : (
           <Btn size="sm" variant="ghost" onClick={() => setOpen((v) => !v)}>
-            {open ? 'Hide list' : `Show ${fmtCount(d.pending)}`}
+            {open ? 'Hide the list' : `Show the ${fmtCount(d.pending)}`}
           </Btn>
         )
       }
@@ -566,7 +542,7 @@ function Unreached({ d }: { d: Detail }) {
             'Nobody is waiting yet: nothing is sent before the revision is published.'
           ) : d.pending === 0 ? (
             <>
-              <StatusTag status="Everyone reached" tone="ok" /> Every candidate has a delivery receipt or an in-app record.
+              <b>Everyone reached.</b> Every candidate has a delivery receipt or an in-app record.
             </>
           ) : (
             <>
@@ -583,7 +559,7 @@ function Unreached({ d }: { d: Detail }) {
             rowKey={(u) => u.notificationId}
             error={list.error}
             onRetry={() => void list.reload()}
-            service="Notifications"
+            service={serviceLabel('notifications')}
             refreshing={list.refreshing}
             pageSize={20}
             csv="not-reached"
@@ -602,7 +578,7 @@ function Tried({ u }: { u: Unreached }) {
     <span className="camp-tried">
       {u.channels.map((c, i) => (
         <span key={c.channel}>
-          {i > 0 ? <Icon name="arrow-right" size={12} /> : null} {CHANNEL_WORD[c.channel] ?? c.channel}: <i>{DELIVERY_WORD[c.state] ?? c.state.toLowerCase()}</i>
+          {i > 0 ? <span className="muted">then </span> : null}{CHANNEL_WORD[c.channel] ?? c.channel}: <i>{DELIVERY_WORD[c.state] ?? 'in progress'}</i>
           {c.attempts > 1 ? ` (${c.attempts} attempts)` : ''}
         </span>
       ))}
@@ -610,24 +586,42 @@ function Tried({ u }: { u: Unreached }) {
   );
 }
 
+/** a roll number looks like SG26000123; a candidate reference is a long mix of hexadecimal digits and hyphens */
+const ROLL_LIKE = /^[A-Za-z]{2,}\d{4,}$/;
+
 /** the staff API lists deliveries for candidates not reached yet; a candidate who was reached has nothing left to look up here */
 function CandidateLookup({ d }: { d: Detail }) {
   const ex = useExamPath();
+  const hintId = useId();
   const [v, setV] = useState('');
-  const [state, setState] = useState<{ kind: 'idle' } | { kind: 'busy'; scanned: number } | { kind: 'found'; u: Unreached } | { kind: 'none'; scanned: number; all: boolean } | { kind: 'error'; e: unknown }>({ kind: 'idle' });
-  const key = v.trim().toLowerCase();
+  const [state, setState] = useState<{ kind: 'idle' } | { kind: 'busy'; scanned: number } | { kind: 'found'; u: Unreached } | { kind: 'none'; scanned: number; all: boolean } | { kind: 'note'; text: string } | { kind: 'error'; e: unknown }>({ kind: 'idle' });
+  const typed = v.trim();
   const search = async () => {
     const base = ex(`/notifications/campaigns/${encodeURIComponent(d.id)}/unreached`);
-    if (!base || !key) return;
-    let cursor: string | null = null;
-    let scanned = 0;
+    if (!base || !typed) return;
+    if (d.phase === 'COLLECTING') return setState({ kind: 'note', text: 'Nothing has been sent yet: messages go out only once the revision is published.' });
+    let want = typed.toLowerCase();
     setState({ kind: 'busy', scanned: 0 });
     try {
+      if (ROLL_LIKE.test(typed)) {
+        // the helpdesk (and an administrator) can turn a roll number into the candidate; other roles paste a reference
+        try {
+          const t = await api<{ candidate?: { candidateId?: string } }>(ex(`/timeline/${encodeURIComponent(typed.toUpperCase())}?limit=1`) ?? '');
+          if (!t?.candidate?.candidateId) return setState({ kind: 'note', text: 'No candidate holds that roll number.' });
+          want = t.candidate.candidateId.toLowerCase();
+        } catch (e) {
+          if (e instanceof ApiError && e.status === 404) return setState({ kind: 'note', text: 'No candidate holds that roll number. Check the digits with the caller.' });
+          if (e instanceof ApiError && e.status === 403) return setState({ kind: 'note', text: 'Your role cannot look a candidate up by roll number. Ask the helpdesk, or paste a candidate reference copied from another desk.' });
+          throw e;
+        }
+      }
+      let cursor: string | null = null;
+      let scanned = 0;
       for (let page = 0; page < 20; page++) {
         const r: { unreached: Unreached[]; nextCursor: string | null } = await api(`${base}?limit=1000${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
         const rows = asArray<Unreached>(r, 'unreached');
         scanned += rows.length;
-        const hit = rows.find((u) => u.candidateId.toLowerCase() === key || u.notificationId.toLowerCase() === key || u.candidateId.toLowerCase().startsWith(key));
+        const hit = rows.find((u) => u.candidateId.toLowerCase() === want || u.notificationId.toLowerCase() === want || u.candidateId.toLowerCase().startsWith(want));
         if (hit) return setState({ kind: 'found', u: hit });
         cursor = r.nextCursor;
         setState({ kind: 'busy', scanned });
@@ -647,13 +641,12 @@ function CandidateLookup({ d }: { d: Detail }) {
           void search();
         }}
       >
-        <Field label="Look up one candidate" hint="A candidate id (or the first characters of it), or a notification id.">
-          {(id) => <input id={id} className="mono" value={v} onChange={(e) => setV(e.target.value)} placeholder="candidate id" spellCheck={false} />}
-        </Field>
-        <Btn type="submit" variant="outline" icon="search" disabled={!key || state.kind === 'busy'}>
+        <Field label="Look up one candidate">{(id) => <input id={id} className="mono" value={v} onChange={(e) => setV(e.target.value)} placeholder="roll number" spellCheck={false} aria-describedby={hintId} />}</Field>
+        <Btn type="submit" variant="outline" disabled={!typed || state.kind === 'busy'}>
           Find
         </Btn>
       </form>
+      <p id={hintId} className="muted small camp-find-hint">A roll number, for example SG26000123. A role that cannot look up roll numbers pastes a candidate reference copied from another desk.</p>
       <div aria-live="polite">
         {state.kind === 'busy' ? <p className="muted small">Looking through the candidates not reached yet… {fmtCount(state.scanned)} read.</p> : null}
         {state.kind === 'found' ? (
@@ -661,12 +654,13 @@ function CandidateLookup({ d }: { d: Detail }) {
             <b>Not reached yet.</b> Planned on {CHANNEL_WORD[state.u.plannedChannel] ?? state.u.plannedChannel}; so far: <Tried u={state.u} />. The next channel is tried automatically when the time-out passes.
           </div>
         ) : null}
+        {state.kind === 'note' ? <p className="muted small">{state.text}</p> : null}
         {state.kind === 'none' ? (
           <p className="muted small">
-            {state.all ? <>Not among the {fmtCount(state.scanned)} candidates still waiting: this candidate was reached (their messages are in their own inbox) or is not part of this campaign.</> : <>Not found among the first {fmtCount(state.scanned)} candidates still waiting; the list is longer, so narrow the search with more of the id.</>}
+            {state.all ? <>Not among the {fmtCount(state.scanned)} candidates still waiting: this candidate was reached (their messages are in their own inbox) or is not part of this campaign.</> : <>Not found among the first {fmtCount(state.scanned)} candidates still waiting; the list is longer, so narrow the search.</>}
           </p>
         ) : null}
-        {state.kind === 'error' ? <PanelError error={state.e} service="Notifications" /> : null}
+        {state.kind === 'error' ? <PanelError error={state.e} service={serviceLabel('notifications')} /> : null}
       </div>
     </div>
   );
@@ -699,14 +693,14 @@ function AlertsPanel() {
       }
     });
   const columns: Array<Col<Alert_>> = [
-    { key: 'sev', header: 'Severity', nowrap: true, sort: (a) => ({ critical: 0, warning: 1, info: 2 })[a.severity], csv: (a) => a.severity, cell: (a) => <StatusTag status={a.severity === 'critical' ? 'Critical' : a.severity === 'warning' ? 'Warning' : 'Info'} tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'info'} /> },
+    { key: 'sev', header: 'Importance', nowrap: true, sort: (a) => ({ critical: 0, warning: 1, info: 2 })[a.severity], csv: (a) => a.severity, cell: (a) => <StatusTag status={SEVERITY_WORD[a.severity]} tone={a.severity === 'critical' ? 'bad' : a.severity === 'warning' ? 'warn' : 'info'} /> },
     { key: 'at', header: 'Raised', nowrap: true, sort: (a) => a.createdAt, csv: (a) => a.createdAt, cell: (a) => <When at={a.createdAt} /> },
-    { key: 'svc', header: 'Service', nowrap: true, hide: 'md', sort: (a) => a.service, csv: (a) => a.service, cell: (a) => a.service },
-    { key: 'sub', header: 'What', csv: (a) => `${a.subject}: ${a.message}`, cell: (a) => (<span><b>{a.subject}</b><br /><span className="muted small camp-clip">{a.message}</span></span>) },
-    { key: 'st', header: 'State', nowrap: true, sort: (a) => (a.ackedBy ? 1 : 0), csv: (a) => (a.ackedBy ? 'acknowledged' : 'open'), cell: (a) => (a.ackedBy ? <span><StatusTag status="Acknowledged" tone="ok" /> <span className="muted small"><ShortId id={a.ackedBy} n={6} label="user id" /></span></span> : <span><StatusTag status="Open" tone="warn" /> <span className="muted small"><Age since={a.createdAt} prefix="" /></span></span>) },
+    { key: 'svc', header: 'From', nowrap: true, hide: 'md', sort: (a) => serviceLabel(a.service), csv: (a) => a.service, cell: (a) => serviceLabel(a.service) },
+    { key: 'sub', header: 'What', csv: (a) => `${a.kind}: ${a.subject}: ${a.message}`, cell: (a) => (<span><b>{alertLabel(a.kind)}</b><br /><span className="muted small camp-clip" title={plainText(a.message)}>{plainText(a.message)}</span></span>) },
+    { key: 'st', header: 'State', nowrap: true, sort: (a) => (a.ackedBy ? 1 : 0), csv: (a) => (a.ackedBy ? 'acknowledged' : 'open'), cell: (a) => (a.ackedBy ? <StatusTag status="Acknowledged" /> : <span><StatusTag status="Open" /> <span className="muted small"><Age since={a.createdAt} prefix="" /></span></span>) },
   ];
   return (
-    <Panel title="Alerts" icon="bell" dense>
+    <Panel title="Alerts" dense>
       <DataTable<Alert_>
         label="Operator alerts, newest first"
         rows={rows}
@@ -714,7 +708,7 @@ function AlertsPanel() {
         rowKey={(a) => a.id}
         error={q.error}
         onRetry={() => void q.reload()}
-        service="Notifications"
+        service={serviceLabel('notifications')}
         refreshing={q.refreshing}
         pageSize={10}
         csv="alerts"
@@ -739,24 +733,24 @@ function AlertsPanel() {
           ) : null
         }
         emptyTitle={filter === 'open' ? 'No open alert' : 'No alert'}
-        empty={<Empty icon="bell" title={filter === 'open' ? 'No open alert' : 'No alert'}>Services raise an alert when something needs a person: a payment in dispute, a card that cannot be generated, applicants with no seat. Critical ones also send an SMS to the on-call contact.</Empty>}
+        empty={<Empty title={filter === 'open' ? 'No open alert' : 'No alert'}>An alert appears when something needs a person: a payment in dispute, a card that cannot be produced, applicants with no seat. Urgent ones also send an SMS to the on-call contact.</Empty>}
       />
-      <TableLegend items={[{ term: 'Critical', means: 'also sent by SMS to the on-call contact, once' }, { term: 'Acknowledged', means: 'a person has seen it; your name and the time are recorded' }]} />
+      <TableLegend items={[{ term: 'Urgent', means: 'also sent by SMS to the on-call contact, once' }, { term: 'Acknowledged', means: 'a person has seen it; their name and the time are recorded' }]} />
       <AuditDrawer
         open={!!detail}
         onClose={() => setDetail(null)}
-        title={detail?.subject ?? ''}
-        lede={detail ? <>{detail.service} · {detail.kind}</> : undefined}
+        title={detail ? alertLabel(detail.kind) : ''}
+        lede={detail ? <>From {serviceLabel(detail.service)}</> : undefined}
         data={detail ?? undefined}
         dataLabel="The alert as stored"
         facts={
           detail
             ? [
-                ['Severity', <StatusTag key="s" status={detail.severity} tone={detail.severity === 'critical' ? 'bad' : detail.severity === 'warning' ? 'warn' : 'info'} />],
+                ['Importance', <StatusTag key="s" status={SEVERITY_WORD[detail.severity]} tone={detail.severity === 'critical' ? 'bad' : detail.severity === 'warning' ? 'warn' : 'info'} />],
                 ['Raised', <When key="r" at={detail.createdAt} long inline />],
-                ['What happened', detail.message],
-                ['State', detail.ackedBy ? <span key="a">Acknowledged <When at={detail.ackedAt} inline /> by <ShortId id={detail.ackedBy} label="user id" /></span> : <span key="o">Open for <Age since={detail.createdAt} prefix="" /></span>],
-                ...(detail.smsNotificationId ? ([['On-call SMS', <ShortId key="n" id={detail.smsNotificationId} label="notification id" />]] as Array<[ReactNode, ReactNode]>) : []),
+                ['What happened', plainText(detail.message)],
+                ['State', detail.ackedBy ? <span key="a">Acknowledged <When at={detail.ackedAt} inline /></span> : <span key="o">Open for <Age since={detail.createdAt} prefix="" /></span>],
+                ...(detail.smsNotificationId ? ([['On-call SMS', 'sent once to the on-call contact']] as Array<[ReactNode, ReactNode]>) : []),
               ]
             : undefined
         }
@@ -764,6 +758,8 @@ function AlertsPanel() {
     </Panel>
   );
 }
+
+const SEVERITY_WORD: Record<Alert_['severity'], string> = { critical: 'Urgent', warning: 'Needs attention', info: 'For information' };
 
 /* ================================================================== create or configure a campaign */
 
@@ -811,7 +807,7 @@ function NewCampaign({ open, onClose, existing, onDone }: { open: boolean; onClo
           <Btn variant="ghost" onClick={onClose}>
             Cancel
           </Btn>
-          <Btn icon="check" busy={busy} disabled={!Number.isInteger(rev) || rev < 1} onClick={() => void submit()}>
+          <Btn busy={busy} disabled={!Number.isInteger(rev) || rev < 1} onClick={() => void submit()}>
             {was ? 'Update campaign' : 'Create campaign'}
           </Btn>
         </>

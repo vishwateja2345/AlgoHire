@@ -7,12 +7,13 @@ import { useDocTitle } from '../../lib/hooks';
 import { JOURNEY, useJourney } from '../../lib/journey';
 import type { PhaseId } from '../../lib/journey';
 import { useMyApplication } from '../../lib/portal';
+import { homeFor } from '../../lib/reference';
 import { useSession } from '../../lib/session';
 import { useToast } from '../../lib/toast';
 import { Alert, Btn, DateBadge, Field, LinkBtn, Panel, SectionTitle, Tabs } from '../../ui/comp';
 import { Icon } from '../../ui/Icon';
 import type { IconName } from '../../ui/Icon';
-import { FlipClock, OmrField, TileArt } from '../../ui/graphics';
+import { OmrField, TileArt } from '../../ui/graphics';
 import type { ArtKind } from '../../ui/graphics';
 import { HELPLINE, HELP_EMAIL, useFeed } from '../../ui/shell';
 import type { FeedKind } from '../../ui/shell';
@@ -29,7 +30,7 @@ function heroCopy(phase: PhaseId, j: ReturnType<typeof useJourney>): { kicker: s
     case 'apply':
       return { kicker: 'Applications open', lede: `Apply online${closes ? ` until ${fmtDay(closes)}, ${fmtHm(closes)} IST` : ''}. Pay the fee of ${fee} and your roll number is issued on the spot. Seats are allotted by district preference, then by the time you applied.`, cta: { to: '/portal/application', label: 'Apply online', icon: 'clipboard' }, alt: { to: '/notices', label: 'Notices and dates' } };
     case 'cards':
-      return { kicker: 'Admit cards', lede: 'Applications are closed. Centres and shifts are being allotted; your admit card appears in the candidate corner as soon as it is generated, and you are told by SMS.', cta: { to: '/portal/admit-card', label: 'Admit card', icon: 'ticket' }, alt: { to: '/verify', label: 'Verify an admit card' } };
+      return { kicker: 'Admit cards', lede: 'Applications are closed. Centres and shifts are being allotted; your admit card appears in the candidate corner as soon as it is generated, and if it is replaced later you are told by SMS.', cta: { to: '/portal/admit-card', label: 'Admit card', icon: 'ticket' }, alt: { to: '/verify', label: 'Verify an admit card' } };
     case 'exam':
       return { kicker: 'Examination', lede: `The examination is held ${span.days.length > 1 ? `from ${fmtDayShort(`${span.days[0]}T00:00:00+05:30`)} to ${fmtDay(`${span.days[span.days.length - 1]}T00:00:00+05:30`)}` : `on ${fmtDay(`${span.days[0]}T00:00:00+05:30`)}`} in ${exam?.shifts.length ?? 0} shifts. Carry your admit card and a photo ID.`, cta: { to: '/portal/admit-card', label: 'Admit card', icon: 'ticket' }, alt: { to: '/help', label: 'Instructions to candidates' } };
     case 'keys':
@@ -51,7 +52,7 @@ function LoginCard() {
     setBusy(true);
     try {
       const s = await login(email, password);
-      nav(s.role === 'candidate' ? '/portal' : '/login');
+      nav(homeFor(s.role));
     } catch (err) {
       toast.error(err, 'Sign-in failed');
     } finally {
@@ -73,13 +74,13 @@ function LoginCard() {
           <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         </Field>
         <Btn type="submit" block busy={busy} iconRight="arrow-right">
-          Login
+          Sign in
         </Btn>
         <div className="hc-links">
           <span>
             New here? <Link to="/register">Register</Link>
           </span>
-          <Link to="/login">Staff and demo logins</Link>
+          <Link to="/login?as=staff">Officials’ and demonstration logins</Link>
         </div>
       </form>
     </aside>
@@ -98,7 +99,7 @@ function CandidateCard() {
     <aside className="hero-card" aria-label="Your next step">
       <div className="hc-head">
         <h2>
-          <Icon name="user-check" size={20} /> Welcome back
+          <Icon name="user-check" size={20} /> Your application
         </h2>
       </div>
       <div className="hc-body hc-next">
@@ -135,22 +136,18 @@ function CandidateCard() {
   );
 }
 
-function CountdownCard({ publishMs, now }: { publishMs: number; now: number }) {
+function ScheduledResultsCard({ publishMs }: { publishMs: number }) {
   return (
-    <aside className="hero-card" aria-label="Results countdown">
+    <aside className="hero-card" aria-labelledby="home-result-heading">
       <div className="hc-head">
-        <h2>
-          <Icon name="lock" size={20} /> Results are sealed
+        <h2 id="home-result-heading">
+          <Icon name="calendar" size={20} /> Scheduled results
         </h2>
       </div>
-      <div className="hc-body hc-count">
-        <FlipClock ms={publishMs - now} />
-        <p className="at">
-          {fmtDay(publishMs)} · {fmtHm(publishMs)} IST
-        </p>
-        <p className="muted small">Nobody, the Board included, can see any result before this minute. Everyone sees it at the same instant.</p>
-        <LinkBtn to="/results" variant="cta" block iconRight="arrow-right">
-          Go to the result page
+      <div className="hc-body hc-publication">
+        <time dateTime={new Date(publishMs).toISOString()}>{fmtStamp(publishMs)}</time>
+        <LinkBtn to="/results" variant="outline" block iconRight="arrow-right">
+          View result status
         </LinkBtn>
       </div>
     </aside>
@@ -159,13 +156,13 @@ function CountdownCard({ publishMs, now }: { publishMs: number; now: number }) {
 
 const TILES: Array<{ id: string; art: ArtKind; title: string; to: string; tone?: string; blurb: string }> = [
   { id: 'apply', art: 'apply', title: 'Apply online', to: '/portal/application', blurb: 'Profile, preferences, access arrangements, photo, declaration' },
-  { id: 'fee', art: 'fee', title: 'Pay fee', to: '/portal/fee', tone: 't-sun', blurb: 'Pay online and download the receipt' },
+  { id: 'fee', art: 'fee', title: 'Pay fee', to: '/portal/fee', blurb: 'Pay online and download the receipt' },
   { id: 'hall', art: 'hall', title: 'Admit card', to: '/portal/admit-card', blurb: 'Centre, shift, seat and a QR anyone can check' },
-  { id: 'keys', art: 'keys', title: 'Answer key and objections', to: '/portal/answer-key', tone: 't-maroon', blurb: 'Challenge a question; refunded if upheld' },
-  { id: 'result', art: 'result', title: 'Result', to: '/results', tone: 't-green', blurb: 'Marks, rank and every revision explained' },
+  { id: 'keys', art: 'keys', title: 'Answer key and objections', to: '/portal/answer-key', blurb: 'Challenge a question; refunded if upheld' },
+  { id: 'result', art: 'result', title: 'Result', to: '/results', blurb: 'Marks, rank and every revision explained' },
   { id: 'sheet', art: 'sheet', title: 'My answer sheet', to: '/portal/result', blurb: 'The scanned OMR sheet you submitted' },
-  { id: 'verify', art: 'verify', title: 'Verify admit card', to: '/verify', tone: 't-sun', blurb: 'Check an admit card by its QR code' },
-  { id: 'help', art: 'help', title: 'Helpdesk', to: '/help', tone: 't-maroon', blurb: 'FAQs, contacts and what to do if…' },
+  { id: 'verify', art: 'verify', title: 'Verify admit card', to: '/verify', blurb: 'Check an admit card by its QR code' },
+  { id: 'help', art: 'help', title: 'Helpdesk', to: '/help', blurb: 'FAQs, contacts and what to do if…' },
 ];
 
 export default function Home() {
@@ -177,7 +174,7 @@ export default function Home() {
   const [tab, setTab] = useState<'all' | 'apply' | 'exam' | 'result'>('all');
 
   const copy = heroCopy(phase, j);
-  const sealed = gate?.state === 'ANNOUNCED' && publishMs && publishMs > now;
+  const scheduled = gate?.state === 'ANNOUNCED' && publishMs !== null && Number.isFinite(publishMs);
   const left = closes && phase === 'apply' ? splitMs(closes - now) : null;
 
   const chip = (id: string): { text: string; tone: string } | null => {
@@ -204,7 +201,7 @@ export default function Home() {
   const dates: Array<{ id: string; label: string; when: string; state: 'done' | 'now' | '' }> = [];
   if (opens) dates.push({ id: 'o', label: 'Online applications open', when: fmtStamp(opens), state: now >= opens ? 'done' : 'now' });
   if (closes) dates.push({ id: 'c', label: 'Last date to apply and pay the fee', when: fmtStamp(closes), state: now >= closes ? 'done' : now >= (opens ?? 0) ? 'now' : '' });
-  dates.push({ id: 'h', label: 'Admit cards', when: 'Issued after centres are allotted; you are told by SMS', state: phase === 'cards' ? 'now' : step > 1 ? 'done' : '' });
+  dates.push({ id: 'h', label: 'Admit cards', when: 'Issued after centres are allotted; they appear in the candidate corner', state: phase === 'cards' ? 'now' : step > 1 ? 'done' : '' });
   days.forEach((d, i) => {
     const shifts = (exam?.shifts ?? []).filter((s) => s.date === d);
     dates.push({ id: `e${d}`, label: days.length > 1 ? `Examination, day ${i + 1}` : 'Examination', when: `${fmtDay(`${d}T00:00:00+05:30`)} · ${shifts.map((s) => `${s.startTime}–${s.endTime}`).join(', ')} IST`, state: phase === 'exam' ? 'now' : step > 2 ? 'done' : '' });
@@ -237,7 +234,7 @@ export default function Home() {
               </LinkBtn>
             </div>
           </div>
-          {sealed ? <CountdownCard publishMs={publishMs} now={now} /> : session?.role === 'candidate' ? <CandidateCard /> : <LoginCard />}
+          {scheduled ? <ScheduledResultsCard publishMs={publishMs} /> : session?.role === 'candidate' ? <CandidateCard /> : <LoginCard />}
         </div>
         <div className="wrap">
           <ol className="journey" aria-label="Where the examination stands">
@@ -264,7 +261,7 @@ export default function Home() {
                 <span>
                   <h3>{x.title}</h3>
                   <p>{x.blurb}</p>
-                  {c ? <span className={`chip ${c.tone}`}>{c.text}</span> : null}
+                  {c ? <span className={`chip ${c.tone === 'warn' ? 'warn' : ''}`}>{c.text}</span> : null}
                 </span>
                 <Icon name="arrow-up-right" size={16} className="go" />
               </Link>
@@ -378,7 +375,7 @@ export default function Home() {
           </div>
           <div className="charter-grid">
             {[
-              { h: 'Never early, never wrong', p: 'A result is stored sealed and published only when every sheet is scored against the final key. Nobody sees it before the announced minute; everybody sees it at the same instant.' },
+              { h: 'Published at the announced time', p: 'The Board checks that every eligible answer sheet has been scored against the final key before publishing results.' },
               { h: 'Every change is explained', p: 'Corrections are numbered revisions with a reason. You see which questions moved your marks, and so do the departments affected.' },
               { h: 'You pay once, and are refunded once', p: 'The fee is charged one time however many times the bank calls back. An upheld objection is refunded exactly once.' },
               { h: 'One seat, one valid admit card', p: 'No centre is filled beyond its seats. If your card is replaced, the old one shows as invalid everywhere, QR code included.' },

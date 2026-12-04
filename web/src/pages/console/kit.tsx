@@ -1,20 +1,24 @@
 /* Shared building blocks of the officials' console desks (Allocation, Admit cards, Finance, Helpdesk, Campaigns, and any
    other desk that wants them). The API is deliberately small and stable: add to it, do not rename or retype.
 
-   Data:        DataTable, useCursorList, KpiRow, SegBar
-   Panels:      QPanel (loading / error / reconnecting for one query), PanelError, errorInfo
+   House rules these components enforce (owner review, REVISION 3): state is written in words, colour is calm (red or amber only
+   for a real problem), no raw identifiers or enum codes on screen (labels come from lib/labels.ts), technical detail only
+   behind the "Show technical names" switch.
+
+   Data:        DataTable, useCursorList, KpiRow (3 figures at most), SegBar
+   Panels:      QPanel (loading / error / reconnecting for one query), PanelError, PanelBoundary, errorInfo
    Filters:     FilterBar, FilterField, SearchBox
-   Atoms:       StatusTag, When, Age, ShortId, Digest, Money (+ rupees, relTime, fmtLong), JsonPeek, ResultNote, Consequences
+   Atoms:       StatusTag, When, Age, ShortId (a copy-reference button), Digest, Money (+ rupees, relTime, fmtLong), JsonPeek (technical names only), ResultNote, Consequences
    Explaining:  TableLegend (what the tags and columns mean, under a table), StatusGuide (status / what it means / what to do next), AuditDrawer
    Operations:  ConfirmAction, useConfirmed, OpState (a long-running operation with polling)
    Helpers:     useCan, toCsv, downloadCsv, copyText */
-import { useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Component, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { ErrorInfo, ReactNode } from 'react';
 import { ApiError, fmtInr, serverNow } from '../../lib/api';
 import { saveBlob } from '../../lib/download';
 import { useExam } from '../../lib/exam';
-import { fmtCount, fmtDay, fmtDur, fmtHm, fmtHms, fmtStamp, shortId } from '../../lib/format';
+import { fmtCount, fmtDay, fmtDur, fmtHm, fmtHms, fmtStamp } from '../../lib/format';
+import { EVENT_LABEL, humanise, statusLabel, useTechnicalNames } from '../../lib/labels';
 import { useNow, useQuery } from '../../lib/hooks';
 import type { Query } from '../../lib/hooks';
 import { useSession } from '../../lib/session';
@@ -111,14 +115,14 @@ export function fmtLong(t: string | number | Date | null | undefined, seconds = 
   return `${fmtDay(ms)}, ${seconds ? fmtHms(ms) : fmtHm(ms)} IST`;
 }
 
-/** Relative and absolute time, both in IST: "4 min ago" over "4 Dec 2026, 21:20 IST" (`long`: with the weekday). */
-export function When({ at, inline, seconds, long }: { at: string | number | Date | null | undefined; inline?: boolean; seconds?: boolean; long?: boolean }) {
+/** Relative and absolute time, both in IST: "4 min ago" over "4 Dec 2026, 21:20 IST" (`long`: with the weekday). `now` lets a desk measure against the exam clock instead of the server clock. */
+export function When({ at, inline, seconds, long, now, empty = '—' }: { at: string | number | Date | null | undefined; inline?: boolean; seconds?: boolean; long?: boolean; now?: () => number; empty?: string }) {
   useTick();
   const ms = at === null || at === undefined || at === '' ? NaN : new Date(at).getTime();
-  if (Number.isNaN(ms)) return <span className="muted">—</span>;
+  if (Number.isNaN(ms)) return <span className="muted">{empty}</span>;
   return (
     <span className={`kit-when ${inline ? 'inline' : ''}`}>
-      <span className="rel">{relTime(ms)}</span>
+      <span className="rel">{relTime(ms, now ? now() : undefined)}</span>
       <time className="abs" dateTime={new Date(ms).toISOString()}>
         {long ? fmtLong(ms, seconds) : fmtStamp(ms, seconds)}
       </time>
@@ -164,17 +168,20 @@ export async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function CopyIcon({ text, label }: { text: string; label: string }) {
+/** A copy button for a reference the helpdesk or a spreadsheet may need. People never read raw identifiers: the full value goes to the clipboard, nothing is printed. */
+export function CopyRef({ text, label = 'reference', withText }: { text: string | null | undefined; label?: string; withText?: boolean }) {
   const [done, setDone] = useState(false);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  if (!text) return <span className="muted">—</span>;
+  const what = label.replace(/\bids?\b/i, 'reference');
   return (
     <button
       type="button"
-      className="kit-copy"
+      className={withText ? 'kit-copytext' : 'kit-copy'}
       data-done={done ? 'true' : undefined}
-      aria-label={done ? 'Copied' : `Copy ${label}`}
-      title={done ? 'Copied' : `Copy ${label}`}
+      aria-label={done ? 'Copied' : `Copy ${what}`}
+      title={done ? 'Copied' : `Copy ${what}`}
       onClick={(e) => {
         e.stopPropagation();
         void copyText(text).then((ok) => {
@@ -186,22 +193,25 @@ function CopyIcon({ text, label }: { text: string; label: string }) {
       }}
     >
       <Icon name={done ? 'check' : 'copy'} size={13} />
+      {withText ? <span>{done ? 'Copied' : `Copy ${what}`}</span> : null}
     </button>
   );
 }
 
-/** A truncated identifier with the full value on hover and a copy button. */
-export function ShortId({ id, n = 8, label = 'id' }: { id: string | null | undefined; n?: number; label?: string }) {
+/** A reference to a record. Raw identifiers are not shown: a copy button stands in (the full value goes to the clipboard); the text itself appears only when technical names are switched on. */
+export function ShortId({ id, n = 8, label = 'reference' }: { id: string | null | undefined; n?: number; label?: string }) {
+  const [tech] = useTechnicalNames();
   if (!id) return <span className="muted">—</span>;
+  if (!tech) return <CopyRef text={id} label={label} />;
   return (
     <span className="kit-id">
-      <code title={id}>{shortId(id, n)}</code>
-      <CopyIcon text={id} label={label} />
+      <code title={id}>{id.length > n + 1 ? `${id.slice(0, n)}…` : id}</code>
+      <CopyRef text={id} label={label} />
     </span>
   );
 }
 
-/** A hash: first `head` and last `tail` characters, full value on hover, copyable. */
+/** A hash: first `head` and last `tail` characters, full value on hover, copyable. A digest is a fingerprint officials compare, not a name, so it stays visible. */
 export function Digest({ value, head = 10, tail = 6 }: { value: string | null | undefined; head?: number; tail?: number }) {
   if (!value) return <span className="muted">—</span>;
   const text = value.length > head + tail + 1 ? `${value.slice(0, head)}…${value.slice(-tail)}` : value;
@@ -210,40 +220,64 @@ export function Digest({ value, head = 10, tail = 6 }: { value: string | null | 
       <code className="kit-digest" title={value}>
         {text}
       </code>
-      <CopyIcon text={value} label="digest" />
+      <CopyRef text={value} label="digest" />
     </span>
   );
 }
 
-const TONES: Record<string, Tone> = {
-  // good
-  ACTIVE: 'ok', VALID: 'ok', ISSUED: 'ok', READY: 'ok', CAPTURED: 'ok', PROCESSED: 'ok', DELIVERED: 'ok', REACHED: 'ok', COMPLETED: 'ok',
-  COMPLETE: 'ok', APPLIED: 'ok', PAID: 'ok', OK: 'ok', CHARGE: 'ok', IDENTICAL: 'ok', MATCH: 'ok', RESOLVED: 'ok', ACKED: 'ok', PASS: 'ok',
-  // in progress or waiting
-  PENDING: 'warn', RUNNING: 'warn', QUEUED: 'warn', GENERATING: 'warn', PLANNING: 'warn', SENT: 'warn', RESERVED: 'warn', UNKNOWN: 'warn',
-  NO_RECEIPT: 'warn', REFUND: 'warn', OPEN: 'warn', COLLECTING: 'warn', SENDING: 'warn', WARNING: 'warn', CREATED: 'warn', REPLACED: 'warn',
-  // neutral facts
-  UNCHANGED: 'info', WAIVER: 'info', WAIVED: 'info', INFO: 'info', RELEASE: 'info', HEAL: 'info', FULL: 'info', TOPUP: 'info', CANCEL_MOVE: 'info',
-  // bad
-  CANCELLED: 'bad', FAILED: 'bad', REJECTED: 'bad', SUPERSEDED: 'bad', WITHDRAWN: 'bad', EXPIRED: 'bad', DUPLICATE: 'bad', DISPUTED: 'bad',
-  CRITICAL: 'bad', ERROR: 'bad', MISMATCH: 'bad',
+/* Colour carries meaning only for a real problem: red for something failed or disputed, amber for something that needs a person.
+   Everything else (active, paid, issued, queued, replaced...) is the same quiet outline tag; the word says the state. */
+const BAD_STATUS = new Set(['FAILED', 'REJECTED', 'DISPUTED', 'ERROR', 'CRITICAL', 'MISMATCH', 'DIFFERS', 'EXPIRED', 'UNREADABLE', 'CORRUPT']);
+const WARN_STATUS = new Set(['WARNING', 'NO_RECEIPT', 'NEEDS_ATTENTION', 'FLAGGED', 'ABSENT_CONFLICT', 'CONFLICTING_UPLOAD']);
+export const statusTone = (status: string): Tone => {
+  const k = status.toUpperCase().replace(/[\s-]+/g, '_');
+  return BAD_STATUS.has(k) ? 'bad' : WARN_STATUS.has(k) ? 'warn' : 'info';
 };
-export const statusTone = (status: string): Tone => TONES[status.toUpperCase().replace(/[\s-]+/g, '_')];
 
-/** The one status tag of every desk: same word, same colour, everywhere. `tone`/`label` override the shared table. */
+/** The one status tag of every desk: same word, same look, everywhere. A raw code (ISSUED, NO_RECEIPT) is turned into words through lib/labels.ts; `label` overrides the words, `tone` the colour.
+    Only a problem (amber, red) is boxed; every other state is the plain word, so a problem is the one thing that stands out. */
 export function StatusTag({ status, tone, label, title, icon }: { status: string | null | undefined; tone?: Tone; label?: ReactNode; title?: string; icon?: IconName }) {
   if (!status) return <span className="muted">—</span>;
   const t = tone ?? statusTone(status);
+  const words = label ?? (/^[A-Z0-9_]+$/.test(status) ? statusLabel(status) : status);
+  if (t !== 'warn' && t !== 'bad') {
+    return (
+      <span className="kit-state" title={title}>
+        {words}
+      </span>
+    );
+  }
   return (
     <span title={title}>
       <Badge tone={t} icon={icon}>
-        {label ?? status.replace(/_/g, ' ')}
+        {words}
       </Badge>
     </span>
   );
 }
 
 /* ================================================================== errors and panels */
+
+const UUID_SRC = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+/** A sentence written by a service may quote internal ids, order numbers, event names and status codes. People read it without them. */
+export function plainText(s: string | null | undefined): string {
+  if (!s) return '';
+  return s
+    .replace(new RegExp(`\\s*\\([^()]*${UUID_SRC}[^()]*\\)`, 'gi'), '')
+    .replace(/\s*\(order [^)]*\)/gi, '')
+    .replace(/\border\s+order_\w+/gi, 'the order')
+    .replace(new RegExp(UUID_SRC, 'gi'), '…')
+    .replace(/\b[a-z]+\.[a-z_]+\b/g, (m) => (m in EVENT_LABEL ? EVENT_LABEL[m]!.toLowerCase() : m))
+    .replace(/\b[A-Z]{4,}(?:_[A-Z]+)*\b/g, (m) => (statusLabel(m) || humanise(m)).toLowerCase())
+    .replace(/\bheal(?:ing)? the run\b/gi, 'run a repair')
+    .replace(/\bcard\(s\)/gi, 'cards')
+    .replace(/\btargets\b/gi, 'candidates')
+    .replace(/\bstatus quer(?:y|ies)\b/gi, (m) => (m.toLowerCase().endsWith('ies') ? 'gateway checks' : 'gateway check'))
+    .replace(/\bcallbacks\b/gi, 'confirmation messages')
+    .replace(/\bcallback\b/gi, 'confirmation message')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
 
 export interface ErrInfo {
   kind: 'unavailable' | 'forbidden' | 'missing' | 'conflict' | 'other';
@@ -262,32 +296,33 @@ export function errorInfo(e: unknown): ErrInfo {
   return { kind: 'other', status: -1, message: e instanceof Error ? e.message : String(e ?? 'Something went wrong') };
 }
 
+/** A reference an operator can quote when something failed: short, muted, copyable. Shown on error notes only. */
 export function TraceLine({ traceId }: { traceId?: string | null }) {
   if (!traceId) return null;
   return (
     <span className="kit-trace">
-      <span>Trace</span>
-      <ShortId id={traceId} n={18} label="trace id" />
-      <Link to={`/console?trace=${encodeURIComponent(traceId)}#trace`}>open in the trace explorer</Link>
+      <span>Reference</span>
+      <code title={traceId}>{traceId.length > 16 ? `${traceId.slice(0, 16)}…` : traceId}</code>
+      <CopyRef text={traceId} label="reference" />
     </span>
   );
 }
 
-/** One panel's failure, in words. A service that is down is called "unavailable" (the rest of the page keeps working). */
+/** One panel's failure, in words. A part that is down is called "not available right now" (the rest of the page keeps working). `service` is a plain name such as "Payments" (see serviceLabel). */
 export function PanelError({ error, onRetry, service, title, missing }: { error: unknown; onRetry?: () => void; service?: string; title?: string; missing?: string }) {
   const i = errorInfo(error);
   const retry = onRetry ? (
     <div style={{ marginTop: 8 }}>
-      <Btn size="sm" variant="outline" icon="refresh" onClick={onRetry}>
+      <Btn size="sm" variant="outline" onClick={onRetry}>
         Try again
       </Btn>
     </div>
   ) : null;
   if (i.kind === 'unavailable') {
     return (
-      <Alert tone="warn" icon="server" title={`${service ? `${service} service` : 'Service'} unavailable`}>
-        {i.status === 0 ? 'The server could not be reached. ' : 'The service did not answer. '}
-        Nothing was lost; the other panels on this page keep working.
+      <Alert tone="warn" title={service ? `${service}: not available right now` : 'Not available right now'}>
+        {i.status === 0 ? 'The server could not be reached. ' : 'It did not answer. '}
+        Nothing was lost; the rest of this page keeps working.
         <TraceLine traceId={i.traceId} />
         {retry}
       </Alert>
@@ -295,18 +330,13 @@ export function PanelError({ error, onRetry, service, title, missing }: { error:
   }
   if (i.kind === 'forbidden') {
     return (
-      <Alert tone="info" icon="lock" title="Not available to your role">
+      <Alert tone="info" title="Not available to your role">
         {i.message || 'Your role may not read this.'}
-        <TraceLine traceId={i.traceId} />
       </Alert>
     );
   }
   if (i.kind === 'missing' && missing) {
-    return (
-      <Alert tone="info" title={missing}>
-        <TraceLine traceId={i.traceId} />
-      </Alert>
-    );
+    return <Alert tone="info" title={missing} />;
   }
   return (
     <Alert tone="bad" title={title ?? 'We could not load this'}>
@@ -318,10 +348,33 @@ export function PanelError({ error, onRetry, service, title, missing }: { error:
 }
 
 const Reconnecting = () => (
-  <Alert tone="warn" icon="wifi" className="reconnect">
+  <Alert tone="warn" className="reconnect">
     Showing the last good data; we are reconnecting.
   </Alert>
 );
+
+/** One part of a desk failing to draw (unexpected data) must never take the rest of the page with it. */
+export class PanelBoundary extends Component<{ what: string; children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null };
+  static getDerivedStateFromError(error: Error): { error: Error } {
+    return { error };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo): void {
+    // eslint-disable-next-line no-console
+    console.error(`panel "${this.props.what}" failed to render`, error, info.componentStack);
+  }
+  render(): ReactNode {
+    if (!this.state.error) return this.props.children;
+    return (
+      <Alert tone="bad" title={`${this.props.what} could not be shown`}>
+        The data did not look as expected. The rest of this desk keeps working.{' '}
+        <button type="button" className="linkbtn" onClick={() => this.setState({ error: null })}>
+          Try again
+        </button>
+      </Alert>
+    );
+  }
+}
 
 /** A console panel fed by one query: skeleton, per-panel error, last-good-data banner, manual refresh. */
 export function QPanel<T>({
@@ -387,19 +440,19 @@ export function QPanel<T>({
       ) : (
         <>
           {q.error ? <Reconnecting /> : null}
-          {children(q.data)}
+          <PanelBoundary what={typeof title === 'string' ? title : 'This panel'}>{children(q.data)}</PanelBoundary>
         </>
       )}
     </Panel>
   );
 }
 
-/** What an operation answered, in plain words, with the trace id staff can look up. */
+/** What an operation answered, in plain words. Only a problem carries a reference an operator can quote; a success is just said. */
 export function ResultNote({ tone = 'ok', title, children, traceId, onClose }: { tone?: 'ok' | 'warn' | 'bad' | 'info'; title: ReactNode; children?: ReactNode; traceId?: string | null; onClose?: () => void }) {
   return (
-    <Alert tone={tone} title={title} role="status">
+    <Alert tone={tone === 'ok' ? 'info' : tone} title={title} role="status">
       {children}
-      <TraceLine traceId={traceId} />
+      {tone === 'warn' || tone === 'bad' ? <TraceLine traceId={traceId} /> : null}
       {onClose ? (
         <div style={{ marginTop: 6 }}>
           <button type="button" className="linkbtn small" onClick={onClose}>
@@ -425,8 +478,9 @@ export function Consequences({ items, lead }: { items: ReactNode[]; lead?: React
   );
 }
 
-/** Collapsible raw JSON (digests, stats, error details): for the person who needs to read exactly what the API said. */
-export function JsonPeek({ data, label = 'Raw response', open }: { data: unknown; label?: string; open?: boolean }) {
+/** Collapsible raw JSON: a technical view, so it is drawn only when the operator has switched technical names on. */
+export function JsonPeek({ data, label = 'Technical record', open }: { data: unknown; label?: string; open?: boolean }) {
+  const [tech] = useTechnicalNames();
   const text = useMemo(() => {
     try {
       const s = JSON.stringify(data, null, 2) ?? '';
@@ -435,12 +489,13 @@ export function JsonPeek({ data, label = 'Raw response', open }: { data: unknown
       return String(data);
     }
   }, [data]);
+  if (!tech) return null;
   return (
     <details className="kit-peek" open={open}>
       <summary>{label}</summary>
       <div className="kit-peek-in">
         <span className="kit-peek-copy">
-          <CopyIcon text={text} label="JSON" />
+          <CopyRef text={text} label="JSON" />
         </span>
         <pre>{text}</pre>
       </div>
@@ -510,7 +565,7 @@ export function AuditDrawer({
   lede,
   facts,
   data,
-  dataLabel = 'Raw record',
+  dataLabel = 'Technical record',
   traceId,
   children,
 }: {
@@ -544,15 +599,17 @@ export interface KpiItem {
   label: ReactNode;
   value: ReactNode;
   sub?: ReactNode;
+  /** only 'bad' changes how a figure looks (red: something is wrong); the others are accepted for older callers and ignored */
   tone?: 'sun' | 'ok' | 'bad';
   title?: string;
 }
+/** The few figures a desk is read for: three at most, flat and unframed. Anything more belongs in a table or a summary list. */
 export function KpiRow({ items, loading }: { items: KpiItem[]; loading?: boolean }) {
   return (
     <div className="kit-kpis" role="list" aria-label="Key figures">
       {items.map((it, i) => (
         <div key={it.key ?? i} role="listitem" title={it.title}>
-          <Stat label={it.label} value={loading ? <span className="skel kit-kpi-skel" /> : it.value} sub={loading ? undefined : it.sub} tone={it.tone} />
+          <Stat label={it.label} value={loading ? <span className="skel kit-kpi-skel" /> : it.value} sub={loading ? undefined : it.sub} tone={it.tone === 'bad' ? 'bad' : undefined} />
         </div>
       ))}
     </div>
@@ -592,7 +649,7 @@ export function FilterBar({ children, onReset, active = true, label = 'Filters' 
     <div className="kit-filters" role="group" aria-label={label}>
       {children}
       {onReset ? (
-        <Btn size="sm" variant="ghost" icon="x" onClick={onReset} disabled={!active}>
+        <Btn size="sm" variant="ghost" onClick={onReset} disabled={!active}>
           Clear filters
         </Btn>
       ) : null}
@@ -611,7 +668,6 @@ export function FilterField({ label, children, grow }: { label: string; children
 export function SearchBox({ value, onChange, placeholder = 'Search…', label = 'Search', block }: { value: string; onChange: (v: string) => void; placeholder?: string; label?: string; block?: boolean }) {
   return (
     <div className={`kit-search ${block ? 'block' : ''}`}>
-      <Icon name="search" size={15} />
       <input type="search" value={value} placeholder={placeholder} aria-label={label} onChange={(e) => onChange(e.target.value)} />
     </div>
   );
@@ -675,6 +731,7 @@ export interface DataTableProps<T> {
   empty?: ReactNode;
   /** text the filter box searches (defaults to every column's CSV/sort value) */
   search?: (r: T) => string;
+  searchRows?: (rows: T[], query: string) => T[];
   searchPlaceholder?: string;
   /** extra controls next to the filter box (FilterField s) */
   filters?: ReactNode;
@@ -705,7 +762,16 @@ function compareCells(a: Cell, b: Cell): number {
 }
 const isBlank = (v: Cell): boolean => v === null || v === undefined || v === '';
 
+/** A table that never takes the page down with it: a cell that cannot be drawn is reported in place of the table. */
 export function DataTable<T>(p: DataTableProps<T>) {
+  return (
+    <PanelBoundary what={p.label}>
+      <DataTableInner<T> {...p} />
+    </PanelBoundary>
+  );
+}
+
+function DataTableInner<T>(p: DataTableProps<T>) {
   const { rows, columns: allColumns, rowKey } = p;
   const columns = useMemo(() => allColumns.filter((c) => !c.csvOnly), [allColumns]);
   const [query, setQuery] = useState('');
@@ -723,13 +789,14 @@ export function DataTable<T>(p: DataTableProps<T>) {
 
   const filtered = useMemo(() => {
     if (!rows) return undefined;
+    if (p.searchRows) return p.searchRows(rows, deferred);
     const tokens = deferred.toLowerCase().split(/\s+/).filter(Boolean);
     if (!tokens.length) return rows;
     return rows.filter((r) => {
       const t = searchText(r).toLowerCase();
       return tokens.every((k) => t.includes(k));
     });
-  }, [rows, deferred, searchText]);
+  }, [rows, deferred, searchText, p.searchRows]);
 
   const sorted = useMemo(() => {
     if (!filtered) return undefined;
@@ -789,7 +856,7 @@ export function DataTable<T>(p: DataTableProps<T>) {
           {p.refreshing ? <span className="spinner" style={{ width: 13, height: 13, borderWidth: 2, marginLeft: 8, verticalAlign: -2 }} aria-label="Refreshing" /> : null}
         </span>
         {p.csv ? (
-          <Btn size="sm" variant="outline" icon="download" onClick={exportCsv} disabled={!hasRows || total === 0} title={`Download the ${fmtCount(total)} matching rows, in the order shown, as CSV`}>
+          <Btn size="sm" variant="outline" onClick={exportCsv} disabled={!hasRows || total === 0} title={`Download the ${fmtCount(total)} matching rows, in the order shown, as CSV`}>
             Export CSV
           </Btn>
         ) : null}
@@ -893,7 +960,7 @@ export function DataTable<T>(p: DataTableProps<T>) {
           {p.more ? (
             <span className="row" style={{ gap: 10 }}>
               {p.more.hasMore ? (
-                <Btn size="sm" variant="outline" icon="arrow-down" busy={p.more.loading} onClick={p.more.onMore}>
+                <Btn size="sm" variant="outline" busy={p.more.loading} onClick={p.more.onMore}>
                   {p.more.label ?? 'Load more'}
                 </Btn>
               ) : (
@@ -1111,9 +1178,9 @@ export function ConfirmAction<R = unknown>({
 
 export type OpPhase = 'queued' | 'running' | 'done' | 'failed';
 const PHASE_TAG: Record<OpPhase, { label: string; tone: Tone }> = {
-  queued: { label: 'Queued', tone: 'warn' },
-  running: { label: 'Running', tone: 'warn' },
-  done: { label: 'Completed', tone: 'ok' },
+  queued: { label: 'Waiting to start', tone: 'info' },
+  running: { label: 'Running', tone: 'info' },
+  done: { label: 'Finished', tone: 'info' },
   failed: { label: 'Failed', tone: 'bad' },
 };
 export const fmtClock = (ms: number): string => {
@@ -1176,7 +1243,6 @@ export function OpState<T>({
       <header>
         <StatusTag status={tagged.label} tone={tagged.tone} />
         <h4>{title}</h4>
-        <ShortId id={id} n={8} label="operation id" />
         <span className="grow" />
         <span className="kit-op-elapsed">{dur !== undefined && dur !== null ? `took ${fmtDur(dur / 1000)}` : !settled ? `running for ${fmtDur(Math.max(0, now - t0.current) / 1000)}` : ''}</span>
         {onDismiss && settled ? (
@@ -1186,10 +1252,10 @@ export function OpState<T>({
         ) : null}
       </header>
       <div className="kit-op-body">
-        {q.data === undefined && q.error ? <PanelError error={q.error} onRetry={() => void q.reload()} title="We could not read the state of this operation" /> : body(q.data, ph)}
+        {q.data === undefined && q.error ? <PanelError error={q.error} onRetry={() => void q.reload()} title="We could not read the progress of this operation" /> : body(q.data, ph)}
         {q.data !== undefined && q.error ? <p className="muted small" style={{ margin: '8px 0 0' }}>Reconnecting; showing the last state we read.</p> : null}
       </div>
-      {traceId ? (
+      {traceId && ph === 'failed' ? (
         <footer>
           <TraceLine traceId={traceId} />
         </footer>

@@ -6,15 +6,16 @@ import { useExamPath } from '../../lib/exam';
 import { asArray, isObj, num } from '../../lib/extract';
 import { fmtCount, fmtDur, fmtPct } from '../../lib/format';
 import { useApi, useDocTitle } from '../../lib/hooks';
+import { serviceLabel } from '../../lib/labels';
 import { DISTRICTS, districtName } from '../../lib/reference';
+import { searchCentres } from '../../lib/search';
 import { useSession } from '../../lib/session';
 import { useToast } from '../../lib/toast';
-import { Alert, Btn, Empty, Field, KV, Meter, Panel, Tabs } from '../../ui/comp';
+import { Alert, Btn, Empty, Field, KV, Panel, Tabs } from '../../ui/comp';
 import { Dialog } from '../../ui/dialog';
-import { Icon } from '../../ui/Icon';
 import { ConsoleHead } from '../../ui/shell';
-import { ExamGate, AuditDrawer, Consequences, DataTable, Digest, FilterBar, FilterField, JsonPeek, KpiRow, OpState, PanelError, ResultNote, SearchBox, ShortId, StatusTag, TableLegend, When, errorInfo, fmtLong, useCan, useConfirmed } from './kit';
-import type { Col, OpPhase } from './kit';
+import { ExamGate, AuditDrawer, Consequences, DataTable, Digest, FilterBar, FilterField, JsonPeek, KpiRow, OpState, PanelBoundary, PanelError, ResultNote, SearchBox, StatusTag, TableLegend, When, errorInfo, fmtLong, plainText, useCan, useConfirmed } from './kit';
+import type { Col, OpPhase, Tone } from './kit';
 import './allocation.css';
 
 /* ------------------------------------------------------------------ what the allocation service says (services/allocation/routes.ts) */
@@ -33,6 +34,7 @@ interface CentreRow extends Slice {
   centreId: string;
   name: string;
   district: string;
+  address?: string;
   status: 'ACTIVE' | 'CANCELLED';
   shifts: ShiftSlice[];
 }
@@ -95,6 +97,11 @@ interface CardsSummaryLite {
   cards?: Record<string, number>;
   queued?: { urgentWaiting?: number };
 }
+interface NotesLite {
+  notifications?: { byKind?: Record<string, Record<string, number>> };
+}
+/** how many "your admit card was re-issued" messages exist so far, whatever their state */
+const reissuedOf = (n: NotesLite | null | undefined): number => Object.values(n?.notifications?.byKind?.CARD_REISSUED ?? {}).reduce((a, b) => a + b, 0);
 
 interface StartedRun {
   id: string;
@@ -104,10 +111,11 @@ interface StartedRun {
   traceId?: string;
 }
 type StartRun = (kind: 'FULL' | 'TOPUP', seed: string, replace: boolean) => Promise<void>;
-type Tab = 'centres' | 'runs' | 'cancel';
+type Tab = 'centres' | 'districts' | 'runs' | 'cancel';
 const KIND_LABEL: Record<Run['kind'], string> = { FULL: 'Full allocation', TOPUP: 'Top-up', CANCEL_MOVE: 'Centre cancellation' };
 const isOpen = (r: Run): boolean => r.state === 'QUEUED' || r.state === 'RUNNING';
 const seatedAt = (c: CentreRow): number => c.shifts.reduce((n, s) => n + s.assigned, 0);
+const findCentres = (rows: CentreRow[], query: string) => searchCentres(rows, query, districtName);
 const phaseOf = (r: Run): OpPhase => (r.state === 'COMPLETED' ? 'done' : r.state === 'FAILED' ? 'failed' : r.state === 'RUNNING' ? 'running' : 'queued');
 
 function AllocationDesk() {
@@ -116,7 +124,7 @@ function AllocationDesk() {
   const { session } = useSession();
   const isAdmin = session?.role === 'admin';
   const [sp, setSp] = useSearchParams();
-  const tab: Tab = (['centres', 'runs', 'cancel'] as const).find((t) => t === sp.get('tab')) ?? 'centres';
+  const tab: Tab = (['centres', 'districts', 'runs', 'cancel'] as const).find((t) => t === sp.get('tab')) ?? 'centres';
   const setTab = useCallback(
     (t: Tab) =>
       setSp(
@@ -157,18 +165,17 @@ function AllocationDesk() {
 
   const kpis = s
     ? [
-        { key: 'a', label: 'Applicants', value: fmtCount(s.applicants.active), sub: `${fmtCount(s.applicants.withdrawn)} withdrawn, not counted` },
-        { key: 'seated', label: 'Seated', value: fmtCount(s.applicants.seated), tone: 'ok' as const, sub: 'each holds exactly one seat' },
         {
-          key: 'unseated',
-          label: 'Unseated',
-          value: fmtCount(s.applicants.unseated),
-          tone: s.applicants.unseated > 0 ? ('sun' as const) : ('ok' as const),
-          sub: s.applicants.unseated === 0 ? 'everyone has a seat' : `${fmtCount(s.applicants.pendingNextRun)} waiting for the next run${s.applicants.unallocated ? `, ${fmtCount(s.applicants.unallocated)} reported with no seat` : ''}`,
+          key: 'seated',
+          label: 'Candidates seated',
+          value: fmtCount(s.applicants.seated),
+          tone: s.applicants.unseated > 0 ? ('bad' as const) : undefined,
+          sub:
+            s.applicants.unseated === 0
+              ? `of ${fmtCount(s.applicants.active)} applicants; everyone holds exactly one seat${s.applicants.withdrawn ? ` (${fmtCount(s.applicants.withdrawn)} withdrawn applications are not counted)` : ''}`
+              : `of ${fmtCount(s.applicants.active)} applicants; ${fmtCount(s.applicants.unseated)} still without a seat (${fmtCount(s.applicants.pendingNextRun)} waiting for the next run${s.applicants.unallocated ? `, ${fmtCount(s.applicants.unallocated)} reported with no seat` : ''})`,
         },
-        { key: 'c', label: 'Centres', value: fmtCount(s.totals.activeCentres), sub: `${s.totals.cancelledCentres} cancelled · ${s.districts.filter((d) => d.centres > 0).length} districts` },
-        { key: 'cap', label: 'Capacity', value: fmtCount(s.totals.capacity), sub: `seats over ${s.shifts.length} shifts · ${fmtCount(s.totals.free)} free` },
-        { key: 'u', label: 'Utilisation', value: fmtPct(s.totals.utilisation, 1), sub: fullest(centres) },
+        { key: 'seats', label: 'Seats in all three shifts', value: fmtCount(s.totals.capacity), sub: `${fmtCount(s.totals.free)} free in ${fmtCount(s.totals.activeCentres)} centres${s.totals.cancelledCentres ? `; ${fmtCount(s.totals.cancelledCentres)} cancelled` : ''}` },
       ]
     : [];
 
@@ -192,45 +199,45 @@ function AllocationDesk() {
     <div className="kit-page alloc-page stack">
       <ConsoleHead
         title="Allocation desk"
-        lede="Seats are allotted by district preference, then by the time of application, with accessibility needs met first. Running the allocation again on the same data must give exactly the same result; the digests below let you check that."
+        lede="Seats go by district preference, then time of application, with accessibility needs met first. The same data must always give the same seats."
         actions={
           <>
             {isAdmin ? (
-              <Btn variant="ghost" icon="sliders" onClick={() => setDemoOpen(true)} title="Demo helper: creates centres for a rehearsal exam">
+            <Btn variant="ghost" onClick={() => setDemoOpen(true)} title="Demo helper: creates centres for a rehearsal exam">
                 Demo: generate centres
               </Btn>
             ) : null}
-            <Btn variant="outline" icon="map-pin" onClick={() => setTab('cancel')}>
+            <Btn variant="outline" onClick={() => setTab('cancel')}>
               Cancel a centre
             </Btn>
-            <Btn icon="play" onClick={() => setRunOpen(true)}>
+            <Btn onClick={() => setRunOpen(true)}>
               Run allocation
             </Btn>
           </>
         }
       />
 
-      {summary.error && !s ? <PanelError error={summary.error} onRetry={() => void summary.reload()} service="Allocation" /> : <KpiRow items={kpis} loading={!s} />}
+      {summary.error && !s ? (
+        tab === 'runs' || tab === 'cancel' ? <PanelError error={summary.error} onRetry={() => void summary.reload()} service={serviceLabel('allocation')} /> : null
+      ) : (
+        <KpiRow items={kpis} loading={!s} />
+      )}
 
       <Tabs<Tab>
         label="Allocation sections"
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: 'centres', label: 'Centres and seats', count: s ? s.totals.centres : undefined },
-          { id: 'runs', label: 'Runs and determinism', count: runs?.length },
-          { id: 'cancel', label: 'Centre cancellation', count: runs ? cancelRuns.length : undefined },
+          { id: 'centres', label: 'Centres and seats' },
+          { id: 'districts', label: 'Districts' },
+          { id: 'runs', label: 'Runs and determinism' },
+          { id: 'cancel', label: 'Centre cancellation' },
         ]}
       />
 
       {tab === 'centres' ? (
         <div className="stack" role="tabpanel" aria-label="Centres and seats">
-          {s && s.districts.length ? (
-            <Panel title="Districts at a glance" icon="grid" dense>
-              <DistrictGrid districts={s.districts} centres={centres} selected={district} onPick={setDistrict} />
-            </Panel>
-          ) : null}
-          <Panel title="Centres" icon="building" dense>
+          <Panel title="Centres" dense foot={s && centres.length ? <span className="muted small">{fullest(centres)}</span> : undefined}>
             <CentresTable
               centres={s ? filteredCentres : undefined}
               total={centres.length}
@@ -276,11 +283,35 @@ function AllocationDesk() {
         </div>
       ) : null}
 
-      {tab === 'runs' ? (
-        <RunsTab runsQ={runsQ} runs={runs} summary={s} fullDone={fullDone} onRun={() => setRunOpen(true)} onSettled={() => void summary.reload()} active={active} onDismissActive={() => setActive(null)} startRun={startRun} />
+      {tab === 'districts' ? (
+        <PanelBoundary what="Districts">
+          <Panel title="Seats in each district" dense>
+            <DistrictTable
+              districts={s?.districts}
+              centres={centres}
+              error={summary.error}
+              refreshing={summary.refreshing}
+              onRetry={() => void summary.reload()}
+              onPick={(code) => {
+                setDistrict(code);
+                setTab('centres');
+              }}
+            />
+          </Panel>
+        </PanelBoundary>
       ) : null}
 
-      {tab === 'cancel' ? <CancelTab summary={s} centres={centres} runs={runs} cancelRuns={cancelRuns} preselect={picked} onChanged={() => void Promise.all([summary.reload(), runsQ.reload()])} /> : null}
+      {tab === 'runs' ? (
+        <PanelBoundary what="Runs and determinism">
+          <RunsTab runsQ={runsQ} runs={runs} summary={s} fullDone={fullDone} onRun={() => setRunOpen(true)} onSettled={() => void summary.reload()} active={active} onDismissActive={() => setActive(null)} startRun={startRun} />
+        </PanelBoundary>
+      ) : null}
+
+      {tab === 'cancel' ? (
+        <PanelBoundary what="Centre cancellation">
+          <CancelTab summary={s} centres={centres} runs={runs} cancelRuns={cancelRuns} preselect={picked} onChanged={() => void Promise.all([summary.reload(), runsQ.reload()])} />
+        </PanelBoundary>
+      ) : null}
 
       <RunDialog open={runOpen} onClose={() => setRunOpen(false)} summary={s} onStart={startRun} />
       <DemoDialog open={demoOpen} onClose={() => setDemoOpen(false)} onDone={() => void summary.reload()} />
@@ -292,60 +323,43 @@ function AllocationDesk() {
 function fullest(centres: CentreRow[]): string {
   let best: { c: CentreRow; sh: ShiftSlice } | null = null;
   for (const c of centres) for (const sh of c.shifts) if (sh.capacity > 0 && (!best || sh.utilisation > best.sh.utilisation)) best = { c, sh };
-  return best ? `fullest slot ${fmtPct(best.sh.utilisation, 1)} (${best.c.centreId}, shift ${best.sh.shift}); never above 100%` : 'no slot above 100%';
+  return best ? `Fullest slot: ${fmtPct(best.sh.utilisation, 1)} (centre ${best.c.centreId}, shift ${best.sh.shift}). A slot never goes above 100%.` : 'A slot never goes above 100%.';
 }
 
-/* ================================================================== districts at a glance */
+/* ================================================================== districts */
 
-function DistrictGrid({ districts, centres, selected, onPick }: { districts: DistrictRow[]; centres: CentreRow[]; selected: string; onPick: (code: string) => void }) {
-  const live = districts.filter((d) => d.capacity > 0);
-  const lo = live.length ? Math.min(...live.map((d) => d.utilisation)) : 0;
-  const hi = live.length ? Math.max(...live.map((d) => d.utilisation)) : 1;
-  const step = (u: number): number => (hi === lo ? 2 : Math.min(4, Math.floor(((u - lo) / (hi - lo)) * 5)));
+function DistrictTable({ districts, centres, error, refreshing, onRetry, onPick }: { districts: DistrictRow[] | undefined; centres: CentreRow[]; error: unknown; refreshing: boolean; onRetry: () => void; onPick: (code: string) => void }) {
   const cancelled = useMemo(() => {
     const m = new Map<string, number>();
     for (const c of centres) if (c.status === 'CANCELLED') m.set(c.district, (m.get(c.district) ?? 0) + 1);
     return m;
   }, [centres]);
+  const columns: Array<Col<DistrictRow>> = [
+    { key: 'name', header: 'District', nowrap: true, sort: (d) => d.name, cell: (d) => d.name },
+    { key: 'centres', header: 'Centres', align: 'right', nowrap: true, sort: (d) => d.centres, cell: (d) => <span className="num">{fmtCount(d.centres)}</span> },
+    { key: 'cap', header: 'Seats', title: 'Seats over all three shifts', align: 'right', nowrap: true, sort: (d) => d.capacity, cell: (d) => <span className="num">{fmtCount(d.capacity)}</span> },
+    { key: 'used', header: 'Filled', title: 'Seats filled over all three shifts', align: 'right', nowrap: true, sort: (d) => d.utilisation, csv: (d) => d.assigned, cell: (d) => <span className="num">{fmtCount(d.assigned)}<span className="muted"> · {fmtPct(d.utilisation, 1)}</span></span> },
+    { key: 'free', header: 'Free', align: 'right', nowrap: true, hide: 'md', sort: (d) => d.free, cell: (d) => <span className="num">{fmtCount(d.free)}</span> },
+    { key: 'un', header: 'Unseated', title: 'Applicants of this district reported with no seat', align: 'right', nowrap: true, sort: (d) => d.unallocated, cell: (d) => (d.unallocated > 0 ? <b className="num alloc-bad">{fmtCount(d.unallocated)}</b> : <span className="num muted">0</span>) },
+    { key: 'gone', header: 'Cancelled centres', align: 'right', nowrap: true, hide: 'md', sort: (d) => cancelled.get(d.district) ?? 0, csv: (d) => cancelled.get(d.district) ?? 0, cell: (d) => <span className="num">{cancelled.get(d.district) ? fmtCount(cancelled.get(d.district)) : <span className="muted">0</span>}</span> },
+  ];
   return (
-    <div>
-      <div className="alloc-heat" role="group" aria-label="Utilisation by district; choose one to filter the centre list">
-        {districts.map((d) => {
-          const x = cancelled.get(d.district) ?? 0;
-          return (
-            <button
-              key={d.district}
-              type="button"
-              className={`alloc-tile s${step(d.utilisation)}`}
-              aria-pressed={selected === d.district}
-              onClick={() => onPick(selected === d.district ? '' : d.district)}
-              title={`${d.name}: ${fmtCount(d.assigned)} of ${fmtCount(d.capacity)} seats filled in ${d.centres} centres${d.unallocated ? `; ${d.unallocated} unseated` : ''}${x ? `; ${x} centre cancelled` : ''}`}
-            >
-              <span className="code">{d.district}</span>
-              <span className="nm">{d.name}</span>
-              <span className="pc">{fmtPct(d.utilisation, 1)}</span>
-              {d.unallocated > 0 || x > 0 ? (
-                <span className="flag">
-                  {d.unallocated > 0 ? `${d.unallocated} unseated` : ''}
-                  {d.unallocated > 0 && x > 0 ? ' · ' : ''}
-                  {x > 0 ? `${x} cancelled` : ''}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
-      <div className="alloc-scale" aria-hidden="true">
-        <span className="num">{fmtPct(lo, 1)}</span>
-        <span className="ramp">
-          {[0, 1, 2, 3, 4].map((i) => (
-            <i key={i} className={`s${i}`} />
-          ))}
-        </span>
-        <span className="num">{fmtPct(hi, 1)}</span>
-        <span className="muted small">seats filled; the scale runs from the emptiest to the fullest district. Choose a district to filter the table.</span>
-      </div>
-    </div>
+    <DataTable<DistrictRow>
+      label="Seats by district"
+      rows={districts}
+      columns={columns}
+      rowKey={(d) => d.district}
+      error={error}
+      onRetry={onRetry}
+      service={serviceLabel('allocation')}
+      refreshing={refreshing}
+      pageSize={30}
+      pageSizes={[30]}
+      csv="districts-seats"
+      onRowClick={(d) => onPick(d.district)}
+      emptyTitle="No district has a centre yet"
+      empty={<Empty title="No district has a centre yet">Centres appear here once they are loaded.</Empty>}
+    />
   );
 }
 
@@ -384,39 +398,38 @@ function CentresTable({ centres, total, error, refreshing, onRetry, onCancel, on
     {
       key: 'util',
       header: 'Utilisation',
-      width: 124,
       nowrap: true,
+      align: 'right',
       sort: (c) => (c.capacity > 0 ? c.utilisation : -1),
       csvHeader: 'Utilisation',
       csv: (c) => (c.capacity > 0 ? c.utilisation : ''),
-      cell: (c) =>
-        c.capacity > 0 ? (
-          <span className="alloc-util">
-            <Meter value={c.utilisation} tone={c.utilisation >= 0.99 ? 'sun' : undefined} label={`${c.name} utilisation`} />
-            <span className="num">{fmtPct(c.utilisation, 1)}</span>
-          </span>
-        ) : (
-          <span className="muted">no capacity</span>
-        ),
+      cell: (c) => (c.capacity > 0 ? <span className="num">{fmtPct(c.utilisation, 1)}</span> : <span className="muted">no capacity</span>),
     },
     {
-      key: 'acc',
-      header: 'Ground · scribe',
-      title: 'Places used / available over all shifts: ground-floor seats on the first line, scribe places on the second',
+      key: 'ground',
+      header: 'Ground floor',
+      title: 'Ground-floor seats used over all shifts / available',
       align: 'right',
-      wrapHead: true,
+      nowrap: true,
+      hide: 'md',
       sort: (c) => c.ground.assigned,
       csv: (c) => c.ground.assigned,
       csvHeader: 'Ground-floor seats used',
-      cell: (c) => (
-        <span className="alloc-acc num">
-          <Cap used={c.ground.assigned} cap={c.ground.capacity} />
-          <Cap used={c.scribe.assigned} cap={c.scribe.capacity} />
-        </span>
-      ),
+      cell: (c) => <Cap used={c.ground.assigned} cap={c.ground.capacity} />,
+    },
+    {
+      key: 'scribe',
+      header: 'Scribe',
+      title: 'Scribe places used over all shifts / available',
+      align: 'right',
+      nowrap: true,
+      hide: 'md',
+      sort: (c) => c.scribe.assigned,
+      csv: (c) => c.scribe.assigned,
+      csvHeader: 'Scribe places used',
+      cell: (c) => <Cap used={c.scribe.assigned} cap={c.scribe.capacity} />,
     },
     { key: 'gcap', header: 'Ground-floor seats', csvOnly: true, csv: (c) => c.ground.capacity },
-    { key: 'sused', header: 'Scribe places used', csvOnly: true, csv: (c) => c.scribe.assigned },
     { key: 'scap', header: 'Scribe places', csvOnly: true, csv: (c) => c.scribe.capacity },
     { key: 'dist', header: 'District', csvOnly: true, csv: (c) => districtName(c.district) },
   ];
@@ -429,11 +442,11 @@ function CentresTable({ centres, total, error, refreshing, onRetry, onCancel, on
         rowKey={(c) => c.centreId}
         error={error}
         onRetry={onRetry}
-        service="Allocation"
+        service={serviceLabel('allocation')}
         refreshing={refreshing}
         totalCount={total}
-        search={(c) => `${c.centreId} ${c.name} ${districtName(c.district)} ${c.status}`}
-        searchPlaceholder="Find a centre by id, name or district…"
+        searchRows={findCentres}
+        searchPlaceholder="Find a centre by ID, name, district or address"
         filters={filters}
         pageSize={25}
         pageSizes={[25, 50, 100]}
@@ -451,13 +464,13 @@ function CentresTable({ centres, total, error, refreshing, onRetry, onCancel, on
             : undefined
         }
         emptyTitle="No centres yet"
-        empty={<Empty icon="building" title="No centres yet">Upload centres with the allocation API (PUT …/allocation/centres). Seats are per shift: every centre has three slots, one per shift.</Empty>}
+        empty={<Empty title="No centres yet">No centres have been loaded for this examination. Seats are per shift: every centre has one slot in each shift. For a rehearsal, an administrator can generate demo centres with the button at the top of this page.</Empty>}
       />
       <TableLegend
         items={[
           { term: 'S1 S2 S3', means: 'candidates seated in each shift; every shift has the same number of seats' },
-          { term: 'Utilisation', means: 'seats filled over all three shifts; the bar turns saffron from 99%' },
-          { term: 'Ground · scribe', means: 'places used / available for candidates with that need (ground-floor seats first, scribe places second)' },
+          { term: 'Utilisation', means: 'seats filled over all three shifts' },
+          { term: 'Ground floor, Scribe', means: 'places used / available for candidates with that need' },
           { term: 'Cancelled', means: 'capacity is zero for good; its candidates were moved and nobody else' },
         ]}
       />
@@ -488,7 +501,7 @@ function CentreDrawer({ id, centre, onClose, onCancel }: { id: string | null; ce
           : undefined
       }
       data={detail}
-      dataLabel="Centre record from the allocation service"
+      dataLabel="The centre as stored"
     >
       {centre ? (
         <>
@@ -524,7 +537,7 @@ function CentreDrawer({ id, centre, onClose, onCancel }: { id: string | null; ce
           </div>
           {canAct && centre.status === 'ACTIVE' ? (
             <div>
-              <Btn variant="outline" icon="x-circle" onClick={() => onCancel(centre.centreId)}>
+              <Btn variant="outline" onClick={() => onCancel(centre.centreId)}>
                 Cancel this centre…
               </Btn>
             </div>
@@ -557,7 +570,7 @@ function RunsTab({ runsQ, runs, summary, fullDone, onRun, onSettled, active, onD
       nowrap: true,
       sort: (r) => stateWord(r),
       csv: (r) => `${r.state}${r.outcome ? ` / ${r.outcome}` : ''}`,
-      cell: (r) => <StatusTag status={stateWord(r)} tone={r.state === 'RUNNING' ? 'warn' : r.outcome === 'REJECTED' ? 'bad' : undefined} />,
+      cell: (r) => <StatusTag status={stateWord(r)} tone={stateTone(r)} />,
     },
     { key: 'in', header: 'Input digest', hide: 'lg', csv: (r) => r.inputDigest ?? '', cell: (r) => <Digest value={r.inputDigest} head={8} tail={4} /> },
     { key: 'out', header: 'Output digest', hide: 'md', csv: (r) => r.outputDigest ?? '', cell: (r) => <Digest value={r.outputDigest} head={8} tail={4} /> },
@@ -596,18 +609,7 @@ function RunsTab({ runsQ, runs, summary, fullDone, onRun, onSettled, active, onD
         />
       ) : null}
       <DeterminismPanel runs={fullDone} value={verifyId} onChange={setVerifyId} startRun={startRun} canAct={canAct} />
-      <Panel
-        title="Allocation runs"
-        icon="activity"
-        dense
-        actions={
-          canAct ? (
-            <Btn size="sm" icon="play" onClick={onRun}>
-              Run allocation
-            </Btn>
-          ) : null
-        }
-      >
+      <Panel title="Allocation runs" dense>
         <DataTable<Run>
           label="Allocation runs, newest first"
           rows={runs}
@@ -615,9 +617,9 @@ function RunsTab({ runsQ, runs, summary, fullDone, onRun, onSettled, active, onD
           rowKey={(r) => r.runId}
           error={runsQ.error}
           onRetry={() => void runsQ.reload()}
-          service="Allocation"
+          service={serviceLabel('allocation')}
           refreshing={runsQ.refreshing}
-          search={(r) => `${r.runId} ${KIND_LABEL[r.kind]} ${r.kind} ${r.state} ${r.outcome ?? ''} ${r.centreId ?? ''} ${r.inputDigest ?? ''} ${r.outputDigest ?? ''}`}
+          search={(r) => `${KIND_LABEL[r.kind]} ${stateWord(r)} ${r.centreId ?? ''} ${r.inputDigest ?? ''} ${r.outputDigest ?? ''}`}
           searchPlaceholder="Find a run by kind, result, centre or digest…"
           pageSize={10}
           pageSizes={[10, 25, 50]}
@@ -637,15 +639,15 @@ function RunsTab({ runsQ, runs, summary, fullDone, onRun, onSettled, active, onD
           )}
           emptyTitle="No allocation has been run yet"
           empty={
-            <Empty icon="activity" title="No allocation has been run yet">
-              Run a FULL allocation once centres and applicants are in; later runs on the same data will report UNCHANGED.
+            <Empty title="No allocation has been run yet">
+              Run a full allocation once centres and applicants are in; later runs on the same data will report “No change”.
             </Empty>
           }
         />
         <TableLegend
           items={[
-            { term: 'Unchanged', means: 'the recomputed result equals the stored seats; nothing was written and no event was sent' },
-            { term: 'Rejected', means: 'a fresh FULL run would change seats; nothing was written (open the run to see by how much)' },
+            { term: 'No change', means: 'the recomputed result equals the stored seats; nothing was written' },
+            { term: 'Refused', means: 'a fresh full allocation would change seats; nothing was written (open the run to see by how much)' },
             { term: 'Top-up', means: 'seats only applicants without a seat; nobody who has a seat is moved' },
             { term: 'Digests', means: 'the same input digest must always give the same output digest' },
           ]}
@@ -659,13 +661,15 @@ function RunsTab({ runsQ, runs, summary, fullDone, onRun, onSettled, active, onD
 
 const previousFull = (runs: Run[], r: Run): Run | undefined => runs.filter((x) => x.kind === 'FULL' && x.state === 'COMPLETED' && x.createdAt < r.createdAt)[0];
 
-/** one word for where a run is: queued, in progress, its outcome, or why it failed */
+/** one plain word for where a run is: waiting, in progress, what it did, or why it did not */
 function stateWord(r: Run): string {
   if (r.state === 'RUNNING') return 'In progress';
-  if (r.state === 'COMPLETED') return r.outcome ?? 'Completed';
-  if (r.state === 'FAILED') return r.outcome === 'REJECTED' ? 'Rejected' : 'Failed';
-  return 'Queued';
+  if (r.state === 'COMPLETED') return r.outcome === 'UNCHANGED' ? 'No change' : r.kind === 'CANCEL_MOVE' ? 'Candidates moved' : 'Seats written';
+  if (r.state === 'FAILED') return r.outcome === 'REJECTED' ? 'Refused' : 'Failed';
+  return 'Waiting to start';
 }
+/** a refused run needs a decision (amber); a failed one is a problem (red); everything else is just said */
+const stateTone = (r: Run): Tone => (r.state === 'FAILED' ? (r.outcome === 'REJECTED' ? 'warn' : 'bad') : 'info');
 
 function countsOf(r: Run): { text: string; n: number } {
   const s = r.stats ?? {};
@@ -710,13 +714,13 @@ function DeterminismPanel({ runs, value, onChange, startRun, canAct }: { runs: R
   const again = () =>
     confirm(
       {
-        title: 'Run FULL again on today’s data?',
-        confirmLabel: 'Run FULL again',
+        title: 'Run the full allocation again on today’s data?',
+        confirmLabel: 'Run it again',
         body: (
           <Consequences
             lead="This repeats the full allocation to prove it is reproducible."
             items={[
-              'If nothing changed since the last FULL run, the result is identical: the run reports UNCHANGED, writes nothing, sends no events and shows the same digests.',
+              'If nothing changed since the last full allocation, the result is identical: the run reports “No change”, writes nothing and shows the same digests.',
               'If applicants or centres changed, the run is refused and shows how many seats would change. Nothing is applied either way.',
             ]}
           />
@@ -727,42 +731,42 @@ function DeterminismPanel({ runs, value, onChange, startRun, canAct }: { runs: R
     );
   const [a, b] = [runs[0], runs[1]];
   return (
-    <Panel title="Verify determinism" icon="shield-check" dense>
+    <Panel title="Verify determinism" dense>
       <div className="alloc-det">
         <div className="stack-sm">
           <p style={{ margin: 0 }}>
-            The same applicants, centres and seed must always produce the same seats. Recompute a finished FULL run from the input stored with it and compare the digests; nothing is written.
+            The same applicants, centres and seed must always produce the same seats. Recompute a finished full allocation from the input stored with it and compare the digests; nothing is written.
           </p>
           <div className="stack-sm">
-            <Field label="FULL run to recompute">
+            <Field label="Full allocation to recompute">
               {(id) => (
                 <select id={id} value={value} onChange={(e) => { onChange(e.target.value); setRes(null); setErr(null); }} disabled={!runs.length}>
-                  {runs.length === 0 ? <option value="">No finished FULL run yet</option> : null}
+                  {runs.length === 0 ? <option value="">No finished full allocation yet</option> : null}
                   {runs.map((r) => (
                     <option key={r.runId} value={r.runId}>
-                      {fmtLong(r.createdAt)} · {r.outcome}
+                      {fmtLong(r.createdAt)} · {stateWord(r)}
                     </option>
                   ))}
                 </select>
               )}
             </Field>
             <div className="row">
-              <Btn icon="check-circle" busy={busy} disabled={!value || !canAct} onClick={() => void verify()}>
+              <Btn busy={busy} disabled={!value || !canAct} onClick={() => void verify()}>
                 Recompute and compare
               </Btn>
-              <Btn variant="outline" icon="refresh" busy={confirming} disabled={!canAct} onClick={() => void again()} title="Run FULL again on today's data; an identical result writes nothing">
-                Run FULL again…
+              <Btn variant="outline" busy={confirming} disabled={!canAct} onClick={() => void again()} title="Run the full allocation again on today's data; an identical result writes nothing">
+                Run full allocation again…
               </Btn>
             </div>
           </div>
           {run ? (
             <p className="muted small" style={{ margin: 0 }}>
-              Run <code>{run.runId.slice(0, 8)}</code> finished {fmtLong(run.finishedAt)}; seed <code>{run.seed}</code>.
+              Finished {fmtLong(run.finishedAt)}; tie-break seed <code>{run.seed}</code>.
             </p>
           ) : null}
         </div>
         <div className="alloc-det-out" aria-live="polite">
-          {err ? <PanelError error={err} service="Allocation" title="The check could not be run" /> : null}
+          {err ? <PanelError error={err} service={serviceLabel('allocation')} title="The check could not be run" /> : null}
           {res ? <VerifyView res={res.v} traceId={res.traceId} /> : null}
           {!res && !err && a && b && a.inputDigest ? <LastTwo a={a} b={b} /> : null}
           {!res && !err && !(a && b) ? <p className="muted" style={{ margin: 0 }}>The result of the check appears here: the stored digests next to the recomputed ones, and a plain verdict.</p> : null}
@@ -774,7 +778,7 @@ function DeterminismPanel({ runs, value, onChange, startRun, canAct }: { runs: R
 
 function DigestPair({ title, input, output, tone }: { title: string; input: string | null; output: string | null; tone?: 'ok' | 'bad' }) {
   return (
-    <div className={`alloc-dig ${tone ?? ''}`}>
+    <div className={`alloc-dig ${tone === 'bad' ? 'bad' : ''}`}>
       <h5>{title}</h5>
       <dl>
         <dt>Input digest</dt>
@@ -792,18 +796,15 @@ function VerifyView({ res, traceId }: { res: VerifyResult; traceId?: string }) {
     <div className="stack-sm">
       <div className="alloc-compare">
         <DigestPair title="Stored with the run" input={res.inputDigest} output={res.outputDigest} tone={same ? 'ok' : 'bad'} />
-        <div className={`alloc-eq ${same ? 'ok' : 'bad'}`} aria-hidden="true">
-          {same ? '=' : '≠'}
-        </div>
         <DigestPair title="Recomputed now" input={res.recomputedInputDigest} output={res.recomputedDigest} tone={same ? 'ok' : 'bad'} />
       </div>
       {same ? (
-        <ResultNote tone="ok" title="IDENTICAL: the same input gave the same output" traceId={traceId}>
-          Recomputed from {res.source === 'snapshot' ? 'the input snapshot stored with the run' : 'today’s data'} for {fmtCount(res.applicants)} applicants. The allocation is reproducible.
+        <ResultNote tone="ok" title="Identical: the same input gave the same output">
+          Recomputed from {res.source === 'snapshot' ? 'the input stored with the run' : 'today’s data'} for {fmtCount(res.applicants)} applicants. The allocation is reproducible.
         </ResultNote>
       ) : (
-        <ResultNote tone="bad" title="MISMATCH: the recomputation differs from the stored result" traceId={traceId}>
-          {res.inputChanged ? 'Today’s applicants or centres are not the input this run used, so no conclusion can be drawn from this replay; verify against the run’s own stored input.' : 'The same input should never give a different output. Do not run further allocations; report this with the trace id to the platform team.'}
+        <ResultNote tone="bad" title="Does not match: the recomputation differs from the stored result" traceId={traceId}>
+          {res.inputChanged ? 'Today’s applicants or centres are not the input this run used, so no conclusion can be drawn from this replay; verify against the run’s own stored input.' : 'The same input should never give a different output. Do not run further allocations; report this, with the reference below, to the platform team.'}
         </ResultNote>
       )}
     </div>
@@ -816,27 +817,24 @@ function LastTwo({ a, b }: { a: Run; b: Run }) {
   return (
     <div className="stack-sm">
       <p className="small muted" style={{ margin: 0 }}>
-        The two latest FULL runs, side by side ({fmtLong(a.createdAt)} and {fmtLong(b.createdAt)}):
+        The two latest full allocations, side by side ({fmtLong(a.createdAt)} and {fmtLong(b.createdAt)}):
       </p>
       <div className="alloc-compare">
-        <DigestPair title="Latest FULL run" input={a.inputDigest} output={a.outputDigest} tone={sameIn && sameOut ? 'ok' : undefined} />
-        <div className={`alloc-eq ${sameIn && sameOut ? 'ok' : ''}`} aria-hidden="true">
-          {sameIn && sameOut ? '=' : '·'}
-        </div>
-        <DigestPair title="The one before" input={b.inputDigest} output={b.outputDigest} tone={sameIn && sameOut ? 'ok' : undefined} />
+        <DigestPair title="Latest full allocation" input={a.inputDigest} output={a.outputDigest} />
+        <DigestPair title="The one before" input={b.inputDigest} output={b.outputDigest} />
       </div>
       <p style={{ margin: 0 }}>
         {sameIn && sameOut ? (
           <>
-            <StatusTag status="Identical" tone="ok" /> Same input digest, same output digest: running the allocation again on unchanged data reproduced the seats exactly.
+            <b>Identical.</b> Same input digest, same output digest: running the allocation again on unchanged data reproduced the seats exactly.
           </>
         ) : sameIn ? (
           <>
-            <StatusTag status="Mismatch" tone="bad" /> The input is identical but the outputs differ. This must not happen; report it.
+            <StatusTag status="Does not match" tone="bad" /> The input is identical but the outputs differ. This must not happen; report it.
           </>
         ) : (
           <>
-            <StatusTag status="Input changed" tone="info" /> The applicants or centres changed between these runs, so a different output is expected.
+            <b>Input changed.</b> The applicants or centres changed between these runs, so a different output is expected.
           </>
         )}
       </p>
@@ -849,7 +847,7 @@ function UnseatedPanel({ count }: { count: number }) {
   const [shown, setShown] = useState(false);
   const q = useApi<{ items: Array<{ candidateId: string; rollNo: string; reason: string; needsGroundFloor: boolean; needsScribe: boolean }> }>(shown ? ex('/allocation/unallocated?limit=200') : null);
   return (
-    <Panel title={`Reported with no seat (${fmtCount(count)})`} icon="alert" dense actions={<Btn size="sm" variant="ghost" onClick={() => setShown((v) => !v)}>{shown ? 'Hide list' : 'Show list'}</Btn>}>
+    <Panel title={`Reported with no seat (${fmtCount(count)})`} dense actions={<Btn size="sm" variant="ghost" onClick={() => setShown((v) => !v)}>{shown ? 'Hide list' : 'Show list'}</Btn>}>
       <p style={{ margin: 0 }}>
         A run never drops an applicant silently: those it could not seat are reported with the reason. A later top-up seats them if capacity appears.
       </p>
@@ -860,13 +858,13 @@ function UnseatedPanel({ count }: { count: number }) {
             rows={q.data ? asArray<{ candidateId: string; rollNo: string; reason: string; needsGroundFloor: boolean; needsScribe: boolean }>(q.data, 'items') : undefined}
             error={q.error}
             onRetry={() => void q.reload()}
-            service="Allocation"
+            service={serviceLabel('allocation')}
             rowKey={(r) => r.candidateId}
             pageSize={10}
             csv="unseated-applicants"
             columns={[
               { key: 'roll', header: 'Roll number', mono: true, sort: (r) => r.rollNo, cell: (r) => r.rollNo },
-              { key: 'reason', header: 'Why', sort: (r) => r.reason, cell: (r) => (r.reason === 'NO_ACCESSIBLE_SEAT' ? 'No accessible seat is free' : r.reason === 'CAPACITY' ? 'No seat is free anywhere' : r.reason) },
+              { key: 'reason', header: 'Why', sort: (r) => r.reason, cell: (r) => (r.reason === 'NO_ACCESSIBLE_SEAT' ? 'No accessible seat is free' : r.reason === 'CAPACITY' ? 'No seat is free anywhere' : 'Not seated') },
               { key: 'g', header: 'Ground floor', sort: (r) => r.needsGroundFloor, cell: (r) => (r.needsGroundFloor ? 'needed' : '—') },
               { key: 's', header: 'Scribe', sort: (r) => r.needsScribe, cell: (r) => (r.needsScribe ? 'needed' : '—') },
             ]}
@@ -877,7 +875,7 @@ function UnseatedPanel({ count }: { count: number }) {
   );
 }
 
-/* ---------------------------------------------------------------- one run, in detail (also the diff preview of a rejected FULL run) */
+/* ---------------------------------------------------------------- one run, in detail (also the diff preview of a refused full allocation) */
 
 function RunDrawer({ run, runs, onClose, startRun }: { run: Run | null; runs: Run[]; onClose: () => void; startRun: StartRun }) {
   if (!run) return <AuditDrawer open={false} onClose={onClose} title="" />;
@@ -885,20 +883,19 @@ function RunDrawer({ run, runs, onClose, startRun }: { run: Run | null; runs: Ru
     <AuditDrawer
       open
       onClose={onClose}
-      title={`${KIND_LABEL[run.kind]}${run.kind === 'CANCEL_MOVE' ? ` · ${run.centreId}` : ''}`}
-      lede={<>Run <code>{run.runId}</code></>}
+      title={`${KIND_LABEL[run.kind]}${run.kind === 'CANCEL_MOVE' ? ` · centre ${run.centreId}` : ''}`}
+      lede={<>Started {fmtLong(run.createdAt)}</>}
       facts={[
-        ['Result', <StatusTag key="s" status={stateWord(run)} tone={run.state === 'RUNNING' ? 'warn' : run.outcome === 'REJECTED' ? 'bad' : undefined} />],
+        ['Result', <StatusTag key="s" status={stateWord(run)} tone={stateTone(run)} />],
         ['Started', <When key="c" at={run.createdAt} long inline />],
         ['Finished', run.finishedAt ? <When key="f" at={run.finishedAt} long inline /> : 'not yet'],
         ['Took', run.durationMs !== null ? fmtDur(run.durationMs / 1000) : '—'],
-        ['Asked by', <ShortId key="r" id={run.requestedBy} n={8} label="user id" />],
-        ['Seed', <code key="sd">{run.seed}</code>],
+        ['Tie-break seed', <code key="sd">{run.seed}</code>],
         ...(run.kind === 'CANCEL_MOVE' ? ([['Reason', run.reason ?? '—']] as Array<[ReactNode, ReactNode]>) : []),
         ['Attempts', run.attempts],
       ]}
       data={run}
-      dataLabel="The run as the allocation service stored it"
+      dataLabel="The run as stored"
     >
       <RunOutcome run={run} previous={previousFull(runs, run)} />
       <RunActions run={run} startRun={startRun} />
@@ -906,7 +903,7 @@ function RunDrawer({ run, runs, onClose, startRun }: { run: Run | null; runs: Ru
   );
 }
 
-/** For a FULL run that was refused: the two ways forward, each behind its own confirmation. */
+/** For a full allocation that was refused: the two ways forward, each behind its own confirmation. */
 function RunActions({ run, startRun }: { run: Run; startRun: StartRun }) {
   const canAct = useCan('controller');
   const { run: confirm, busy } = useConfirmed();
@@ -932,7 +929,7 @@ function RunActions({ run, startRun }: { run: Run; startRun: StartRun }) {
         confirmLabel: `Move ${fmtCount(move)} candidates`,
         body: (
           <Consequences
-            lead="A fresh FULL allocation will overwrite the stored seats where they differ:"
+            lead="A fresh full allocation will overwrite the stored seats where they differ:"
             items={[
               <>
                 <b>{fmtCount(move)}</b> candidates get a different seat and <b>{fmtCount(add)}</b> are newly seated; <b>{fmtCount(num(d?.unchanged) ?? 0)}</b> keep theirs.
@@ -949,21 +946,21 @@ function RunActions({ run, startRun }: { run: Run; startRun: StartRun }) {
     );
   return (
     <div className="row">
-      <Btn variant="outline" icon="plus" busy={busy} onClick={() => void topup()}>
+      <Btn variant="outline" busy={busy} onClick={() => void topup()}>
         Run top-up instead
       </Btn>
-      <Btn variant="danger" icon="swap" busy={busy} onClick={() => void apply()}>
+      <Btn variant="danger" busy={busy} onClick={() => void apply()}>
         Apply this change…
       </Btn>
     </div>
   );
 }
 
-/** What a run did, in plain words; for a refused FULL run, exactly what it would have changed. */
+/** What a run did, in plain words; for a refused full allocation, exactly what it would have changed. */
 function RunOutcome({ run, previous }: { run: Run; previous?: Run }) {
   const s = run.stats ?? {};
   if (run.state === 'QUEUED' || run.state === 'RUNNING') {
-    return <Alert tone="info" title={run.state === 'QUEUED' ? 'Waiting for a worker' : 'In progress'}>{run.state === 'QUEUED' ? 'Nothing has changed yet.' : 'The run works inside one transaction: if the worker stops halfway, nothing is applied and the run starts again with the same result.'}</Alert>;
+    return <Alert tone="info" title={run.state === 'QUEUED' ? 'Waiting to start' : 'In progress'}>{run.state === 'QUEUED' ? 'Nothing has changed yet.' : 'The run is applied all at once: if it is interrupted halfway, nothing is applied and it starts again with the same result.'}</Alert>;
   }
   if (run.state === 'FAILED') {
     const d = run.error?.details;
@@ -977,7 +974,7 @@ function RunOutcome({ run, previous }: { run: Run; previous?: Run }) {
       return (
         <div className="stack-sm">
           <Alert tone="warn" title="Nothing was written: a fresh allocation would change seats that exist">
-            FULL never overwrites seats on its own. This is the preview of what it would do; decide whether you want that, or seat only the new applicants with a top-up.
+            A full allocation never overwrites seats on its own. This is the preview of what it would do; decide whether you want that, or seat only the new applicants with a top-up.
           </Alert>
           <KV items={rows} table />
           <div className="muted small">
@@ -988,7 +985,7 @@ function RunOutcome({ run, previous }: { run: Run; previous?: Run }) {
     }
     return (
       <Alert tone="bad" title="The run failed">
-        {run.error?.message ?? 'No reason was recorded.'} {run.error?.code ? <code>{run.error.code}</code> : null}
+        {run.error?.message ? plainText(run.error.message) : 'No reason was recorded.'}
       </Alert>
     );
   }
@@ -999,12 +996,12 @@ function RunOutcome({ run, previous }: { run: Run; previous?: Run }) {
   return (
     <div className="stack-sm">
       {run.outcome === 'UNCHANGED' ? (
-        <Alert tone="ok" title="Unchanged: the result equals the stored seats">
-          Nothing was written and no event was sent.
+        <Alert tone="ok" title="No change: the result equals the stored seats">
+          Nothing was written.
         </Alert>
       ) : (
-        <Alert tone="ok" title="Applied">
-          {run.kind === 'TOPUP' ? `${fmtCount(num(s.assigned) ?? 0)} applicants were seated; nobody else was touched.` : `Seats written: ${written ? `${fmtCount(num(written.inserted) ?? 0)} new, ${fmtCount(num(written.moved) ?? 0)} moved, ${fmtCount(num(written.released) ?? 0)} released` : 'see the raw record'}.`}
+        <Alert tone="ok" title="Seats written">
+          {run.kind === 'TOPUP' ? `${fmtCount(num(s.assigned) ?? 0)} applicants were seated; nobody else was touched.` : written ? `${fmtCount(num(written.inserted) ?? 0)} newly seated, ${fmtCount(num(written.moved) ?? 0)} moved, ${fmtCount(num(written.released) ?? 0)} released.` : 'The seats were written.'}
         </Alert>
       )}
       {previous && run.kind === 'FULL' ? (
@@ -1012,16 +1009,16 @@ function RunOutcome({ run, previous }: { run: Run; previous?: Run }) {
           {same ? (
             run.outputDigest === previous.outputDigest ? (
               <>
-                <StatusTag status="Identical" tone="ok" /> Same input and same output digest as the FULL run before it: the allocation is reproducible.
+                <b>Identical.</b> Same input and same output digest as the full allocation before it: the allocation is reproducible.
               </>
             ) : (
               <>
-                <StatusTag status="Mismatch" tone="bad" /> Same input as the FULL run before it but a different output. Report this.
+                <StatusTag status="Does not match" tone="bad" /> Same input as the full allocation before it but a different output. Report this.
               </>
             )
           ) : (
             <>
-              <StatusTag status="Input changed" tone="info" /> The input differs from the FULL run before it, so a different output is expected.
+              <b>Input changed.</b> The input differs from the full allocation before it, so a different output is expected.
             </>
           )}
         </p>
@@ -1108,7 +1105,7 @@ function RunDialog({ open, onClose, summary, onStart }: { open: boolean; onClose
           <Btn variant="ghost" onClick={onClose}>
             Cancel
           </Btn>
-          <Btn icon="play" busy={busy} onClick={() => void submit()}>
+          <Btn busy={busy} onClick={() => void submit()}>
             {kind === 'FULL' ? 'Run FULL allocation' : 'Run top-up'}
           </Btn>
         </>
@@ -1137,7 +1134,7 @@ function RunDialog({ open, onClose, summary, onStart }: { open: boolean; onClose
         <Field label="Tie-break seed" hint="Part of the input. The same data and seed always give the same seats; leave it as it is unless the Board has set a different seed.">
           <input value={seed} onChange={(e) => setSeed(e.target.value)} maxLength={64} className="mono" />
         </Field>
-        <Alert tone="info">A worker carries the run out in one transaction. Follow it on the next screen: if the worker stops halfway, nothing is applied and the run restarts with the same result.</Alert>
+        <Alert tone="info">The run is carried out in the background and applied all at once. You will follow it on the next screen: if it is interrupted halfway, nothing is applied and it restarts with the same result.</Alert>
       </div>
     </Dialog>
   );
@@ -1182,7 +1179,7 @@ function DemoDialog({ open, onClose, onDone }: { open: boolean; onClose: () => v
           <Btn variant="ghost" onClick={onClose}>
             Close
           </Btn>
-          <Btn icon="sliders" busy={busy} onClick={() => void submit()}>
+          <Btn busy={busy} onClick={() => void submit()}>
             Generate
           </Btn>
         </>
@@ -1234,7 +1231,7 @@ interface ActiveOp {
   reason: string;
   startedAt: number;
   before: DigestDoc | null;
-  baseline: { superseded: number } | null;
+  baseline: { superseded: number; reissued: number } | null;
   traceId?: string;
   created: boolean;
 }
@@ -1251,11 +1248,8 @@ function CancelTab({ summary, centres, runs, cancelRuns, preselect, onChanged }:
     if (preselect) setSel(preselect);
   }, [preselect]);
 
-  const activeCentres = centres.filter((c) => c.status === 'ACTIVE');
-  const matches = useMemo(() => {
-    const t = q.trim().toLowerCase();
-    return activeCentres.filter((c) => !t || `${c.centreId} ${c.name} ${districtName(c.district)}`.toLowerCase().includes(t));
-  }, [activeCentres, q]);
+  const activeCentres = useMemo(() => centres.filter((c) => c.status === 'ACTIVE'), [centres]);
+  const matches = useMemo(() => findCentres(activeCentres, q), [activeCentres, q]);
   const centre = centres.find((c) => c.centreId === sel);
   const here = centre ? seatedAt(centre) : 0;
   const elsewhere = centre
@@ -1300,13 +1294,14 @@ function CancelTab({ summary, centres, runs, cancelRuns, preselect, onChanged }:
       async (reason) => {
         const before = await api<DigestDoc>(`${base}/assignments/digest?excludeCentreId=${encodeURIComponent(centre.centreId)}`).catch(() => null);
         const cards = await api<CardsSummaryLite>(ex('/cards/summary') ?? '').catch(() => null);
+        const notes = await api<NotesLite>(ex('/notifications/summary') ?? '').catch(() => null);
         const res = await apiFull<{ operationId: string; created: boolean }>(`${base}/centres/${encodeURIComponent(centre.centreId)}/cancel`, { method: 'POST', body: { reason } });
-        return { res, before, cards, reason };
+        return { res, before, cards, notes, reason };
       },
       { errorPrefix: 'Could not cancel the centre' },
     );
     if (!r.ok) return;
-    const { res, before, cards, reason } = r.value;
+    const { res, before, cards, notes, reason } = r.value;
     setOp({
       id: res.data.operationId,
       centreId: centre.centreId,
@@ -1316,7 +1311,7 @@ function CancelTab({ summary, centres, runs, cancelRuns, preselect, onChanged }:
       reason,
       startedAt: Date.now(),
       before,
-      baseline: cards ? { superseded: num(cards.cards?.SUPERSEDED) ?? 0 } : null,
+      baseline: cards ? { superseded: num(cards.cards?.SUPERSEDED) ?? 0, reissued: reissuedOf(notes) } : null,
       traceId: res.traceId,
       created: res.data.created,
     });
@@ -1335,15 +1330,15 @@ function CancelTab({ summary, centres, runs, cancelRuns, preselect, onChanged }:
           ex={ex}
         />
       ) : null}
-      <Panel title="Cancel a centre" icon="x-circle" dense>
+      <Panel title="Cancel a centre" dense>
         {!canAct ? (
-          <Alert tone="info" icon="lock">Only the Controller of Examinations can cancel a centre.</Alert>
+          <Alert tone="info">Only the Controller of Examinations can cancel a centre.</Alert>
         ) : !summary ? (
           <p className="muted">Loading centres…</p>
         ) : (
           <div className="alloc-cancel">
             <div className="stack-sm">
-              <SearchBox block value={q} onChange={setQ} placeholder="Search active centres by id, name or district…" label="Search centres to cancel" />
+              <SearchBox block value={q} onChange={setQ} placeholder="Search by ID, name, district or address" label="Search centres to cancel" />
               <label className="sr-only" htmlFor="alloc-centre-list">
                 Centre to cancel
               </label>
@@ -1354,7 +1349,7 @@ function CancelTab({ summary, centres, runs, cancelRuns, preselect, onChanged }:
                   </option>
                 ))}
               </select>
-              <span className="muted small">{matches.length > 80 ? `Showing 80 of ${fmtCount(matches.length)} matches; type to narrow them.` : `${fmtCount(matches.length)} active ${matches.length === 1 ? 'centre' : 'centres'}.`}</span>
+              <span className="muted small" role="status">{matches.length > 80 ? `Showing 80 of ${fmtCount(matches.length)} matches. Search to narrow the list.` : matches.length ? `${fmtCount(matches.length)} matching ${matches.length === 1 ? 'centre' : 'centres'}.` : 'No active centres match.'}</span>
             </div>
             <div className="stack-sm">
               {centre ? (
@@ -1380,13 +1375,13 @@ function CancelTab({ summary, centres, runs, cancelRuns, preselect, onChanged }:
                     <Alert tone="info">The district has enough free seats; most candidates stay in the same shift.</Alert>
                   )}
                   <div>
-                    <Btn variant="danger" icon="x-circle" busy={busy} onClick={() => void start()}>
+                    <Btn variant="danger" busy={busy} onClick={() => void start()}>
                       Cancel this centre…
                     </Btn>
                   </div>
                 </>
               ) : (
-                <Empty icon="map-pin" title="Choose a centre">
+                <Empty title="Choose a centre">
                   Select the centre from the list. You will see how many candidates would move before anything happens; nothing changes until you confirm.
                 </Empty>
               )}
@@ -1394,7 +1389,7 @@ function CancelTab({ summary, centres, runs, cancelRuns, preselect, onChanged }:
           </div>
         )}
       </Panel>
-      <Panel title="Centre cancellation history" icon="history" dense>
+      <Panel title="Centre cancellation history" dense>
         <CancelHistory runs={runs} cancelRuns={cancelRuns} centres={centres} />
       </Panel>
     </div>
@@ -1408,7 +1403,7 @@ function CancelHistory({ runs, cancelRuns, centres }: { runs?: Run[]; cancelRuns
     { key: 'when', header: 'When', width: 150, sort: (r) => r.createdAt, csv: (r) => r.createdAt, cell: (r) => <When at={r.finishedAt ?? r.createdAt} /> },
     { key: 'centre', header: 'Centre', sort: (r) => r.centreId, csv: (r) => `${r.centreId} ${nameOf(r.centreId)}`, cell: (r) => (<span><code>{r.centreId}</code> {nameOf(r.centreId)}</span>) },
     { key: 'reason', header: 'Reason', hide: 'lg', csv: (r) => r.reason ?? '', cell: (r) => <span className="alloc-clip" title={r.reason ?? ''}>{r.reason ?? '—'}</span> },
-    { key: 'state', header: 'State', nowrap: true, sort: (r) => r.state, csv: (r) => r.state, cell: (r) => <StatusTag status={r.state === 'RUNNING' ? 'In progress' : r.state} tone={r.state === 'RUNNING' ? 'warn' : undefined} /> },
+    { key: 'state', header: 'Result', nowrap: true, sort: (r) => stateWord(r), csv: (r) => r.state, cell: (r) => <StatusTag status={stateWord(r)} tone={stateTone(r)} /> },
     { key: 'aff', header: 'Candidates', align: 'right', nowrap: true, sort: (r) => num(r.stats?.affected) ?? r.affected, csv: (r) => num(r.stats?.affected) ?? r.affected, cell: (r) => <span className="num">{fmtCount(num(r.stats?.affected) ?? r.affected)}</span> },
     { key: 'moved', header: 'Moved', align: 'right', nowrap: true, sort: (r) => num(r.stats?.moved) ?? r.moved, csv: (r) => num(r.stats?.moved) ?? r.moved, cell: (r) => <span className="num">{fmtCount(num(r.stats?.moved) ?? r.moved)}</span> },
     { key: 'unp', header: 'Unplaced', align: 'right', nowrap: true, sort: (r) => num(r.stats?.unplaced) ?? r.unplaced, csv: (r) => num(r.stats?.unplaced) ?? r.unplaced, cell: (r) => <span className="num">{fmtCount(num(r.stats?.unplaced) ?? r.unplaced)}</span> },
@@ -1425,15 +1420,15 @@ function CancelHistory({ runs, cancelRuns, centres }: { runs?: Run[]; cancelRuns
         csv="centre-cancellations"
         onRowClick={setDetail}
         rowActions={(r) => (
-          <Btn size="sm" variant="ghost" icon="eye" onClick={() => setDetail(r)}>
+          <Btn size="sm" variant="ghost" onClick={() => setDetail(r)}>
             Details
           </Btn>
         )}
         emptyTitle="No centre has been cancelled"
-        empty={<Empty icon="history" title="No centre has been cancelled">When a centre is cancelled it appears here with how many candidates moved and where they went.</Empty>}
+        empty={<Empty title="No centre has been cancelled">When a centre is cancelled it appears here with how many candidates moved and where they went.</Empty>}
       />
       <TableLegend items={[{ term: 'Candidates', means: 'seated at the centre when it was cancelled; only they move' }, { term: 'Unplaced', means: 'could not be seated anywhere; reported, and a top-up seats them when seats appear' }]} />
-      <AuditDrawer open={!!detail} onClose={() => setDetail(null)} title={detail ? `Cancellation of ${detail.centreId}` : ''} lede={detail ? <>Operation <code>{detail.runId}</code></> : undefined} facts={detail ? [['Reason', detail.reason ?? '—'], ['Asked by', <ShortId key="a" id={detail.requestedBy} label="user id" />], ['State', <StatusTag key="s" status={detail.state} />], ['Finished', detail.finishedAt ? fmtLong(detail.finishedAt) : '—']] : undefined} data={detail ?? undefined} dataLabel="The operation as stored">
+      <AuditDrawer open={!!detail} onClose={() => setDetail(null)} title={detail ? `Cancellation of centre ${detail.centreId}` : ''} lede={detail ? <>Asked {fmtLong(detail.createdAt)}</> : undefined} facts={detail ? [['Reason', detail.reason ?? '—'], ['Result', <StatusTag key="s" status={stateWord(detail)} tone={stateTone(detail)} />], ['Finished', detail.finishedAt ? fmtLong(detail.finishedAt) : '—']] : undefined} data={detail ?? undefined} dataLabel="The cancellation as stored">
         {detail ? <CancelFacts run={detail} /> : null}
       </AuditDrawer>
     </>
@@ -1455,9 +1450,9 @@ function CancelTracker({ op, onSettled, onDismiss, ex }: { op: ActiveOp; onSettl
       onDismiss={onDismiss}
       pollMs={1200}
       body={(r, ph) => {
-        if (!r || ph === 'queued') return <p style={{ margin: 0 }}>Waiting for a worker. Nothing has changed: the centre is still active and nobody has moved. Reason recorded: “{op.reason}”.</p>;
-        if (ph === 'running') return <p style={{ margin: 0 }}>Moving the {fmtCount(op.affected)} candidates in one transaction. If the worker stops halfway, nothing is applied and the move restarts with the same result.</p>;
-        if (ph === 'failed') return <Alert tone="bad" title="The cancellation failed; nothing was changed">{r.error?.message ?? 'No reason was recorded.'}</Alert>;
+        if (!r || ph === 'queued') return <p style={{ margin: 0 }}>Waiting to start. Nothing has changed: the centre is still active and nobody has moved. Reason recorded: “{op.reason}”.</p>;
+        if (ph === 'running') return <p style={{ margin: 0 }}>Moving the {fmtCount(op.affected)} candidates all at once. If it is interrupted halfway, nothing is applied and the move restarts with the same result.</p>;
+        if (ph === 'failed') return <Alert tone="bad" title="The cancellation failed; nothing was changed">{r.error?.message ? plainText(r.error.message) : 'No reason was recorded.'}</Alert>;
         return <CancelResult op={op} run={r} ex={ex} />;
       }}
     />
@@ -1484,26 +1479,26 @@ function CancelResult({ op, run, ex }: { op: ActiveOp; run: Run; ex: (s: string)
       return settled.current ? null : 2000;
     },
   });
-  const notes = useApi<{ notifications?: { byKind?: Record<string, Record<string, number>> } }>(ex('/notifications/summary'), { pollMs: 5000 });
+  const notes = useApi<NotesLite>(ex('/notifications/summary'), { pollMs: 5000 });
   const invalidated = cards.data ? Math.max(0, (num(cards.data.cards?.SUPERSEDED) ?? 0) - (op.baseline?.superseded ?? 0)) : null;
-  const notified = notes.data ? Object.values(notes.data.notifications?.byKind?.CARD_REISSUED ?? {}).reduce((a, b) => a + b, 0) : null;
+  const notified = notes.data ? Math.max(0, reissuedOf(notes.data) - (op.baseline?.reissued ?? 0)) : null;
 
   return (
     <div className="stack">
       <div className="alloc-result">
-        <div className="big ok">
+        <div className="big">
+          <span className="l">Moved</span>
           <span className="n num">{fmtCount(moved)}</span>
-          <span className="l">moved</span>
-          <span className="m">of {fmtCount(affected)} seated at {op.centreId}</span>
+          <span className="m">of {fmtCount(affected)} seated at centre {op.centreId}</span>
         </div>
         <div className="big">
+          <span className="l">Untouched</span>
           <span className="n num">{fmtCount(untouched)}</span>
-          <span className="l">untouched</span>
           <span className="m">everyone else keeps the identical seat</span>
         </div>
-        <div className={`big ${unplaced > 0 ? 'warn' : ''}`}>
+        <div className={`big ${unplaced > 0 ? 'bad' : ''}`}>
+          <span className="l">Unplaced</span>
           <span className="n num">{fmtCount(unplaced)}</span>
-          <span className="l">unplaced</span>
           <span className="m">{unplaced > 0 ? 'reported; a top-up seats them when seats appear' : 'everyone found a seat'}</span>
         </div>
       </div>
@@ -1535,26 +1530,26 @@ function CancelResult({ op, run, ex }: { op: ActiveOp; run: Run; ex: (s: string)
                   ['Others after', <span key="a"><b className="num">{fmtCount(after.data!.count)}</b> seats · <Digest value={after.data!.digest} head={10} tail={4} /></span>],
                 ]}
               />
-              <p style={{ margin: 0 }}>{proven ? <><StatusTag status="Identical" tone="ok" /> The seats of everyone outside the centre are byte-identical before and after.</> : <><StatusTag status="Mismatch" tone="bad" /> The other seats changed while this ran. Another operation may have run at the same time; check the run list.</>}</p>
+              <p style={{ margin: 0 }}>{proven ? <><b>Identical.</b> The seats of everyone outside the centre are identical before and after.</> : <><StatusTag status="Does not match" tone="bad" /> The other seats changed while this ran. Another operation may have run at the same time; check the run list.</>}</p>
             </>
           )}
         </div>
       </div>
       <div className="stack-sm">
-        <h5 className="alloc-h5">What follows downstream</h5>
+        <h5 className="alloc-h5">What follows</h5>
         <div className="alloc-follow">
           <Follow
-            label="Old admit cards invalidated"
+            label="Old admit cards made invalid"
             have={invalidated}
             of={moved}
             error={cards.error && !cards.data ? cards.error : null}
-            service="Admit-card service"
+            service="Admit cards"
             note={cards.data ? `${fmtCount(num(cards.data.queued?.urgentWaiting))} new cards waiting in the priority lane` : undefined}
           />
-          <Follow label="Candidates told about their new card" have={notified} of={moved} error={notes.error && !notes.data ? notes.error : null} service="Notifications" note="each candidate is notified once per card version" />
+          <Follow label="Candidates told about their new card" have={notified} of={moved} error={notes.error && !notes.data ? notes.error : null} service="Messages" note="each candidate is told once per card version" />
         </div>
       </div>
-      <JsonPeek data={run} label="The operation as the allocation service stored it" />
+      <JsonPeek data={run} label="The cancellation as stored" />
     </div>
   );
 }
@@ -1565,7 +1560,7 @@ function Follow({ label, have, of, error, service, note }: { label: string; have
     return (
       <div className="alloc-fol">
         <b>{label}</b>
-        <span className="muted small">{e.kind === 'forbidden' ? `Not visible to your role; the ${service.toLowerCase()} desk shows it.` : `${service} unavailable; it will catch up when it is back.`}</span>
+        <span className="muted small">{e.kind === 'forbidden' ? 'Not visible to your role.' : `${service}: not available right now; it catches up when it is back.`}</span>
       </div>
     );
   }
@@ -1574,7 +1569,6 @@ function Follow({ label, have, of, error, service, note }: { label: string; have
     <div className="alloc-fol">
       <b>{label}</b>
       <span className="num">{v === null ? 'reading…' : `${fmtCount(v)} of ${fmtCount(of)}`}</span>
-      {v !== null && of > 0 ? <Meter value={v / of} tone={v >= of ? 'ok' : undefined} label={label} /> : null}
       {note ? <span className="muted small">{note}</span> : null}
     </div>
   );

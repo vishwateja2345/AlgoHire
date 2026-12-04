@@ -1,18 +1,14 @@
 import { useMemo } from 'react';
 import type { ReactNode } from 'react';
-import { Link } from 'react-router-dom';
 import { fmtInr } from '../../lib/api';
 import { useExam } from '../../lib/exam';
 import { useDocTitle } from '../../lib/hooks';
 import { useJourney } from '../../lib/journey';
 import type { PhaseId } from '../../lib/journey';
 import { DISTRICTS } from '../../lib/reference';
-import { Btn, SectionTitle } from '../../ui/comp';
-import { Icon } from '../../ui/Icon';
-import { usePrefs } from '../../ui/prefs';
-import type { Size } from '../../ui/prefs';
+import { Btn } from '../../ui/comp';
 import { BOARD, PageHead } from '../../ui/shell';
-import { ContactLines, useMediaQuery } from './infokit';
+import { ContactLines, useHashScroll, useMediaQuery } from './infokit';
 import './info.css';
 
 /* ------------------------------------------------------------------ the ten stages */
@@ -31,7 +27,7 @@ const stages = (fee: string): Stage[] => [
   { n: 6, name: 'Scan', who: 'Scanning agency', lines: ['30 hubs upload; people', 'read unreadable sheets'] },
   { n: 7, name: 'Score', who: 'Platform', lines: ['+1, −0.25, 0 against', 'the key version'] },
   { n: 8, name: 'Key & objections', who: 'Subject experts', lines: ['Provisional key, paid', 'objections, revised key'] },
-  { n: 9, name: 'Publish', who: 'Results officer', lines: ['Sealed; live at the', 'announced minute'] },
+  { n: 9, name: 'Publish', who: 'Results officer', lines: ['Published at the', 'announced time'] },
   { n: 10, name: 'Departments', who: 'Recruiting departments', lines: ['Signed lists and', 'a feed to pull'] },
 ];
 /** which stages the examination is in, from the same clock-and-configuration the home page uses */
@@ -45,25 +41,24 @@ const TGAP = 24;
 
 function StageNode({ s, x, y, w, tall, here, first }: { s: Stage; x: number; y: number; w: number; tall: boolean; here: boolean; first: boolean }) {
   const h = tall ? TH : NH;
-  const tx = tall ? x + 50 : x + 14;
+  const tx = x + 16;
   return (
     <g className={here ? 'now' : ''}>
       <rect className="node" x={x} y={y} width={w} height={h} rx="3" />
       {here ? <rect className="nowrule" x={x} y={y} width={w} height="5" rx="2" /> : null}
-      <circle className="badge" cx={x + 25} cy={y + (tall ? 30 : 31)} r="13" />
-      <text className="num" x={x + 25} y={y + (tall ? 35 : 36)} textAnchor="middle">
+      <text className="num" x={tx} y={y + 36}>
         {s.n}
       </text>
-      <text className="name" x={tall ? tx : x + 46} y={y + (tall ? 36 : 36)}>
+      <text className="name" x={tx + 30} y={y + 36}>
         {s.name}
       </text>
-      <text className="who" x={tx} y={y + (tall ? 54 : 60)}>
+      <text className="who" x={tx} y={y + (tall ? 56 : 60)}>
         {s.who.toUpperCase()}
       </text>
-      <text className="note" x={tx} y={y + (tall ? 73 : 82)}>
+      <text className="note" x={tx} y={y + (tall ? 75 : 82)}>
         {s.lines[0]}
       </text>
-      <text className="note" x={tx} y={y + (tall ? 90 : 100)}>
+      <text className="note" x={tx} y={y + (tall ? 92 : 100)}>
         {s.lines[1]}
       </text>
       {here && first ? (
@@ -161,8 +156,8 @@ const ROLES: Array<{ who: string; does: string; sees: string }> = [
 interface Promise10 {
   n: number;
   promise: string;
+  /** one sentence: the mechanism that keeps the promise */
   how: string;
-  by: string[];
 }
 const PROTECT: Array<{ group: string; lead: string; items: Promise10[] }> = [
   {
@@ -172,8 +167,7 @@ const PROTECT: Array<{ group: string; lead: string; items: Promise10[] }> = [
       {
         n: 1,
         promise: 'An applicant pays the examination fee once, and an upheld objection is refunded once.',
-        how: 'Only one live payment per applicant can exist (a database rule); every ledger entry has a unique reference, so a repeated bank callback collapses into one entry; the bank’s status answer, not its callback, decides what was paid; a duplicate capture is refunded automatically, once.',
-        by: ['Database constraint', 'Idempotency key'],
+        how: 'The database allows only one live payment per applicant and gives every ledger entry a unique reference, so a repeated message from the bank or a retried request lands on the entry that already exists instead of making a second one.',
       },
     ],
   },
@@ -184,14 +178,12 @@ const PROTECT: Array<{ group: string; lead: string; items: Promise10[] }> = [
       {
         n: 2,
         promise: 'No centre and shift is ever given more candidates than it has seats.',
-        how: 'Each centre-shift has a seat counter that the database refuses to push above its capacity, changed in the same transaction as the seat itself.',
-        by: ['Database constraint'],
+        how: 'Every centre and shift has a seat counter that the database itself refuses to raise above its capacity, in the same step that gives out the seat.',
       },
       {
         n: 3,
         promise: 'Each candidate holds exactly one seat, and running the allocation again on the same data gives the same result.',
-        how: 'The candidate’s id is the key of the seat table, so a second seat cannot exist; the allocation is a pure function of the applicants, the seats and a fixed seed, and a re-run that produces the same fingerprint changes nothing.',
-        by: ['Database constraint', 'Pure function'],
+        how: 'The seat table has one row per candidate, so a second seat cannot be recorded, and the allocation depends only on the applicants, the seats and a fixed seed, so a repeat run produces an identical result.',
       },
     ],
   },
@@ -202,14 +194,12 @@ const PROTECT: Array<{ group: string; lead: string; items: Promise10[] }> = [
       {
         n: 4,
         promise: 'No answer sheet is lost, or scored twice, however many times it is uploaded.',
-        how: 'Uploads resume where they broke and are checked by SHA-256; a roll number can have only one sheet; a score is keyed by sheet and key version, so one sheet cannot be scored twice against the same key.',
-        by: ['Database constraint', 'Idempotent upload'],
+        how: 'Each upload is checked against a fingerprint of its content, a roll number can have only one sheet, and a score is recorded once per sheet and key version, so a second upload or a retry finds the first.',
       },
       {
         n: 5,
-        promise: 'Every mark traces back to its sheet image, the answer key version and the normalisation version that produced it.',
-        how: 'Each normalised mark stores the sheet, its image and the image’s hash, the key version, the normalisation version and the run. A key version covers all shifts at once, and keys and settings are versioned data that is never overwritten.',
-        by: ['Versioned data'],
+        promise: 'Every mark can be traced to the sheet image, the answer key version and the normalisation version that produced it.',
+        how: 'Each normalised mark stores a reference to the sheet image and its fingerprint, the key version and the normalisation version, and key versions and settings are only ever added, never overwritten.',
       },
     ],
   },
@@ -220,20 +210,17 @@ const PROTECT: Array<{ group: string; lead: string; items: Promise10[] }> = [
       {
         n: 6,
         promise: 'A result is published only when every sheet has been scored against the final key, and nobody sees any result before the announced minute.',
-        how: 'Staging checks coverage and refuses, with a list of blockers, if anything is missing. Visibility is worked out on every request from the revision’s state and the exam clock, so nothing flips at the minute; before it the answer is “not yet”, with no result data.',
-        by: ['Sealed gate', 'Exam clock'],
+        how: 'Preparing a result list is refused, with a list of what is missing, until every sheet is scored against the final key, and each public request decides visibility from the revision’s state and the exam clock, so before the minute the answer is “not yet” and no result data is sent.',
       },
       {
         n: 7,
         promise: 'A published result never changes silently: every correction is a numbered revision with a reason, visible to the candidate and to the departments affected.',
-        how: 'A published revision’s rows are locked by database triggers and carry a digest; a correction is a new revision with a mandatory reason and each candidate’s before and after, and each affected department gets a signed notification and a feed it can pull.',
-        by: ['Immutable rows', 'Versioned data'],
+        how: 'Once published, a revision’s rows are locked against any edit or deletion by the database, so a correction can only be a new revision with a mandatory reason, which each affected department also receives as a signed notification.',
       },
       {
         n: 8,
         promise: 'An admit card or selection that has been replaced or withdrawn shows as invalid everywhere, including in its QR code.',
-        how: 'Invalidation is recorded as a tombstone, so a late “issued” message cannot bring a replaced card back; the check page answers “replaced” at once, and an old selection list is marked not valid, with the revision that replaced it.',
-        by: ['Tombstone'],
+        how: 'A replaced or withdrawn card is recorded as invalid even if its “issued” message arrives late, the QR check reads that same record, and an older selection list answers as replaced by the revision that superseded it.',
       },
     ],
   },
@@ -244,8 +231,7 @@ const PROTECT: Array<{ group: string; lead: string; items: Promise10[] }> = [
       {
         n: 9,
         promise: 'Every candidate is told their result through at least one channel, and never twice on the same channel.',
-        how: 'A (notification, channel) pair is unique in the database and is reserved before the vendor is called; an unclear outcome is never resent on the same channel, only escalated to the next one: SMS, then WhatsApp, then the in-app inbox.',
-        by: ['Database constraint', 'Escalation'],
+        how: 'A message is recorded once per candidate and channel before the vendor is called, an unclear outcome is never resent on the same channel, and anyone not reached by SMS is tried on WhatsApp and finally in the portal inbox.',
       },
     ],
   },
@@ -256,38 +242,34 @@ const PROTECT: Array<{ group: string; lead: string; items: Promise10[] }> = [
       {
         n: 10,
         promise: 'No one sees another candidate’s personal details, photo or answer sheet.',
-        how: 'Candidate pages check the signed-in owner and answer “not found”, not “forbidden”, for anyone else’s records; public lookups need roll number and date of birth, keep only a keyed hash of the date of birth, give the same answer for a wrong roll number and a wrong date of birth, and lock a roll number after repeated failures; the helpdesk sees masked names; the QR check shows no personal data.',
-        by: ['Ownership check', 'Hashed identifiers'],
+        how: 'Candidate pages answer “not found” for anyone else’s record, public lookups need the roll number and the date of birth and answer a wrong roll number exactly as a wrong date, the helpdesk sees masked names, and the QR check shows no personal data.',
       },
     ],
   },
 ];
 
-const SIZES: Array<{ id: Size; label: string; aria: string }> = [
-  { id: 'sm', label: 'A−', aria: 'Smaller text' },
-  { id: 'md', label: 'A', aria: 'Normal text' },
-  { id: 'lg', label: 'A+', aria: 'Larger text' },
-  { id: 'xl', label: 'A++', aria: 'Largest text' },
-];
-
 const round2 = (x: number): number => Math.round(x * 100) / 100;
 const f2 = (x: number): string => x.toFixed(2);
 
-function Fact({ k, v, s }: { k: string; v: ReactNode; s?: string }) {
+/** A plain two-column summary list: what a form-based portal calls a "summary list". */
+function Figures({ rows }: { rows: Array<[string, ReactNode]> }) {
   return (
-    <div>
-      <dt>{k}</dt>
-      <dd>{v}</dd>
-      {s ? <small>{s}</small> : null}
-    </div>
+    <dl className="figures">
+      {rows.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
 export default function About() {
   useDocTitle('About');
+  useHashScroll();
   const { exam } = useExam();
   const j = useJourney();
-  const { size, setSize, contrast, setContrast } = usePrefs();
 
   const fee = fmtInr(exam?.feePaise ?? 50_000);
   const objection = fmtInr(exam?.objectionFeePaise ?? 10_000);
@@ -309,7 +291,7 @@ export default function About() {
         crumbs={[{ label: 'About' }]}
         lede={`The examination portal of the ${BOARD}: what it does from application to selection, who is responsible for each part, the exact marking and merit rules, and how results are protected.`}
         actions={
-          <Btn variant="outline" icon="print" onClick={() => window.print()} className="no-print">
+          <Btn variant="outline" onClick={() => window.print()} className="no-print">
             Print this page
           </Btn>
         }
@@ -317,27 +299,24 @@ export default function About() {
       <div className="wrap info-page about">
         <div className="main-sidebar">
           <div className="about-main">
-            <section id="facts" className="sec" aria-labelledby="facts-h">
-              <h2 id="facts-h" className="sr-only">
-                Facts
-              </h2>
-              <dl className="facts">
-                <Fact k="Applicants" v="around 9 lakh" s="the scale the platform is built for" />
-                <Fact k="Centres" v="450" s="200 to 1,200 seats each" />
-                <Fact k="Districts" v={DISTRICTS.length} />
-                <Fact k="Shifts" v={`${nShifts} over ${days} days`} s="a different paper in each" />
-                <Fact k="Paper" v={`${questions} questions`} s="per shift" />
-                <Fact k="Marking" v="+1 / −0.25 / 0" s="correct / wrong / blank" />
-                <Fact k="Examination fee" v={fee} s="full waiver for eligible applicants" />
-                <Fact k="Objection fee" v={`${objection} a question`} s="refunded if upheld" />
-              </dl>
-              <p className="muted small">Fee, shifts and paper size are read from the examination’s configuration; the scale figures are the Board’s planning numbers.</p>
-            </section>
-
             <section id="process" className="sec" aria-labelledby="process-h">
-              <SectionTitle id="process-h">How an examination runs</SectionTitle>
+              <h2 id="process-h" className="sec-h">
+                How an examination runs
+              </h2>
+              <Figures
+                rows={[
+                  ['Applicants', 'Around 9 lakh, the scale the platform is built for'],
+                  ['Centres', `450, with 200 to 1,200 seats each, in ${DISTRICTS.length} districts`],
+                  ['Examination', `${nShifts} shifts over ${days} days, with a different paper in each`],
+                  ['Paper', `${questions} questions in each shift`],
+                  ['Marking', '+1 for a correct answer, −0.25 for a wrong answer, 0 for a blank'],
+                  ['Examination fee', `${fee}, with a full waiver for eligible applicants`],
+                  ['Objection fee', `${objection} for each question, refunded if the objection is upheld`],
+                ]}
+              />
+              <p className="muted small">Fee, shifts and paper size are read from the examination’s configuration; the scale figures are the Board’s planning numbers.</p>
               <p className="lede-p">
-                Ten stages, in order. {NOW_STAGES[j.phase] ? 'The saffron outline marks where this examination stands today.' : 'The saffron outline will mark where the examination stands once applications open.'}
+                The examination moves through ten stages, in order. {NOW_STAGES[j.phase] ? 'The saffron outline marks where this examination stands today.' : 'The saffron outline will mark where the examination stands once applications open.'}
               </p>
               <ProcessDiagram list={list} now={NOW_STAGES[j.phase] ?? []} />
               <p className="muted small flow-note">
@@ -346,7 +325,9 @@ export default function About() {
             </section>
 
             <section id="roles" className="sec" aria-labelledby="roles-h">
-              <SectionTitle id="roles-h">Who runs what</SectionTitle>
+              <h2 id="roles-h" className="sec-h">
+                Who runs what
+              </h2>
               <div className="table-wrap">
                 <table className="dt roles stackable">
                   <caption className="sr-only">Roles on the portal, what each does and what each can see</caption>
@@ -371,7 +352,9 @@ export default function About() {
             </section>
 
             <section id="marking" className="sec" aria-labelledby="marking-h">
-              <SectionTitle id="marking-h">Marking and merit</SectionTitle>
+              <h2 id="marking-h" className="sec-h">
+                Marking and merit
+              </h2>
               <h3>Marks for each question</h3>
               <div className="table-wrap">
                 <table className="dt">
@@ -448,9 +431,11 @@ export default function About() {
             </section>
 
             <section id="safeguards" className="sec" aria-labelledby="safeguards-h">
-              <SectionTitle id="safeguards-h">How results are protected</SectionTitle>
+              <h2 id="safeguards-h" className="sec-h">
+                How results are protected
+              </h2>
               <p className="lede-p">
-                Ten promises, each one an answer to something that went wrong last year, and each with the mechanism that keeps it, in a sentence. Where a promise is enforced by the database itself, it holds even if a program has a bug.
+                Ten promises, each an answer to something that went wrong last year, with the way it is kept in one sentence. Where a promise is enforced by the database itself, it holds even if a program has a bug.
               </p>
               {PROTECT.map((g) => (
                 <div className="prot" key={g.group}>
@@ -461,19 +446,10 @@ export default function About() {
                   <ol className="prot-items">
                     {g.items.map((it) => (
                       <li key={it.n} value={it.n}>
-                        <span className="pn" aria-hidden="true">
-                          {it.n}
-                        </span>
+                        <span className="pn">{it.n}.</span>
                         <div>
                           <b>{it.promise}</b>
-                          <p>
-                            <span className="how">How it is kept.</span> {it.how}
-                          </p>
-                          <div className="by" aria-label="Mechanisms">
-                            {it.by.map((b) => (
-                              <span key={b}>{b}</span>
-                            ))}
-                          </div>
+                          <p>{it.how}</p>
                         </div>
                       </li>
                     ))}
@@ -481,12 +457,14 @@ export default function About() {
                 </div>
               ))}
               <p className="small muted limit">
-                What this does not promise: these properties hold while the platform runs as designed, and automated checks and scenario tests try to break them with duplicates, crashes, late and reordered messages. They do not make a bank, an SMS vendor or a department’s own server reliable; the platform retries, reconciles and escalates around them, and tells you when it cannot.
+                What this does not promise: these properties hold while the platform runs as designed, and automated checks try to break them with duplicates, crashes, and late or reordered messages. They do not make a bank, an SMS vendor or a department’s own server reliable; the platform retries, reconciles and escalates around them, and tells you when it cannot.
               </p>
             </section>
 
             <section id="accessibility" className="sec" aria-labelledby="access-h">
-              <SectionTitle id="access-h">Accessibility</SectionTitle>
+              <h2 id="access-h" className="sec-h">
+                Accessibility
+              </h2>
               <div className="access-grid">
                 <div>
                   <h3>Ground-floor seats and a scribe</h3>
@@ -501,25 +479,12 @@ export default function About() {
                 </div>
                 <div>
                   <h3>Text size and contrast</h3>
-                  <p>The controls at the top of every page do the same as these. Your choice is remembered on this device.</p>
-                  <div className="row" style={{ marginBottom: 12 }}>
-                    <span className="seg-pick" role="group" aria-label="Text size">
-                      {SIZES.map((s) => (
-                        <button key={s.id} type="button" aria-pressed={size === s.id} aria-label={s.aria} onClick={() => setSize(s.id)}>
-                          {s.label}
-                        </button>
-                      ))}
-                    </span>
-                    <button type="button" className="btn outline sm" aria-pressed={contrast === 'high'} onClick={() => setContrast(contrast === 'high' ? 'normal' : 'high')}>
-                      <Icon name="contrast" size={15} /> High contrast {contrast === 'high' ? 'on' : 'off'}
-                    </button>
-                  </div>
+                  <p>Use the A−, A and A+ buttons and the High contrast button at the top of every page. Your choice is remembered on this device.</p>
                   <h3>Keyboard and screen readers</h3>
                   <ul className="plain-list">
                     <li>The first control on every page is “Skip to main content”. Every control can be reached with the keyboard and shows where the focus is.</li>
                     <li>Tables have header cells; forms have labels, and an error is named next to its field.</li>
                     <li>Progress and status messages that update by themselves, such as an admit card’s place in the queue, are marked as live regions so that screen readers announce the change.</li>
-                    <li>Motion is limited to the news ticker, which has a pause button and stands still if your device asks for reduced motion, loading spinners, the result countdown and the result reveal.</li>
                     <li>The admit card, fee receipt and scorecard print as clean one-page documents.</li>
                   </ul>
                   <p className="small muted">This portal has not had a formal external accessibility audit. If something does not work for you, tell us and we will fix it or give you another way.</p>
@@ -537,9 +502,6 @@ export default function About() {
               <h2>On this page</h2>
               <ol>
                 <li>
-                  <a href="#facts">The facts</a>
-                </li>
-                <li>
                   <a href="#process">How an examination runs</a>
                 </li>
                 <li>
@@ -556,24 +518,6 @@ export default function About() {
                 </li>
               </ol>
             </nav>
-            <div className="panel dense side-links">
-              <div className="body">
-                <p className="small" style={{ marginTop: 0 }}>
-                  Looking for something specific?
-                </p>
-                <ul className="plain-list">
-                  <li>
-                    <Link to="/notices">Notices</Link>, including every result revision
-                  </li>
-                  <li>
-                    <Link to="/help">Help and FAQs</Link>
-                  </li>
-                  <li>
-                    <Link to="/verify">Check an admit card</Link>
-                  </li>
-                </ul>
-              </div>
-            </div>
           </aside>
         </div>
       </div>

@@ -34,17 +34,8 @@
   gap: 12px;
   align-items: center;
   padding: 16px;
-  background: linear-gradient(135deg, var(--navy-900), var(--navy-700));
+  background: var(--navy-900);
   color: #fff;
-  position: relative;
-  overflow: hidden;
-}
-.pcard::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--contours-light) repeat-x right bottom / auto 100%;
-  pointer-events: none;
 }
 .pcard .av {
   flex: none;
@@ -90,7 +81,7 @@
   border-left: 3px solid transparent;
 }
 .prail nav a svg {
-  color: var(--navy-600);
+  color: var(--link);
   flex: none;
 }
 .prail nav a:hover {
@@ -99,7 +90,7 @@
 .prail nav a.active {
   background: var(--blue-100);
   border-left-color: var(--sun-500);
-  color: var(--navy-900);
+  color: var(--heading);
   font-weight: 700;
 }
 .pmain {
@@ -162,7 +153,6 @@
   margin-top: 8px;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-top: 4px solid var(--sun-500);
   border-radius: var(--r-2);
   padding: 12px;
   box-shadow: var(--shadow-3);

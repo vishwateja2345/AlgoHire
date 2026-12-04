@@ -143,14 +143,14 @@
   background: none;
   border: 0;
   padding: 0;
-  color: var(--navy-600);
+  color: var(--link);
   font: inherit;
   cursor: pointer;
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .linkbtn:hover {
-  color: var(--navy-900);
+  color: var(--link-hover);
 }
 
 /* ------------------------------------------------------------ cards & panels */
@@ -198,16 +198,10 @@
   font-size: 0.88rem;
 }
 .card.accent {
-  border-left: 4px solid var(--navy-700);
-}
-.card.accent.sun {
-  border-left-color: var(--sun-500);
+  border-left: 1px solid var(--line);
 }
 .card.accent.bad {
-  border-left-color: var(--red-600);
-}
-.card.accent.ok {
-  border-left-color: var(--green-600);
+  border-color: var(--red-600);
 }
 .panel.dense > .body {
   padding: 12px 14px;
@@ -294,22 +288,21 @@
 .badge {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  padding: 3px 8px;
+  gap: 4px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 1px 8px;
   border-radius: 3px;
   background: var(--bg-strip);
   color: var(--ink-2);
   border: 1px solid var(--line);
   white-space: nowrap;
 }
-.badge.ok {
-  background: var(--green-100);
-  color: var(--green-700);
-  border-color: transparent;
+.badge.ok,
+.badge.info {
+  background: transparent;
+  color: var(--ink-2);
+  border-color: var(--line);
 }
 .badge.bad {
   background: var(--red-100);
@@ -321,59 +314,40 @@
   color: var(--amber-800);
   border-color: transparent;
 }
-.badge.info {
-  background: var(--blue-100);
-  color: var(--navy-700);
-  border-color: transparent;
-}
 .badge.solid {
   background: var(--navy-800);
   color: #fff;
   border-color: transparent;
 }
 .badge.sun {
-  background: var(--sun-500);
-  color: var(--navy-950);
-  border-color: transparent;
+  background: var(--bg-strip);
+  color: var(--ink);
+  border-color: var(--line);
 }
 .pill-new {
   display: inline-block;
   background: var(--maroon-700);
   color: #fff;
-  font-size: 0.64rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  padding: 2px 7px;
-  border-radius: 99px;
-  text-transform: uppercase;
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 3px;
   vertical-align: middle;
 }
+/* status dots are retired: state is written in words */
 .dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  display: inline-block;
-  background: var(--ink-4);
-}
-.dot.ok {
-  background: var(--green-600);
-}
-.dot.bad {
-  background: var(--red-600);
-}
-.dot.warn {
-  background: var(--sun-500);
+  display: none;
 }
 
 /* ------------------------------------------------------------ alerts */
+/* A notice is a plain bordered box. Colour is kept for the two cases that need attention: warn (amber) and bad (red). */
 .alert {
   display: flex;
   gap: 12px;
   padding: 12px 14px;
   border-radius: var(--r-1);
-  border: 1px solid var(--blue-300);
-  border-left: 4px solid var(--navy-600);
-  background: var(--blue-50);
+  border: 1px solid var(--line);
+  background: var(--paper);
   color: var(--ink);
   font-size: 0.92rem;
   align-items: flex-start;
@@ -381,7 +355,10 @@
 .alert > svg {
   flex: none;
   margin-top: 2px;
-  color: var(--navy-600);
+  color: var(--ink-3);
+}
+.alert:not(.warn):not(.bad) > svg {
+  display: none;
 }
 .alert b {
   color: var(--navy-900);
@@ -389,18 +366,9 @@
 .alert p:last-child {
   margin-bottom: 0;
 }
-.alert.ok {
-  background: var(--green-100);
-  border-color: #a9d9ba;
-  border-left-color: var(--green-600);
-}
-.alert.ok > svg {
-  color: var(--green-600);
-}
 .alert.warn {
   background: var(--amber-100);
   border-color: #efd27a;
-  border-left-color: var(--sun-600);
 }
 .alert.warn > svg {
   color: var(--sun-700);
@@ -408,7 +376,6 @@
 .alert.bad {
   background: var(--red-100);
   border-color: #f0b4b9;
-  border-left-color: var(--red-600);
 }
 .alert.bad > svg {
   color: var(--red-600);
@@ -419,6 +386,36 @@
   display: grid;
   gap: 16px;
 }
+.reg-search {
+  position: relative;
+  display: block;
+  flex: 1 1 260px;
+  max-width: 420px;
+}
+.reg-search svg {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.reg-search input {
+  width: 100%;
+  min-height: 42px;
+  font: inherit;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1.5px solid #aeb8cc;
+  border-radius: var(--r-1);
+  padding: 8px 12px 8px 36px;
+}
+.reg-search input:focus {
+  outline: none;
+  border-color: var(--navy-600);
+  box-shadow: var(--focus);
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -599,12 +596,11 @@ fieldset > legend {
   background: var(--sun-500);
 }
 .tabs .count {
-  background: var(--navy-800);
-  color: #fff;
-  font-size: 0.7rem;
-  padding: 1px 6px;
-  border-radius: 99px;
+  color: var(--ink-3);
+  font-size: 0.82rem;
+  font-weight: 500;
   margin-left: 6px;
+  font-variant-numeric: tabular-nums;
 }
 [data-contrast='high'] .tabs :is(button, a):is(:hover, :focus-visible, [aria-selected='true'], .active) {
   color: var(--sun-500);
@@ -870,59 +866,40 @@ fieldset > legend {
 }
 
 /* ------------------------------------------------------------ timeline */
+/* A plain list of events on a thin rule; "now" gets the one saffron marker, a problem is written in red. */
 .tl {
   list-style: none;
   margin: 0;
-  padding: 0;
-  position: relative;
-}
-.tl::before {
-  content: '';
-  position: absolute;
-  left: 13px;
-  top: 8px;
-  bottom: 8px;
-  width: 2px;
-  background: var(--line);
+  padding: 0 0 0 14px;
+  border-left: 1px solid var(--line);
 }
 .tl li {
   position: relative;
-  padding: 0 0 18px 42px;
+  padding: 0 0 16px 0;
 }
 .tl li:last-child {
   padding-bottom: 0;
 }
 .tl .node {
+  display: none;
+}
+.tl li.now::before {
+  content: '';
   position: absolute;
-  left: 0;
+  left: -16px;
   top: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  background: var(--paper);
-  border: 2px solid var(--line);
-  color: var(--ink-4);
-  z-index: 1;
-}
-.tl li.done .node {
-  background: var(--green-600);
-  border-color: var(--green-600);
-  color: #fff;
-}
-.tl li.now .node {
+  bottom: 16px;
+  width: 3px;
   background: var(--sun-500);
-  border-color: var(--navy-800);
-  color: var(--navy-950);
 }
-.tl li.bad .node {
-  background: var(--red-600);
-  border-color: var(--red-600);
-  color: #fff;
+.tl li:last-child.now::before {
+  bottom: 0;
+}
+.tl li.bad .what {
+  color: var(--red-700);
 }
 .tl .when {
-  font-size: 0.78rem;
+  font-size: 0.82rem;
   color: var(--ink-3);
   font-variant-numeric: tabular-nums;
 }
@@ -931,7 +908,7 @@ fieldset > legend {
   line-height: 1.3;
 }
 .tl .more {
-  font-size: 0.86rem;
+  font-size: 0.88rem;
   color: var(--ink-2);
 }
 
@@ -1011,38 +988,29 @@ fieldset > legend {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 14px 16px;
+  padding: 12px 14px;
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--r-2);
-  border-top: 3px solid var(--navy-700);
 }
 .stat .v {
-  font-size: 1.8rem;
-  font-weight: 800;
+  font-size: 1.5rem;
+  font-weight: 700;
   color: var(--navy-900);
-  line-height: 1.1;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 .stat .k {
-  font-size: 0.74rem;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 0.82rem;
+  font-weight: 600;
   color: var(--ink-3);
 }
 .stat .s {
   font-size: 0.8rem;
   color: var(--ink-3);
 }
-.stat.sun {
-  border-top-color: var(--sun-500);
-}
-.stat.ok {
-  border-top-color: var(--green-600);
-}
-.stat.bad {
-  border-top-color: var(--red-600);
+.stat.bad .v {
+  color: var(--red-700);
 }
 .kv {
   display: grid;
@@ -1093,14 +1061,14 @@ fieldset > legend {
 }
 .modal {
   background: var(--paper);
+  border: 1px solid var(--line);
   border-radius: var(--r-2);
   max-width: 520px;
   width: 100%;
   box-shadow: var(--shadow-3);
-  border-top: 5px solid var(--navy-800);
 }
-.modal.bad {
-  border-top-color: var(--red-600);
+.modal.bad .mh h3 {
+  color: var(--red-700);
 }
 .modal .mh {
   padding: 16px 20px 0;
@@ -1135,17 +1103,13 @@ fieldset > legend {
   padding: 11px 14px;
   border-radius: var(--r-1);
   box-shadow: var(--shadow-3);
-  border-left: 4px solid var(--sun-500);
   font-size: 0.9rem;
   display: flex;
   gap: 10px;
   align-items: flex-start;
 }
 .toast.bad {
-  border-left-color: var(--red-600);
-}
-.toast.ok {
-  border-left-color: var(--green-600);
+  border-left: 4px solid var(--red-600);
 }
 .toast button {
   background: none;
@@ -1205,18 +1169,13 @@ fieldset > legend {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 0.78rem;
-  padding: 3px 10px;
-  border-radius: 99px;
-  background: var(--blue-50);
-  border: 1px solid var(--blue-100);
-  color: var(--navy-700);
+  font-size: 0.82rem;
+  padding: 1px 8px;
+  border-radius: var(--r-1);
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
   font-weight: 600;
-}
-.chip.ok {
-  background: var(--green-100);
-  color: var(--green-700);
-  border-color: transparent;
 }
 .chip.warn {
   background: var(--amber-100);
@@ -1246,27 +1205,13 @@ fieldset > legend {
 .divider-title::after {
   content: '';
   flex: 1;
-  height: 2px;
-  background: linear-gradient(90deg, var(--line), transparent);
-}
-.divider-title .te {
-  color: var(--maroon-700);
-  font-size: 0.9rem;
-  font-weight: 600;
-}
-.divider-title::before {
-  content: '';
-  width: 6px;
-  flex: none;
-  height: 26px;
-  background: var(--sun-500);
-  border-radius: 2px;
-  order: -1;
+  height: 1px;
+  background: var(--line);
 }
 
 /* native <dialog> modal */
 dialog.dialog {
-  border: 0;
+  border: 1px solid var(--line);
   padding: 0;
   border-radius: var(--r-2);
   width: min(520px, calc(100vw - 24px));
@@ -1274,14 +1219,13 @@ dialog.dialog {
   background: var(--paper);
   color: var(--ink);
   box-shadow: var(--shadow-3);
-  border-top: 5px solid var(--navy-800);
   overflow: auto;
 }
 dialog.dialog.wide {
   width: min(860px, calc(100vw - 24px));
 }
-dialog.dialog.danger {
-  border-top-color: var(--red-600);
+dialog.dialog.danger .dialog-in header h3 {
+  color: var(--red-700);
 }
 dialog.dialog::backdrop {
   background: rgba(8, 19, 38, 0.62);

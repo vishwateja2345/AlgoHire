@@ -121,7 +121,7 @@ export const ME = {
   candidateId: ACCOUNTS[0]!.sub,
   rollNo: 'SG26000123',
   name: 'Asha Rao',
-  dob: '2000-03-14',
+  dob: '1999-07-21',
   phone: '+919876501234',
   email: 'candidate@ssrb.demo',
   category: 'OBC',

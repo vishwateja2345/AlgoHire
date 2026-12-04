@@ -4,21 +4,22 @@ import { useExam, useExamPath } from '../../lib/exam';
 import { fmtCount, fmtDur, fmtHms, plural } from '../../lib/format';
 import { useResultsGate } from '../../lib/gate';
 import { useApi, useDocTitle, useNow } from '../../lib/hooks';
-import { deptName as referenceName } from '../../lib/reference';
+import { deptName as referenceName, ROLE_LABEL } from '../../lib/reference';
 import { useSession } from '../../lib/session';
-import { Alert, Async, Badge, Stat, Tabs } from '../../ui/comp';
+import { Alert, Async, Badge, Tabs } from '../../ui/comp';
 import { PageHead } from '../../ui/shell';
-import { fmtWhen } from '../public/infokit';
 import { DeliveriesPanel } from './DeliveriesPanel';
 import { FeedPanel } from './FeedPanel';
 import { SelectionPanel } from './SelectionPanel';
 import { VerifierPanel } from './VerifierPanel';
-import { catchUp, changeCounts, entryAsDelivery, isNotPublished, kindLabel, selectedTotal, useDeliveries, useDeptFeed, useSelection, vacancyTotal } from './types';
+import { TechSwitch } from './kit';
+import { catchUp, entryAsDelivery, explainDeliveryError, fmtWhen, isNotPublished, kindLabel, selectedTotal, useDeliveries, useDeptFeed, useSelection, vacancyTotal } from './types';
 import type { FeedEntry } from './types';
 import './dept.css';
 
 type Tab = 'list' | 'feed' | 'deliveries' | 'verify';
 const TAB_IDS: Tab[] = ['list', 'feed', 'deliveries', 'verify'];
+const TAB_LABEL: Record<Tab, string> = { list: 'Selection list', feed: 'Notifications', deliveries: 'Deliveries', verify: 'Verify a notification' };
 const tabFromHash = (): Tab => {
   const h = window.location.hash.replace('#', '');
   return (TAB_IDS as string[]).includes(h) ? (h as Tab) : 'list';
@@ -36,7 +37,7 @@ function Chooser() {
           <h3>Choose a department to view</h3>
         </header>
         <div className="body">
-          <p className="muted">You are signed in as an administrator, so the portal does not know which department you want. Departments see only their own page.</p>
+          <p className="muted">You are signed in as a Board official, so the portal does not know which department you want. Departments see only their own page.</p>
           <Async q={q} empty={(d) => d.departments.length === 0}>
             {(d) => (
               <ul className="dept-choose">
@@ -44,8 +45,7 @@ function Chooser() {
                   <li key={x.deptId}>
                     <button type="button" onClick={() => setParams({ dept: x.deptId })}>
                       <b>{x.name}</b>
-                      <span className="mono muted">{x.deptId}</span>
-                      <span className="muted small">{x.feed.headSeq ? `${x.feed.headSeq} notification${x.feed.headSeq === 1 ? '' : 's'}` : 'nothing published'}</span>
+                      <span className="muted small">{x.feed.headSeq ? plural(x.feed.headSeq, 'notification') : 'nothing published'}</span>
                     </button>
                   </li>
                 ))}
@@ -69,7 +69,7 @@ export default function Dept() {
     return (
       <div className="wrap dept-page" style={{ maxWidth: 720 }}>
         <Alert tone="warn" title="Your account is not linked to a department">
-          You are signed in as a recruiting department, but the account carries no department id, so there is no list to show. Ask the helpdesk to check your account.
+          You are signed in as a recruiting department, but the account is not linked to one, so there is no list to show. Ask the helpdesk to check your account.
         </Alert>
       </div>
     );
@@ -103,35 +103,29 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
 
   if (!deptId) return <Chooser />;
 
-  const name = doc?.department?.name ?? feed.data?.entries.at(-1)?.body.department.name ?? (session?.role === 'department' ? session.name : undefined) ?? referenceName(deptId);
-  const changes = doc ? changeCounts(doc.posts) : null;
-  const behind = catchup && (catchup.waiting.length > 0 || catchup.dead.length > 0);
-  const firstWaiting = catchup?.waiting[0] ?? catchup?.dead[0];
+  const known = referenceName(deptId);
+  const name = doc?.department?.name ?? feed.data?.entries.at(-1)?.body.department.name ?? (known !== deptId ? known : undefined) ?? session?.name ?? 'Your department';
+  const behind = !!catchup && (catchup.waiting.length > 0 || catchup.dead.length > 0);
+  const firstOpen = catchup?.waiting[0] ?? catchup?.dead[0];
   const retryIn = catchup?.nextRetryAt ? (Date.parse(catchup.nextRetryAt) - now) / 1000 : null;
-
-  const caughtUp = catchup && !behind && catchup.headSeq > 0;
-  const ackTone = !catchup || catchup.headSeq === 0 ? undefined : catchup.dead.length ? 'bad' : behind ? 'sun' : 'ok';
+  const reconnecting = [sel, feed, deliveries].some((q) => q.data !== undefined && q.error !== undefined);
 
   return (
     <>
       <PageHead
         crumbs={[{ label: 'Department portal' }]}
-        title={
-          <>
-            {name}
-            {doc ? <Badge tone={doc.valid ? 'ok' : 'warn'}>{doc.valid ? `Revision ${doc.revision} · current` : `Revision ${doc.revision} · replaced`}</Badge> : notPublished ? <Badge tone="warn">Not published yet</Badge> : null}
-          </>
-        }
+        title={name}
         lede={
           <>
-            <span className="mono">{deptId}</span> · Recruiting department. Selection lists and signed notifications for your posts{examName ? ` in ${examName}` : ''}. A correction reaches your endpoint by itself; you never have to ask for one.
+            {doc ? <Badge tone={doc.valid ? 'ok' : 'warn'}>{doc.valid ? `Revision ${doc.revision} (current)` : `Revision ${doc.revision} (replaced)`}</Badge> : notPublished ? <Badge>Not published yet</Badge> : null}{' '}
+            Recruiting department. Selection lists and signed notifications for your posts{examName ? ` in ${examName}` : ''}. A correction reaches your server by itself; you never have to ask for one.
             {onClear ? (
               <>
                 {' '}
                 <button type="button" className="linkbtn" onClick={onClear}>
                   Choose another department
                 </button>{' '}
-                (viewing as {session?.role === 'admin' ? 'administrator' : session?.role}).
+                (viewing as {ROLE_LABEL[session?.role ?? ''] ?? 'a Board official'}).
               </>
             ) : null}
           </>
@@ -139,56 +133,63 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
       />
 
       <div className="wrap dept-page dept">
-        <div className="dept-strip">
-          <Stat label="Published revision" value={doc ? doc.revision : '—'} sub={doc ? `${kindLabel(doc.kind)} · ${fmtWhen(doc.publishedAt)}` : notPublished ? 'Not published yet' : 'Loading…'} tone={doc ? undefined : 'sun'} />
-          <Stat label="Selected" value={doc ? fmtCount(selectedTotal(doc.posts)) : '—'} sub={doc ? `of ${fmtCount(vacancyTotal(doc.posts))} vacancies in ${plural(doc.posts.length, 'post')}` : undefined} />
-          {doc && doc.revision > 1 && changes ? (
-            <Stat label={`Changed since revision ${doc.revision - 1}`} value={fmtCount(changes.changed)} sub={`${changes.added} added · ${changes.removed} removed`} tone={changes.changed ? 'sun' : undefined} />
-          ) : (
-            <Stat label="Posts" value={doc ? fmtCount(doc.posts.length) : '—'} sub={doc ? 'First list: every name is new' : undefined} />
-          )}
-          <Stat
-            label="Your endpoint has acknowledged up to"
-            value={catchup && catchup.headSeq > 0 ? `seq ${catchup.ackSeq}` : '—'}
-            sub={!catchup ? undefined : catchup.headSeq === 0 ? 'No notification exists yet' : caughtUp ? `of ${catchup.headSeq}: caught up` : `of ${catchup.headSeq}: ${plural(catchup.headSeq - catchup.ackSeq, 'notification')} behind`}
-            tone={ackTone}
-          />
-        </div>
+        {reconnecting ? (
+          <Alert tone="warn" icon="wifi" className="dept-banner">
+            Showing the last good data; we are reconnecting.
+          </Alert>
+        ) : null}
 
-        {behind && catchup && firstWaiting ? (
-          <Alert tone={catchup.dead.length ? 'bad' : 'warn'} title={catchup.dead.length ? 'Some deliveries stopped retrying' : 'Your endpoint is behind the feed'} className="dept-banner">
-            Acknowledged up to seq {catchup.ackSeq}.{' '}
+        <dl className="dept-summary no-print">
+          <div>
+            <dt>Published revision</dt>
+            <dd>
+              <b>{doc ? `Revision ${doc.revision}` : '—'}</b>
+              <span>{doc ? `${kindLabel(doc.kind)}, ${fmtWhen(doc.publishedAt)}` : notPublished ? 'Not published yet' : sel.error ? 'Could not be loaded just now' : 'Loading…'}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Selected for your posts</dt>
+            <dd>
+              <b>{doc ? fmtCount(selectedTotal(doc.posts)) : '—'}</b>
+              <span>{doc ? `of ${plural(vacancyTotal(doc.posts), 'vacancy', 'vacancies')} in ${plural(doc.posts.length, 'post')}` : ' '}</span>
+            </dd>
+          </div>
+          <div>
+            <dt>Acknowledged by your server</dt>
+            <dd>
+              <b>{catchup && catchup.headSeq > 0 ? (behind ? `${catchup.ackSeq} of ${catchup.headSeq}` : `All ${catchup.headSeq}`) : '—'}</b>
+              <span>{!catchup ? ' ' : catchup.headSeq === 0 ? 'No notification yet' : behind ? `${plural(catchup.headSeq - catchup.ackSeq, 'notification')} still to deliver` : 'You are caught up'}</span>
+            </dd>
+          </div>
+        </dl>
+
+        {behind && catchup && firstOpen ? (
+          <Alert tone={catchup.dead.length ? 'bad' : 'warn'} title={catchup.dead.length ? 'Some notifications stopped retrying' : 'Your server is behind'} className="dept-banner no-print">
+            Your server has acknowledged notification {catchup.ackSeq} of {catchup.headSeq}.{' '}
             {catchup.waiting.length ? (
               <>
-                {catchup.waiting.length === 1 ? `Seq ${catchup.waiting[0]!.seq} is` : `Seq ${catchup.waiting.map((w) => w.seq).join(', ')} are`} waiting
-                {firstWaiting.lastError ? ` (last answer: ${firstWaiting.lastError === 'NO_WEBHOOK_URL' ? 'no endpoint address set' : firstWaiting.lastError})` : ''}
-                {retryIn !== null ? `; next automatic retry in ${retryIn > 1 ? fmtDur(retryIn) : 'a moment'}` : ''}.{' '}
+                {catchup.waiting.length === 1 ? `Notification ${catchup.waiting[0]!.seq} is` : `Notifications ${catchup.waiting.map((w) => w.seq).join(', ')} are`} waiting
+                {firstOpen.lastError ? `: ${explainDeliveryError(firstOpen.lastError, firstOpen.lastStatus)}` : '.'}
+                {retryIn !== null ? ` The next automatic try is ${retryIn > 1 ? `in ${fmtDur(retryIn)}` : 'due now'}.` : ''}{' '}
               </>
             ) : null}
-            {catchup.dead.length ? `Seq ${catchup.dead.map((d) => d.seq).join(', ')} gave up after 72 hours. ` : null}
-            You do not have to wait: the same signed notifications are in your feed.{' '}
-            <button type="button" className="linkbtn" onClick={() => setTab('feed')}>
-              Open the feed
+            {catchup.dead.length ? `Notification${catchup.dead.length === 1 ? '' : 's'} ${catchup.dead.map((d) => d.seq).join(', ')} stopped retrying after 72 hours. ` : null}
+            You do not have to wait: the same signed notifications are in your list of notifications.{' '}
+            <button type="button" className="linkbtn" onClick={() => setTab('deliveries')}>
+              See deliveries and how to catch up
             </button>
           </Alert>
         ) : null}
 
-        <Tabs
-          label="Department portal sections"
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            { id: 'list', label: 'Selection list' },
-            { id: 'feed', label: 'Notifications', count: feed.data?.entries.length },
-            { id: 'deliveries', label: 'Deliveries', count: deliveries.data?.length },
-            { id: 'verify', label: 'Verify a notification' },
-          ]}
-        />
+        <div className="dept-tabs no-print">
+          <Tabs label="Department portal sections" value={tab} onChange={setTab} tabs={TAB_IDS.map((id) => ({ id, label: TAB_LABEL[id] }))} />
+          {tab !== 'list' ? <TechSwitch /> : null}
+        </div>
 
-        <div className="dept-panel" role="tabpanel" hidden={tab !== 'list'}>
+        <div className="dept-panel" role="tabpanel" aria-label={TAB_LABEL.list} hidden={tab !== 'list'}>
           <SelectionPanel deptId={deptId} deptName={name} sel={sel} feed={feed} announcedAt={gate?.state === 'ANNOUNCED' ? (gate.publishAt ?? null) : null} />
         </div>
-        <div className="dept-panel" role="tabpanel" hidden={tab !== 'feed'}>
+        <div className="dept-panel no-print" role="tabpanel" aria-label={TAB_LABEL.feed} hidden={tab !== 'feed'}>
           <FeedPanel
             feed={feed}
             onVerify={(entry) => {
@@ -197,10 +198,11 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
             }}
           />
         </div>
-        <div className="dept-panel" role="tabpanel" hidden={tab !== 'deliveries'}>
+        <div className="dept-panel no-print" role="tabpanel" aria-label={TAB_LABEL.deliveries} hidden={tab !== 'deliveries'}>
           <DeliveriesPanel
             rows={deliveries}
             catchup={catchup}
+            entries={feed.data?.entries ?? []}
             deptId={deptId}
             onChanged={() => {
               void deliveries.reload();
@@ -208,11 +210,11 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
             }}
           />
         </div>
-        <div className="dept-panel" role="tabpanel" hidden={tab !== 'verify'}>
-          <VerifierPanel entries={feed.data?.entries ?? []} secretFromApi={feed.data?.secret ?? null} target={target} />
+        <div className="dept-panel no-print" role="tabpanel" aria-label={TAB_LABEL.verify} hidden={tab !== 'verify'}>
+          <VerifierPanel entries={feed.data?.entries ?? []} secretFromApi={feed.data?.secret ?? null} target={target} onPull={() => feed.reload()} />
         </div>
 
-        <p className="muted small dept-foot">
+        <p className="muted small dept-foot no-print">
           {sel.updatedAt || feed.updatedAt ? `Updated ${fmtHms(Math.max(sel.updatedAt ?? 0, feed.updatedAt ?? 0))} IST; this page refreshes by itself. ` : ''}
           Notifications are made at the moment a revision is published. Questions about a list: <Link to="/help">helpdesk</Link>.
         </p>

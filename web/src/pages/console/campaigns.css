@@ -1,4 +1,4 @@
-/* Notification campaigns */
+/* Notification campaigns: calm, one idea per section, no tints or stripes */
 .camp-h2 {
   margin: 0;
   font-size: 1.25rem;
@@ -7,93 +7,31 @@
   gap: 12px;
   flex-wrap: wrap;
 }
-.camp-two {
-  display: grid;
-  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 16px;
-  align-items: start;
-}
-@media (max-width: 1100px) {
-  .camp-two {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-.camp-prog {
-  display: grid;
-  grid-template-columns: minmax(48px, 1fr) auto;
-  gap: 8px;
-  align-items: center;
-}
-.camp-prog .meter {
-  height: 8px;
-}
 
-/* the ladder */
+/* the ladder: three plain steps in a numbered list (a real sequence), no badges or arrows */
 .camp-ladder {
-  list-style: none;
   margin: 0;
-  padding: 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px 8px;
-  align-items: stretch;
-}
-.camp-ladder > li:not(.arrow) {
-  flex: 1 1 210px;
-  display: flex;
+  padding: 0 0 0 1.4em;
+  display: grid;
   gap: 10px;
-  align-items: flex-start;
-  padding: 10px 12px;
-  border: 1px solid var(--line);
-  border-left: 4px solid var(--navy-600);
-  border-radius: var(--r-1);
-  background: var(--paper);
+  max-width: 78ch;
 }
-.camp-ladder .step {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 50%;
-  display: grid;
-  place-items: center;
-  font-weight: 800;
-  font-size: 0.8rem;
-  background: var(--navy-800);
-  color: #fff;
+.camp-ladder > li {
+  padding-left: 4px;
+  line-height: 1.5;
 }
-.camp-ladder > li > div {
-  display: grid;
-  gap: 1px;
-  min-width: 0;
-}
-.camp-ladder .reach {
+.camp-ladder > li::marker {
   font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  color: var(--navy-900);
-  margin-top: 2px;
-}
-.camp-ladder > li.arrow {
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  align-content: center;
-  gap: 2px;
-  color: var(--ink-3);
-  font-size: 0.74rem;
-  text-align: center;
-  padding: 0 2px;
-  max-width: 96px;
+  color: var(--navy-800);
 }
 
-/* capacity arithmetic */
+/* capacity arithmetic: plain lines on paper, read like a worked sum */
 .camp-math {
   display: grid;
-  gap: 4px;
-  padding: 10px 12px;
-  background: var(--paper-warm);
-  border: 1px solid var(--line-2);
-  border-left: 4px solid var(--sun-500);
-  border-radius: var(--r-1);
+  gap: 6px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 .camp-math .line {
   display: grid;
@@ -153,12 +91,15 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+.camp-find-hint {
+  margin: 6px 0 0;
+  max-width: 70ch;
+}
 .camp-found {
   margin-top: 8px;
   padding: 8px 12px;
-  background: var(--amber-100);
-  border-left: 4px solid var(--sun-600);
-  border-radius: 0 var(--r-1) var(--r-1) 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
 }
 .camp-clip {
   display: inline-block;

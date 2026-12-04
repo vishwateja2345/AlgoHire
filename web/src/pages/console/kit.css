@@ -1,30 +1,42 @@
 /* Shared building blocks of the officials' console desks (light theme). Classes are kit-* so any desk can compose them. */
 
-/* ---------------------------------------------------------------- key figures */
+/* ---------------------------------------------------------------- key figures
+   Three figures at most, flat on the page between two hairlines: no tiles, no coloured borders. Only a figure that signals a problem is red. */
 .kit-kpis {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 148px), 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px 32px;
+  padding: 14px 2px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
 }
 .kit-kpis > div {
   min-width: 0;
 }
 .kit-kpis .stat {
-  padding: 10px 13px 11px;
+  padding: 0;
   height: 100%;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  gap: 3px;
+}
+.kit-kpis .stat .k {
+  order: -1;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-3);
 }
 .kit-kpis .stat .v {
-  font-size: 1.5rem;
+  font-size: 1.7rem;
+  font-weight: 700;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
 }
-.kit-kpis .stat .k {
-  font-size: 0.68rem;
-  letter-spacing: 0.09em;
-}
 .kit-kpis .stat .s {
-  font-size: 0.76rem;
-  line-height: 1.3;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  color: var(--ink-3);
 }
 .kit-kpi-skel {
   display: block;
@@ -87,20 +99,12 @@
   flex: 0 0 auto;
   max-width: none;
 }
-.kit-search > svg {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--ink-3);
-  pointer-events: none;
-}
 .kit-search input {
   width: 100%;
   font: inherit;
   font-size: 0.88rem;
   min-height: 34px;
-  padding: 4px 10px 4px 32px;
+  padding: 4px 10px;
   color: var(--ink);
   background: var(--paper);
   border: 1.5px solid #aeb8cc;
@@ -331,7 +335,25 @@ th[aria-sort='descending'] .kit-sort svg {
   color: var(--navy-800);
 }
 .kit-copy[data-done='true'] {
-  color: var(--green-700);
+  color: var(--navy-800);
+}
+.kit-copytext {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--navy-700);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  padding: 3px 9px;
+  cursor: pointer;
+}
+.kit-copytext:hover {
+  border-color: var(--navy-600);
+  background: var(--blue-50);
 }
 .kit-when {
   display: inline-flex;
@@ -389,19 +411,11 @@ th[aria-sort='descending'] .kit-sort svg {
 /* ---------------------------------------------------------------- operation tracker */
 .kit-op {
   border: 1px solid var(--line);
-  border-left: 4px solid var(--navy-600);
   border-radius: var(--r-2);
   background: var(--paper);
 }
-.kit-op[data-phase='queued'],
-.kit-op[data-phase='running'] {
-  border-left-color: var(--sun-500);
-}
-.kit-op[data-phase='done'] {
-  border-left-color: var(--green-600);
-}
 .kit-op[data-phase='failed'] {
-  border-left-color: var(--red-600);
+  border-color: #f0b4b9;
 }
 .kit-op > header {
   display: flex;
@@ -489,10 +503,11 @@ th[aria-sort='descending'] .kit-sort svg {
   color: var(--ink-3);
 }
 
-/* ---------------------------------------------------------------- segmented bar */
+/* ---------------------------------------------------------------- segmented bar
+   A navy ramp, grey for "other", red only where something went wrong. The counts are always printed beside it. */
 .kit-seg {
   display: flex;
-  height: 12px;
+  height: 10px;
   border-radius: 2px;
   overflow: hidden;
   background: var(--bg-strip);
@@ -508,23 +523,23 @@ th[aria-sort='descending'] .kit-sort svg {
 }
 .kit-seg .ok,
 .kit-sw.ok {
-  background: var(--green-600);
-}
-.kit-seg .warn,
-.kit-sw.warn {
-  background: var(--sun-500);
-}
-.kit-seg .bad,
-.kit-sw.bad {
-  background: var(--red-600);
+  background: var(--navy-800);
 }
 .kit-seg .info,
 .kit-sw.info {
-  background: var(--navy-600);
+  background: var(--blue-500);
+}
+.kit-seg .warn,
+.kit-sw.warn {
+  background: var(--blue-300);
 }
 .kit-seg .mute,
 .kit-sw.mute {
   background: var(--ink-4);
+}
+.kit-seg .bad,
+.kit-sw.bad {
+  background: var(--red-600);
 }
 .kit-legend {
   display: flex;
@@ -579,13 +594,11 @@ th[aria-sort='descending'] .kit-sort svg {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 22px;
-  margin: 8px 0 0;
-  padding: 8px 12px;
+  margin: 10px 0 0;
+  padding: 9px 0 0;
   font-size: 0.8rem;
   color: var(--ink-2);
-  background: var(--paper-warm);
-  border: 1px solid var(--line-2);
-  border-radius: var(--r-1);
+  border-top: 1px solid var(--line-2);
 }
 .kit-key > div {
   display: inline-flex;
@@ -627,4 +640,99 @@ th[aria-sort='descending'] .kit-sort svg {
 }
 .kit-page .panel > header h3 {
   font-size: 0.98rem;
+}
+
+/* ---------------------------------------------------------------- calm overrides for every desk page (.kit-page)
+   Owner rule: navy for structure, saffron only for "you are here", red or amber only for a real problem, no green, no coloured
+   stripes, no tinted tiles. The shared components keep their older colours, so the desks say it again here. */
+.kit-page .alert,
+.kit-page .alert.ok {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left-width: 1px;
+  border-radius: var(--r-1);
+}
+.kit-page .alert > svg,
+.kit-page .alert.ok > svg {
+  color: var(--navy-600);
+}
+/* a note needs no picture; only a problem keeps its warning mark, so it never depends on colour alone */
+.kit-page .alert:not(.warn):not(.bad) > svg {
+  display: none;
+}
+.kit-page .alert.warn {
+  background: var(--amber-100);
+  border-color: #efd27a;
+}
+.kit-page .alert.warn > svg {
+  color: var(--amber-800);
+}
+.kit-page .alert.bad {
+  background: var(--red-100);
+  border-color: #f0b4b9;
+}
+.kit-page .alert.bad > svg {
+  color: var(--red-600);
+}
+.kit-page .tl li.done .node {
+  background: var(--paper);
+  border-color: var(--navy-700);
+  color: var(--navy-700);
+}
+.kit-page .tl li.now .node {
+  background: var(--sun-500);
+  border-color: var(--sun-500);
+  color: var(--navy-950);
+}
+.kit-page .tl li.bad .node {
+  background: var(--paper);
+  border-color: var(--red-600);
+  color: var(--red-700);
+}
+.kit-page .tl li .node {
+  width: 26px;
+  height: 26px;
+}
+.kit-page .tl::before {
+  left: 12px;
+}
+.kit-page .chips .chip,
+.kit-page .chip {
+  background: var(--paper);
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+.kit-page .kit-ff select,
+.kit-page .kit-ff input {
+  background: var(--paper);
+}
+/* an empty state is a sentence, not a picture */
+.kit-page .empty > svg {
+  display: none;
+}
+
+/* a quiet "more details" disclosure for the secondary part of a desk */
+.kit-more {
+  border-top: 1px solid var(--line-2);
+  padding-top: 2px;
+}
+.kit-more > summary {
+  cursor: pointer;
+  padding: 9px 0;
+  font-weight: 600;
+  font-size: 0.9rem;
+  color: var(--navy-700);
+}
+.kit-more[open] > summary {
+  margin-bottom: 4px;
+}
+.kit-h2 {
+  margin: 0;
+  font-size: 1.05rem;
+  color: var(--navy-900);
+}
+.kit-sub {
+  margin: 2px 0 0;
+  font-size: 0.86rem;
+  color: var(--ink-3);
 }

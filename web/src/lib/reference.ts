@@ -82,7 +82,7 @@ export interface Desk {
 }
 /** Every desk of the staff console. `admin` passes every gate, as on the server. */
 export const DESKS: Desk[] = [
-  { to: '/console', label: 'Control room', roles: OPS_ROLES, hint: 'Pipeline, clock, services, queues, invariants' },
+  { to: '/console', label: 'Control room', roles: OPS_ROLES, hint: 'Examination progress, incidents and service health' },
   { to: '/console/allocation', label: 'Allocation', roles: ['controller', 'admin'], hint: 'Centres, seats, runs, cancellations' },
   { to: '/console/cards', label: 'Admit cards', roles: ['controller', 'admin', 'helpdesk'], hint: 'Release run, progress, card history' },
   { to: '/console/finance', label: 'Finance', roles: ['finance', 'admin'], hint: 'Ledger, disputes, reconciliation' },
@@ -90,7 +90,7 @@ export const DESKS: Desk[] = [
   { to: '/console/keys', label: 'Answer keys', roles: ['key_expert', 'admin'], hint: 'Key versions, objections' },
   { to: '/console/results', label: 'Results desk', roles: ['results_officer', 'admin'], hint: 'Normalisation, revisions, publication' },
   { to: '/console/helpdesk', label: 'Helpdesk', roles: ['helpdesk', 'admin'], hint: 'Candidate timeline and canned answers' },
-  { to: '/console/notifications', label: 'Notifications', roles: ['results_officer', 'admin', 'helpdesk', 'controller', 'finance'], hint: 'Campaigns, alerts' },
+  { to: '/console/notifications', label: 'Notifications', roles: ['results_officer', 'admin', 'helpdesk'], hint: 'Campaigns, alerts' },
 ];
 export const desksFor = (role?: string | null): Desk[] => DESKS.filter((d) => !!role && (role === 'admin' || d.roles.includes(role)));
 
@@ -119,5 +119,26 @@ export function homeFor(role?: string | null): string {
       return '/';
   }
 }
+
+/**
+ * Can this role open this page? Mirrors the route guards in App.tsx (`admin` passes every gate). Used after sign-in so
+ * that a person who switches to another account lands on their own desk instead of on the page the previous account
+ * was refused at.
+ */
+export function canOpen(role: string | null | undefined, path: string): boolean {
+  if (!role) return false;
+  const p = (path.split(/[?#]/)[0] ?? '').replace(/\/+$/, '') || '/';
+  if (role === 'admin') return true;
+  if (p === '/portal' || p.startsWith('/portal/')) return role === 'candidate';
+  if (p === '/dept' || p.startsWith('/dept/')) return role === 'department';
+  if (p === '/console' || p.startsWith('/console/')) {
+    const desk = DESKS.filter((d) => d.to !== '/console' && (p === d.to || p.startsWith(`${d.to}/`)))[0] ?? DESKS[0]!;
+    return desk.roles.includes(role);
+  }
+  return true;
+}
+
+/** Where to go after signing in: the page the person was after if their role may open it, otherwise their own desk. */
+export const landingFor = (role: string | null | undefined, next: string | null): string => (next && canOpen(role, next) ? next : homeFor(role));
 
 export const SHIFT_NAMES = ['Shift 1', 'Shift 2', 'Shift 3'];

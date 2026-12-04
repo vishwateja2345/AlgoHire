@@ -1,9 +1,11 @@
 import { Suspense, lazy, useEffect } from 'react';
+import type { ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ExamProvider } from './lib/exam';
 import { MOCK } from './lib/mockflag';
 import { SessionProvider } from './lib/session';
 import { ToastProvider } from './lib/toast';
+import { AppErrorBoundary } from './pages/public/unavailable';
 import { Skeleton } from './ui/comp';
 import { ConfirmProvider } from './ui/dialog';
 import { RequireRole } from './ui/guard';
@@ -61,6 +63,12 @@ const Wait = () => (
   </div>
 );
 
+/** A page that fails to draw shows the "service unavailable" page instead of a white screen; going to another page clears it. */
+function Guarded({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  return <AppErrorBoundary resetKey={pathname}>{children}</AppErrorBoundary>;
+}
+
 export function App() {
   return (
     <BrowserRouter>
@@ -70,6 +78,7 @@ export function App() {
             <ToastProvider>
               <ConfirmProvider>
                 <ScrollTop />
+                <Guarded>
                 <Suspense fallback={<Wait />}>
                   <Routes>
                     <Route path="checkout/:orderId" element={<Checkout />} />
@@ -121,11 +130,12 @@ export function App() {
                       <Route path="keys" element={<RequireRole roles={['key_expert']} desk="Answer keys desk"><Keys /></RequireRole>} />
                       <Route path="results" element={<RequireRole roles={['results_officer']} desk="Results desk"><ResultsDesk /></RequireRole>} />
                       <Route path="helpdesk" element={<RequireRole roles={['helpdesk']} desk="Helpdesk"><Helpdesk /></RequireRole>} />
-                      <Route path="notifications" element={<RequireRole roles={['results_officer', 'helpdesk', 'controller', 'finance']} desk="Notifications desk"><Campaigns /></RequireRole>} />
+                      <Route path="notifications" element={<RequireRole roles={['results_officer', 'helpdesk']} desk="Notifications desk"><Campaigns /></RequireRole>} />
                       <Route path="*" element={<Navigate to="/console" replace />} />
                     </Route>
                   </Routes>
                 </Suspense>
+                </Guarded>
                 {MOCK ? (
                   <Suspense fallback={null}>
                     <MockPanel />

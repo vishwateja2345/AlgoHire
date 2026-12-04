@@ -4,10 +4,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, fmtInr } from '../../lib/api';
 import { useExam } from '../../lib/exam';
 import { useDocTitle } from '../../lib/hooks';
-import { ROLE_LABEL, homeFor } from '../../lib/reference';
+import { humanise } from '../../lib/labels';
+import { ROLE_LABEL, homeFor, landingFor } from '../../lib/reference';
 import { useSession } from '../../lib/session';
 import { Alert, Btn, Field } from '../../ui/comp';
-import { Icon } from '../../ui/Icon';
 import { HELPLINE, PageHead } from '../../ui/shell';
 import { safeNext } from './authkit';
 import './auth.css';
@@ -15,8 +15,8 @@ import './auth.css';
 type FieldName = 'name' | 'email' | 'phone' | 'password';
 
 /** A hint, not a rule: the only enforced rule is eight characters. */
-function strengthOf(pw: string): { score: number; label: string; tip: string } {
-  if (!pw) return { score: 0, label: '', tip: '' };
+function strengthOf(pw: string): { label: string; tip: string } {
+  if (!pw) return { label: '', tip: '' };
   const common = /^(password|passw0rd|12345678|123456789|qwertyui|abcd1234|iloveyou)/i.test(pw);
   let s = 0;
   if (pw.length >= 8) s++;
@@ -28,7 +28,7 @@ function strengthOf(pw: string): { score: number; label: string; tip: string } {
   const score = Math.min(4, s);
   const label = ['Too short', 'Weak', 'Fair', 'Good', 'Strong'][pw.length < 8 ? 0 : score]!;
   const tip = pw.length < 8 ? 'Use at least 8 characters.' : common ? 'This is a very common password.' : score >= 3 ? 'Good. Do not reuse it on other sites.' : 'Add digits or symbols, or make it longer.';
-  return { score: pw.length < 8 ? 0 : score, label, tip };
+  return { label, tip };
 }
 
 export default function Register() {
@@ -81,7 +81,7 @@ export default function Register() {
     setBusy(true);
     try {
       await register({ name: f.name.trim(), email: f.email, phone: `+91${digits}`, password: f.password });
-      nav(next ?? '/portal', { replace: true });
+      nav(landingFor('candidate', next), { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
         setTaken(true);
@@ -105,7 +105,7 @@ export default function Register() {
 
               {session ? (
                 <Alert tone="info" title={`You are already signed in as ${session.name ?? 'a user'}`}>
-                  <span>{ROLE_LABEL[session.role] ?? session.role}. Registering creates a different account.</span>
+                  <span>{ROLE_LABEL[session.role] ?? humanise(session.role)}. Registering creates a different account.</span>
                   <div className="row" style={{ marginTop: 8 }}>
                     <Btn size="sm" onClick={() => nav(homeFor(session.role))}>
                       Go to my page
@@ -155,7 +155,7 @@ export default function Register() {
                 <Field label="Email address" hint="You sign in with it, and notices are sent to it" error={shown('email')} required>
                   <input name="email" type="email" autoComplete="email" autoCapitalize="off" spellCheck={false} value={f.email} onChange={set('email')} aria-invalid={shown('email') ? true : undefined} />
                 </Field>
-                <Field label="Mobile number" hint="10 digits, without +91. Admit card and result messages are sent here by SMS or WhatsApp" error={shown('phone')} required>
+                <Field label="Mobile number" hint="10 digits, without +91. Result and admit card messages are sent here by SMS or WhatsApp" error={shown('phone')} required>
                   {(id) => (
                     <div className="input-group">
                       <span className="prefix" aria-hidden="true">
@@ -174,33 +174,25 @@ export default function Register() {
                           {show ? 'Hide' : 'Show'}
                         </button>
                       </div>
-                      <div className="pw-hint" id="pw-hint" aria-live="polite">
-                        <div className="pw-meter" data-score={pw.score} aria-hidden="true">
-                          <i />
-                          <i />
-                          <i />
-                          <i />
-                        </div>
-                        <span>{f.password ? `${pw.label}. ${pw.tip}` : 'At least 8 characters. Longer is stronger.'}</span>
-                      </div>
+                      <p className="pw-hint" id="pw-hint" aria-live="polite">
+                        {f.password ? `${pw.label}. ${pw.tip}` : 'At least 8 characters. Longer is stronger.'}
+                      </p>
                     </>
                   )}
                 </Field>
-                <Btn type="submit" size="lg" block busy={busy} iconRight="arrow-right">
+                <Btn type="submit" size="lg" block busy={busy}>
                   Create my account
                 </Btn>
               </form>
               <p className="small auth-alt">
-                Already registered? <Link to={`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`}>Login</Link>
+                Already registered? <Link to={`/login${next ? `?next=${encodeURIComponent(next)}` : ''}`}>Sign in</Link>
               </p>
             </div>
           </section>
 
           <aside className="auth-card info" aria-labelledby="reg-next">
             <header>
-              <h2 id="reg-next">
-                <Icon name="list" size={18} /> After you register
-              </h2>
+              <h2 id="reg-next">After you register</h2>
             </header>
             <ol className="auth-steps">
               <li>
@@ -210,7 +202,7 @@ export default function Register() {
                 <b>Pay the examination fee{fee ? `: ${fee}` : ''}.</b> A candidate who qualifies for a fee waiver claims it in the application with a certificate.
               </li>
               <li>
-                <b>Your roll number and admit card follow.</b> Seats are allotted by district preference, then by the time you applied. You are told by SMS or WhatsApp when the admit card is ready.
+                <b>Your roll number and admit card follow.</b> Seats are allotted by district preference, then by the time you applied. Your admit card appears in your candidate portal, and if it is ever replaced you are told by SMS or WhatsApp.
               </li>
             </ol>
             <p className="muted small">

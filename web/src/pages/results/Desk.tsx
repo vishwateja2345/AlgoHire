@@ -1,9 +1,8 @@
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
+import type { FormEvent, ReactNode } from 'react';
 import { serverNow } from '../../lib/api';
-import { fmtDay, fmtHm } from '../../lib/format';
+import { fmtDay, fmtDur, fmtHm } from '../../lib/format';
 import { Alert, Btn, Field } from '../../ui/comp';
-import { FlipClock, SealedCover } from '../../ui/graphics';
 import { HELPLINE } from '../../ui/shell';
 import { fmtWhen } from './model';
 import './results.css';
@@ -24,9 +23,19 @@ export type Outcome =
 
 export const declaredAt = (ms: number): string => `${fmtHm(ms)} IST, ${fmtDay(ms)}`;
 
-/* ------------------------------------------------------------------ the cover and the clock */
+/** A plain bordered note: no tint, no coloured stripe. Colour is kept for real faults, which use Alert. */
+export function Note({ title, children, live }: { title?: ReactNode; children: ReactNode; live?: boolean }) {
+  return (
+    <div className="rs-note" role={live ? 'status' : undefined}>
+      {title ? <b>{title}</b> : null}
+      <div>{children}</div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ publication status */
 const THRESHOLDS = [3600, 1800, 600, 300, 180, 60, 30, 10, 5, 3, 2, 1, 0];
-const SAYS: Record<number, string> = { 3600: 'One hour to go.', 1800: '30 minutes to go.', 600: '10 minutes to go.', 300: '5 minutes to go.', 180: '3 minutes to go.', 60: '1 minute to go.', 30: '30 seconds to go.', 10: '10 seconds to go.', 5: '5 seconds.', 3: '3 seconds.', 2: '2 seconds.', 1: '1 second.', 0: 'The result is now open.' };
+const SAYS: Record<number, string> = { 3600: 'One hour to go.', 1800: '30 minutes to go.', 600: '10 minutes to go.', 300: '5 minutes to go.', 180: '3 minutes to go.', 60: '1 minute to go.', 30: '30 seconds to go.', 10: '10 seconds to go.', 5: '5 seconds.', 3: '3 seconds.', 2: '2 seconds.', 1: '1 second.', 0: 'Checking whether results are available.' };
 
 /** A countdown is read out only at a few thresholds, so a screen reader is not interrupted every second. */
 function useAnnouncement(ms: number): string {
@@ -35,36 +44,16 @@ function useAnnouncement(ms: number): string {
   return useMemo(() => (key < 0 ? '' : (SAYS[key] ?? '')), [key]);
 }
 
-/**
- * The sealed cover. It follows the Board's server clock: at zero it opens (a pure CSS state switch), whatever the gate says a moment later.
- */
-export function DeskArt({ state, publishMs, now }: { state: 'NOT_ANNOUNCED' | 'ANNOUNCED' | 'LIVE'; publishMs: number | null; now: number }) {
-  const left = publishMs ? publishMs - now : 0;
-  const sealed = state === 'NOT_ANNOUNCED' || (state === 'ANNOUNCED' && left > 0);
-  const caption = state === 'NOT_ANNOUNCED' ? 'Not announced' : state === 'ANNOUNCED' && publishMs ? `Opens ${fmtHm(publishMs)}` : 'Declared';
-  return (
-    <div className="desk-art">
-      <div className="desk-cover">
-        <SealedCover state={sealed ? 'sealed' : 'open'} caption={caption} headline="RESULT" />
-      </div>
-    </div>
-  );
-}
-
-/**
- * The clock (or the declared time) at the top of the desk's main column. The clock follows the Board's server, never the device; the
- * block keeps its height in every state, so nothing moves when the gate flips.
- */
 export function DeskStat({ state, publishMs, now, publishedAt, revision }: { state: 'NOT_ANNOUNCED' | 'ANNOUNCED' | 'LIVE'; publishMs: number | null; now: number; publishedAt?: string; revision?: number }) {
   const left = publishMs ? publishMs - now : 0;
   const spoken = useAnnouncement(state === 'ANNOUNCED' ? left : 3601_000);
   return (
-    <div className="desk-stat">
+    <div className="desk-stat" data-state={state}>
       {state === 'ANNOUNCED' && publishMs ? (
         <>
-          <span className="k">Result opens at {declaredAt(publishMs)}</span>
-          <FlipClock ms={Math.max(0, left)} size="lg" />
-          <p className="desk-clock-note">Sealed until then: nobody, the Board included, can see any result before this minute. The clock follows the Board’s server, not your device.</p>
+          <span className="k">Scheduled publication</span>
+          <b><time dateTime={new Date(publishMs).toISOString()}>{declaredAt(publishMs)}</time></b>
+          <p className="desk-remaining">{left > 0 ? <span role="timer">{fmtDur(Math.ceil(left / 1000))} remaining</span> : 'Checking publication status…'}</p>
           <p className="sr-only" role="status" aria-live="polite">
             {spoken}
           </p>
@@ -73,15 +62,12 @@ export function DeskStat({ state, publishMs, now, publishedAt, revision }: { sta
         <>
           <span className="k">Result declared</span>
           <b>{publishedAt ? fmtWhen(publishedAt) : 'Declared'}</b>
-          <p className="desk-clock-note">
-            Everyone saw their result at this minute; nothing was visible to anyone before it.{revision ? ` Showing revision ${revision}.` : ''}
-          </p>
+          {revision ? <p className="desk-clock-note">Revision {revision}</p> : null}
         </>
       ) : (
         <>
           <span className="k">Result date</span>
           <b>To be announced</b>
-          <p className="desk-clock-note">Nothing is visible to anyone, the Board included, until a date is announced and its minute arrives.</p>
         </>
       )}
     </div>
@@ -109,13 +95,12 @@ interface FormProps {
   /** the minute, for the "get ready" wording */
   publishMs: number | null;
   outcome: Outcome;
-  fill?: { roll: string; dob: string; nonce: number } | null;
   onSubmit: (c: Creds) => void;
   onDisarm: () => void;
   onRetry: () => void;
 }
 
-export function LookupForm({ mode, armed, busy, cooldown, publishMs, outcome, fill, onSubmit, onDisarm, onRetry }: FormProps) {
+export function LookupForm({ mode, armed, busy, cooldown, publishMs, outcome, onSubmit, onDisarm, onRetry }: FormProps) {
   const [roll, setRoll] = useState('');
   const [day, setDay] = useState('');
   const [month, setMonth] = useState('');
@@ -124,16 +109,6 @@ export function LookupForm({ mode, armed, busy, cooldown, publishMs, outcome, fi
   const rollRef = useRef<HTMLInputElement>(null);
   const dayRef = useRef<HTMLSelectElement>(null);
   const dobId = useId();
-
-  useEffect(() => {
-    if (!fill) return;
-    setRoll(fill.roll);
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(fill.dob);
-    setYear(m ? m[1]! : '');
-    setMonth(m ? String(Number(m[2])) : '');
-    setDay(m ? String(Number(m[3])) : '');
-    setTouched(false);
-  }, [fill?.nonce]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const thisYear = new Date(serverNow()).getFullYear();
   const years = useMemo(() => Array.from({ length: 56 }, (_, i) => thisYear - 16 - i), [thisYear]);
@@ -216,22 +191,26 @@ export function LookupForm({ mode, armed, busy, cooldown, publishMs, outcome, fi
       </fieldset>
 
       {armed ? (
-        <Alert tone="ok" title="You are set">
-          <span role="status">
+        outcome.kind === 'wait' ? null : (
+          <Note title="You are set" live>
             Keep this page open. Your result opens by itself at <b>{publishMs ? fmtHm(publishMs) : 'the announced minute'} IST</b>. The page checks the Board’s clock every second and asks for your result once, at the minute.
-          </span>
-          <div style={{ marginTop: 8 }}>
-            <Btn size="sm" variant="outline" onClick={onDisarm}>
-              Change my details
-            </Btn>
-          </div>
-        </Alert>
+            <div style={{ marginTop: 8 }}>
+              <Btn size="sm" variant="outline" onClick={onDisarm}>
+                Change my details
+              </Btn>
+            </div>
+          </Note>
+        )
       ) : (
         <div className="lk-go">
-          <Btn type="submit" size="lg" busy={busy} disabled={cooldown > 0} iconRight="arrow-right">
+          <Btn type="submit" size="lg" busy={busy} disabled={cooldown > 0}>
             {mode === 'ANNOUNCED' ? 'Get ready: open my result at the minute' : 'Show my result'}
           </Btn>
-          {cooldown > 0 ? <span className="muted small" role="status">Try again in {cooldown} s.</span> : null}
+          {cooldown > 0 ? (
+            <span className="muted small" role="status">
+              Try again in {cooldown} s.
+            </span>
+          ) : null}
         </div>
       )}
 
@@ -246,35 +225,39 @@ function OutcomeNote({ outcome, cooldown, onRetry }: { outcome: Outcome; cooldow
   switch (outcome.kind) {
     case 'nomatch':
       return (
-        <Alert tone="warn" title="No record matches">
+        <Note title="No record matches">
           Check the roll number and the date of birth: both must be exactly as in your application. For privacy we do not say which of the two is wrong. If both are right and this message stays, call the helpline on {HELPLINE}.
-        </Alert>
+        </Note>
       );
     case 'noresult':
       return (
-        <Alert tone="info" title="Your record is here, but no result is published for it">
-          Your roll number and date of birth match, but revision {outcome.revision ?? 'now live'} has no row for you. That happens when an answer sheet is held for review or attendance has not been recorded. The helpdesk can see the reason on your timeline: call {HELPLINE} with your roll number.
-        </Alert>
+        <Note title="Your record is here, but no result is published for it">
+          Your roll number and date of birth match, but no result has been published for this roll number in revision {outcome.revision ?? 'the latest revision'}. That happens when an answer sheet is held for review or attendance has not been recorded. The helpdesk can see the reason: call {HELPLINE} with your roll number.
+        </Note>
       );
     case 'limited':
       return (
-        <Alert tone="warn" title="Too many attempts from this connection">
+        <Note title="Too many attempts from this connection">
           Please wait about a minute before trying again{cooldown > 0 ? ` (${cooldown} s left)` : ''}. This limit protects every candidate’s record.
-        </Alert>
+        </Note>
       );
     case 'wait':
       return (
-        <Alert tone="info" title="The result is not published yet">
-          {outcome.publishAt ? `It opens at ${declaredAt(Date.parse(outcome.publishAt))}.` : 'No time has been announced yet.'} Nothing has been sent to your browser.
-        </Alert>
+        <Note title="The result is not published yet" live>
+          {outcome.publishAt ? `It opens at ${declaredAt(Date.parse(outcome.publishAt))}.` : 'No time has been announced yet.'} This page asks again every second until it opens.
+        </Note>
       );
     case 'error':
       return (
         <Alert tone="warn" title="The result service did not answer">
           <span>{outcome.error instanceof Error ? outcome.error.message : 'Something went wrong.'}</span>
-          {(outcome.error as { traceId?: string })?.traceId ? <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem' }}>Reference {(outcome.error as { traceId?: string }).traceId}</span> : null}
+          {(outcome.error as { traceId?: string })?.traceId ? (
+            <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem' }}>
+              Reference {(outcome.error as { traceId?: string }).traceId}
+            </span>
+          ) : null}
           <div style={{ marginTop: 8 }}>
-            <Btn size="sm" variant="outline" icon="refresh" onClick={onRetry}>
+            <Btn size="sm" variant="outline" onClick={onRetry}>
               Try again
             </Btn>
           </div>
@@ -283,25 +266,4 @@ function OutcomeNote({ outcome, cooldown, onRetry }: { outcome: Outcome; cooldow
     default:
       return null;
   }
-}
-
-/** What to have ready: the two things the lookup asks for, and what it does not need. */
-export function Preflight({ publishMs, live }: { publishMs: number | null; live: boolean }) {
-  return (
-    <div className="preflight">
-      <h4>What you will need</h4>
-      <ul>
-        <li>Your roll number, as printed on your admit card.</li>
-        <li>Your date of birth, as in your application.</li>
-        <li>A browser and a connection. You do not need to sign in{live ? '' : '; you can also enter your details above ahead of time'}.</li>
-      </ul>
-      {!live && publishMs ? (
-        <p className="muted small">
-          Results open for everyone at the same instant, {declaredAt(publishMs)}. Opening the page early gives you no advantage and the page asks for your result only once the minute has come. Helpline {HELPLINE}, Monday to Saturday, 9:00 to 18:00 IST.
-        </p>
-      ) : (
-        <p className="muted small">Helpline {HELPLINE}, Monday to Saturday, 9:00 to 18:00 IST.</p>
-      )}
-    </div>
-  );
 }

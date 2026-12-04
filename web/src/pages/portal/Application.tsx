@@ -14,15 +14,15 @@ import { notifyAppChanged, useMyApplication } from '../../lib/portal';
 import type { AppDoc } from '../../lib/portal';
 import { useSession } from '../../lib/session';
 import { useToast } from '../../lib/toast';
-import { Alert, Btn, CopyButton, ErrorNote, LinkBtn, Meter, Skeleton } from '../../ui/comp';
+import { Btn, CopyButton, ErrorNote, Skeleton } from '../../ui/comp';
 import { useAsk } from '../../ui/dialog';
-import { Emblem } from '../../ui/graphics';
 import { Icon } from '../../ui/Icon';
-import { BOARD, HELPLINE, PageHead } from '../../ui/shell';
+import { HELPLINE, PageHead } from '../../ui/shell';
+import { ApplicationDoc } from './application-doc';
 import { SECTIONS, draftIssues, fieldOfPath, fullPatch, sectionPatch, sectionState, toDraft } from './application-model';
 import type { Draft, Issue, SectionId, SectionState } from './application-model';
 import { AccessSection, CategorySection, DeclarationSection, DistrictSection, PersonalSection, PhotoSection, PostsSection, SummaryList, summaryRows } from './application-parts';
-import { Countdown, ErrorSummary, Live, Portrait, ServerError, StatusTable, StatusTag, fmtWhen, istDate, useExamClock, useExamShifts, useMyPhoto } from './kit';
+import { Countdown, ErrorSummary, Live, Note, Portrait, ServerError, StatusTag, fmtWhen, istDate, useExamClock, useExamShifts, useMyPhoto } from './kit';
 import type { TagTone } from './kit';
 import './application.css';
 
@@ -43,12 +43,19 @@ export default function Application() {
   const closes = Date.parse(doc?.window?.closesAt ?? doc?.applicationClosesAt ?? exam?.applicationClosesAt ?? '');
   const closed = Number.isFinite(closes) && clock >= closes;
 
+  const status = doc?.status ?? 'DRAFT';
+  const editable = status === 'DRAFT' && !closed && doc?.profileEditable !== false;
   const head = (
     <PageHead
       title="Online application"
-      icon="clipboard"
       crumbs={[{ label: 'Candidate portal', to: '/portal' }, { label: 'Application' }]}
-      lede={exam ? `${exam.name}. Fill in the sections in any order; your draft is saved on the Board’s server, so you can stop and come back.` : undefined}
+      lede={
+        !exam
+          ? undefined
+          : editable
+            ? `${exam.name}. Fill in the sections in any order; your draft is saved on the Board’s server, so you can stop and come back.`
+            : `${exam.name}. ${status === 'WITHDRAWN' ? 'This application was withdrawn.' : status === 'DRAFT' ? 'This application was not submitted.' : 'Your application is submitted. Its answers are frozen.'}`
+      }
     />
   );
 
@@ -60,16 +67,14 @@ export default function Application() {
       </div>
     );
   }
-  const status = doc?.status ?? 'DRAFT';
-  const editable = status === 'DRAFT' && !closed && doc?.profileEditable !== false;
   return (
     <div className="appl">
       {head}
       <div className="ap-body">
         {app.error ? (
-          <Alert tone="warn" icon="wifi">
+          <Note tone="warn">
             Showing the last good copy of your application; we are reconnecting.
-          </Alert>
+          </Note>
         ) : null}
         {editable ? <EditView doc={doc} exam={exam} clock={clock} closes={closes} reload={app.reload} /> : <ReadOnlyView doc={doc} exam={exam} clock={clock} closed={closed} reload={app.reload} />}
       </div>
@@ -84,6 +89,9 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
   const ask = useAsk();
   const { session } = useSession();
   const today = istDate(clock);
+  // "saved at" is on the examination's clock, like every other time on these pages, without remaking the save function every second
+  const clockRef = useRef(clock);
+  clockRef.current = clock;
   const policy = useApi<{ waiverCategories?: string[] }>(ex('/payments/policy'));
   const photo = useMyPhoto(doc?.photo?.version);
   const hasPhoto = !!doc?.photo;
@@ -109,7 +117,11 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
   const formRef = useRef<HTMLFormElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
 
-  const set = useCallback((patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch })), []);
+  const [touched, setTouched] = useState(false);
+  const set = useCallback((patch: Partial<Draft>) => {
+    setTouched(true);
+    setDraft((d) => ({ ...d, ...patch }));
+  }, []);
 
   /* what is wrong, section by section */
   const photoDeclIssues = useMemo<Issue[]>(
@@ -140,10 +152,12 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
   const err = useMemo(() => Object.fromEntries(shown.map((i) => [i.key, i.message])), [shown]);
   const summary = shown.filter((i) => i.section === section || section === 'review');
 
+  // the name offered from the sign-in is not a change the candidate made, so it does not count until something is edited
   const dirty = useMemo(() => {
+    if (!touched) return false;
     const is = draftIssues(draft, today);
     return (['personal', 'category', 'access', 'districts', 'posts'] as SectionId[]).some((s) => Object.keys(sectionPatch(s, draft, serverDraft, is)).length > 0);
-  }, [draft, serverDraft, today]);
+  }, [touched, draft, serverDraft, today]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -210,7 +224,7 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
         await api(ex('/applications/me')!, { method: 'PUT', body: patch });
         await reload();
         notifyAppChanged();
-        setSavedAt(Date.now());
+        setSavedAt(clockRef.current);
         return 'ok';
       } catch (e) {
         absorbServerError(e);
@@ -340,14 +354,14 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
                 go: (s) => void goSection(s, firstIssueFor(s)),
               })}
             />
-            <Alert tone="warn" title="After you submit">
+            <Note title="After you submit">
               <ul className="ap-plain">
                 <li>
                   You are issued a roll number at once, and the form is <b>frozen</b>: you can replace only your photograph, until the first shift starts.
                 </li>
                 <li>Your application is complete when the fee ({feeText}) is paid or waived. Only complete applications are allotted a seat.</li>
               </ul>
-            </Alert>
+            </Note>
             {submitError ? <ServerError error={submitError} title="Your application was not submitted" /> : null}
           </div>
         );
@@ -375,21 +389,15 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
               </b>{' '}
               required sections complete
             </p>
-            <Meter value={done / required.length} tone="ok" label="Required sections complete" />
             <ol>
-              {SECTIONS.map((s, i) => {
+              {SECTIONS.map((s) => {
                 const st = states[s.id];
                 const tag = s.optional && st === 'todo' ? { tone: 'todo' as TagTone, text: 'Optional' } : TAG[st];
                 return (
                   <li key={s.id} className={s.id === section ? 'here' : ''}>
                     <button type="button" onClick={() => void goSection(s.id)} aria-current={s.id === section ? 'step' : undefined}>
-                      <span className="n" aria-hidden="true">
-                        {st === 'done' ? <Icon name="check" size={14} stroke={2.8} /> : i + 1}
-                      </span>
-                      <span className="t">
-                        <b>{s.label}</b>
-                        <small>{s.hint}</small>
-                      </span>
+                      <b>{s.label}</b>
+                      <small>{s.hint}</small>
                       <StatusTag tone={tag.tone}>{tag.text}</StatusTag>
                     </button>
                   </li>
@@ -434,7 +442,7 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
             </div>
             <div className="row">
               {idx > 0 ? (
-                <Btn variant="ghost" icon="arrow-left" onClick={() => void goSection(order[idx - 1]!)}>
+                <Btn variant="ghost" onClick={() => void goSection(order[idx - 1]!)}>
                   Back
                 </Btn>
               ) : null}
@@ -443,7 +451,7 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
                   Save draft
                 </Btn>
               ) : null}
-              <Btn type="submit" variant={section === 'review' ? 'cta' : 'primary'} size="lg" busy={saving || submitting} iconRight={section === 'review' ? 'send' : 'arrow-right'}>
+              <Btn type="submit" size="lg" busy={saving || submitting}>
                 {section === 'review' ? 'Submit application' : 'Save and continue'}
               </Btn>
             </div>
@@ -458,12 +466,13 @@ function EditView({ doc, exam, clock, closes, reload }: { doc: AppDoc | null; ex
   );
 }
 
-/** The window's closing time and what is left of it, on the examination's clock. */
+/** The window's closing time and what is left of it, on the examination's clock. Amber only in the last day. */
 function Deadline({ closes, clock, opens }: { closes: number; clock: number; opens: number }) {
   if (!Number.isFinite(closes)) return null;
   const notOpen = Number.isFinite(opens) && clock < opens;
+  const urgent = !notOpen && closes - clock <= 24 * 3600_000;
   return (
-    <div className="ap-deadline" role="group" aria-label="Application window">
+    <div className={`ap-deadline${urgent ? ' urgent' : ''}`} role="group" aria-label="Application window">
       <div>
         <span className="k">{notOpen ? 'Applications open' : 'Applications close'}</span>
         <b>{fmtWhen(notOpen ? opens : closes)}</b>
@@ -491,6 +500,10 @@ function ReadOnlyView({ doc, exam, clock, closed, reload }: { doc: AppDoc | null
   const [photoError, setPhotoError] = useState<unknown>(null);
   const [uploading, setUploading] = useState(false);
   const [changing, setChanging] = useState(false);
+  const changeRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (changing) changeRef.current?.scrollIntoView({ block: 'start' });
+  }, [changing]);
 
   const status = doc?.status ?? 'DRAFT';
   const withdrawn = status === 'WITHDRAWN';
@@ -548,105 +561,61 @@ function ReadOnlyView({ doc, exam, clock, closed, reload }: { doc: AppDoc | null
     }
   };
 
-  const rows = summaryRows(draft, {
-    hasPhoto: !!doc?.photo,
-    photo: (
-      <span className="ap-sum-photo">
-        <Portrait url={photo.url} name={draft.name} size={56} loading={photo.loading} />
-        <span className="muted">Version {doc?.photo?.version}</span>
-      </span>
-    ),
-    declared: !draftClosed,
-    go: undefined,
-  });
-  const photoRow = photoOpen ? rows.map((r) => (r.key === 'photo' ? { ...r, onChange: () => setChanging(true) } : r)) : rows;
-
-  const tag = withdrawn ? { tone: 'bad' as TagTone, t: 'Withdrawn' } : draftClosed ? { tone: 'bad' as TagTone, t: 'Not submitted' } : complete ? { tone: 'done' as TagTone, t: 'Complete' } : { tone: 'warn' as TagTone, t: 'Submitted, fee due' };
+  const statusText = withdrawn ? 'Withdrawn' : draftClosed ? 'Not submitted' : complete ? 'Complete' : 'Submitted, fee due';
+  const feeWords = doc?.waived || doc?.feeStatus === 'WAIVED' ? 'Waived' : doc?.feeStatus === 'PAID' || doc?.feeStatus === 'SEEDED' ? 'Paid' : status === 'SUBMITTED' ? `${fmtInr(fee)} due` : 'Not paid';
 
   return (
     <>
-      <div className="no-print">
+      <div className="no-print ap-stack">
         {withdrawn ? (
-          <Alert tone="bad" title="This application was withdrawn">
+          <Note title="This application was withdrawn">
             Withdrawn {fmtWhen(doc?.withdrawnAt)}
             {doc?.withdrawReason ? `: “${doc.withdrawReason}”` : ''}. It can no longer be changed, and no admit card is issued for it. Your answers are kept below for your records.
-          </Alert>
+          </Note>
         ) : draftClosed ? (
-          <Alert tone="warn" title="The application window has closed">
+          <Note tone="warn" title="The application window has closed">
             Applications closed {fmtWhen(closesMs)} and this draft was not submitted, so it cannot be edited or submitted now. Your saved answers are shown below. The helpline is {HELPLINE}.
-          </Alert>
+          </Note>
         ) : (
           <section className="pp-confirm" aria-labelledby="ap-confirm-h">
-            <Icon name="check-circle" size={26} />
-            <div>
-              <h2 id="ap-confirm-h">Application submitted</h2>
-              <p>Your roll number</p>
-              <p className="roll mono" aria-label={`Roll number ${doc?.rollNo}`}>
-                {doc?.rollNo}
-              </p>
-              <p className="muted small">
-                Submitted {fmtWhen(doc?.submittedAt)}. Keep this number: you need it for your admit card, for the helpline, and with your date of birth to look up your result.
-              </p>
-              <CopyButton text={doc?.rollNo ?? ''} label="Copy roll number" />
-            </div>
+            <h2 id="ap-confirm-h">Application submitted</h2>
+            <p>Your roll number</p>
+            <p className="roll mono" aria-label={`Roll number ${doc?.rollNo}`}>
+              {doc?.rollNo}
+            </p>
+            <p className="muted small">
+              Submitted {fmtWhen(doc?.submittedAt)}. Keep this number: you need it for your admit card, for the helpline, and with your date of birth to look up your result.
+            </p>
+            <CopyButton text={doc?.rollNo ?? ''} label="Copy roll number" />
           </section>
         )}
         {error ? <ServerError error={error} title="Your application was not withdrawn" /> : null}
 
         {!withdrawn && !draftClosed ? (
-          <>
-            <StatusTable
-              caption="Your application status"
-              rows={[
-                {
-                  label: 'Your application',
-                  tag: <StatusTag tone={tag.tone}>{tag.t}</StatusTag>,
-                  means: complete ? 'The fee is paid or waived, so your application is complete and you are in the pool for seat allotment.' : 'Your roll number is issued and your answers are frozen. The application is complete only when the fee is paid or waived.',
-                  next: complete ? (
-                    <Link to="/portal/admit-card">Look for your admit card</Link>
-                  ) : (
-                    <>
-                      <p>
-                        Pay the examination fee of <b>{fmtInr(fee)}</b>.
-                      </p>
-                      <LinkBtn to="/portal/fee" size="sm" iconRight="arrow-right">
-                        Go to the fee page
-                      </LinkBtn>
-                    </>
-                  ),
-                },
-              ]}
-            />
-            <section className="ap-next" aria-labelledby="ap-next-h">
-              <h2 id="ap-next-h">What happens next</h2>
-              <ol>
-                {complete ? null : (
-                  <li>
-                    <b>You pay the fee</b> on the fee page, or it is waived if your claim is in a waived category. You are taken to the bank’s page and brought back here.
-                  </li>
-                )}
+          <section className="ap-next" aria-labelledby="ap-next-h">
+            <h2 id="ap-next-h">What happens next</h2>
+            <ol>
+              {complete ? null : (
                 <li>
-                  <b>Seats are allotted</b> after applications close{Number.isFinite(closesMs) ? ` (${fmtWhen(closesMs)})` : ''}: first preferences first, then by the time you submitted. Only complete applications are allotted a seat.
+                  <b>Pay the examination fee of {fmtInr(fee)}</b> on the <Link to="/portal/fee">fee page</Link>, unless your waiver claim covers it. The application is complete only when the fee is paid or waived.
                 </li>
-                <li>
-                  <b>Your admit card appears</b> on your dashboard and on the admit card page, with your centre, shift, seat and a QR code anyone can check.
-                </li>
-                <li>
-                  <b>If your photograph or seat changes</b>, a new card replaces the old one and the old card stops verifying at once.
-                </li>
-              </ol>
-            </section>
-          </>
-        ) : null}
-
-        {!withdrawn && !draftClosed ? (
-          <Alert tone="info" title="Your answers are frozen">
-            {photoOpen ? `Only your photograph can still be replaced, until the first shift starts${first ? ` (${fmtWhen(first)})` : ''}.` : 'The examination has started, so nothing can be changed now.'} Seat allotment and your admit card are made from exactly what you submitted.
-          </Alert>
+              )}
+              <li>
+                <b>Seats are allotted</b> after applications close{Number.isFinite(closesMs) ? ` (${fmtWhen(closesMs)})` : ''}: first preferences first, then by the time you submitted. Only complete applications are allotted a seat.
+              </li>
+              <li>
+                <b>Your admit card appears</b> on your dashboard and on the <Link to="/portal/admit-card">admit card page</Link>.
+              </li>
+              <li>
+                <b>Your answers are frozen.</b>{' '}
+                {photoOpen ? `You can replace only your photograph, until the first shift starts${first ? ` (${fmtWhen(first)})` : ''}. A new photograph replaces your admit card and the old card stops verifying at once.` : 'The examination has started, so nothing can be changed now.'}
+              </li>
+            </ol>
+          </section>
         ) : null}
 
         {changing ? (
-          <section className="ap-card ap-photo-change" aria-labelledby="ap-pc-h">
+          <section ref={changeRef} className="ap-card ap-photo-change" aria-labelledby="ap-pc-h">
             <h2 id="ap-pc-h">Replace your photograph</h2>
             <PhotoSection url={photo.url} loading={photo.loading} version={doc?.photo?.version ?? null} name={draft.name} frozen uploading={uploading} onUpload={upload} />
             {photoError ? <ServerError error={photoError} title="The photograph was not uploaded" /> : null}
@@ -659,44 +628,34 @@ function ReadOnlyView({ doc, exam, clock, closed, reload }: { doc: AppDoc | null
         ) : null}
       </div>
 
-      <section className="doc pp-doc ap-printdoc" aria-labelledby="ap-sum-h">
-        <div className="pp-micro top" aria-hidden="true">
-          {`${BOARD} · ParikshaHub · `.repeat(14)}
-        </div>
-        <header className="ap-print-head">
-          <Emblem size={52} />
-          <div>
-            <p className="b">{BOARD}</p>
-            <h2 id="ap-sum-h">Application summary</h2>
-            <p className="muted small">{exam?.name}</p>
-          </div>
-          <div className="r">
-            <span className="k">Roll number</span>
-            <b className="mono">{doc?.rollNo ?? 'not issued'}</b>
-            <StatusTag tone={tag.tone}>{tag.t}</StatusTag>
-          </div>
-        </header>
-        <SummaryList rows={photoRow} />
-        <p className="ap-print-foot small muted">
-          {session?.name ? `${session.name} · ` : ''}Printed {fmtStamp(clock)} from {typeof location !== 'undefined' ? location.host : ''}. Helpline {HELPLINE}.
-        </p>
-        <div className="pp-micro bottom" aria-hidden="true">
-          {`${BOARD} · ParikshaHub · `.repeat(14)}
-        </div>
-      </section>
+      <ApplicationDoc
+        examName={exam?.name ?? ''}
+        rollNo={doc?.rollNo ?? null}
+        status={statusText}
+        fee={feeWords}
+        draft={draft}
+        submittedAt={doc?.submittedAt}
+        photo={{ url: photo.url, loading: photo.loading, version: doc?.photo?.version ?? null }}
+        declared={!draftClosed}
+        printedAt={`${fmtStamp(clock)}${session?.name ? ` for ${session.name}` : ''}`}
+        host={typeof location !== 'undefined' ? location.host : ''}
+      />
 
-      {!draftClosed ? (
-        <div className="ap-foot no-print">
-          <Btn variant="outline" icon="print" onClick={() => window.print()}>
-            Print this summary
+      <div className="ap-foot no-print">
+        <Btn variant="outline" onClick={() => window.print()}>
+          Print this summary
+        </Btn>
+        {photoOpen ? (
+          <Btn variant="outline" onClick={() => setChanging(true)}>
+            Replace photograph
           </Btn>
-          {!withdrawn ? (
-            <Btn variant="danger" className="ap-withdraw" icon="log-out" busy={busy} onClick={() => void withdraw()}>
-              Withdraw application
-            </Btn>
-          ) : null}
-        </div>
-      ) : null}
+        ) : null}
+        {!withdrawn && !draftClosed ? (
+          <Btn variant="outline" className="ap-withdraw" busy={busy} onClick={() => void withdraw()}>
+            Withdraw application
+          </Btn>
+        ) : null}
+      </div>
     </>
   );
 }

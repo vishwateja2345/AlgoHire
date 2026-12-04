@@ -54,11 +54,11 @@ export function KeyGrid({ answers, base, onPick, picked, label }: { answers: str
         ))}
       </div>
       <p className="kg-legend">
-        <span className="sw multi" /> accepts two answers ({fmtCount(nMulti)}) · <span className="sw drop" /> dropped, everyone gets +1 ({fmtCount(nDropped)})
+        <span className="sw multi" aria-hidden="true" /> two answers accepted, shown as A·C for “A or C” ({fmtCount(nMulti)}) · <span className="sw drop" aria-hidden="true" /> dropped, everyone gets the mark ({fmtCount(nDropped)})
         {base ? (
           <>
             {' '}
-            · <span className="sw chg" /> changed from the earlier version ({fmtCount(nChanged)})
+            · <span className="sw chg" aria-hidden="true" /> changed from the earlier version ({fmtCount(nChanged)})
           </>
         ) : null}
       </p>

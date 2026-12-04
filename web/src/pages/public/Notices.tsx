@@ -7,12 +7,12 @@ import { useExam, useExamPath } from '../../lib/exam';
 import { fmtCount, fmtDay, fmtDur } from '../../lib/format';
 import { useApi, useDocTitle } from '../../lib/hooks';
 import { useJourney, examSpan } from '../../lib/journey';
+import { searchItems } from '../../lib/search';
 import { useSession } from '../../lib/session';
-import { Alert, Btn, DateBadge, Empty, ErrorNote, KV, LinkBtn, Panel, Skeleton, Tabs } from '../../ui/comp';
-import { Icon } from '../../ui/Icon';
+import { Alert, Btn, DateBadge, ErrorNote, KV, LinkBtn, Panel, Skeleton, Tabs } from '../../ui/comp';
 import { BOARD, PageHead, resultNoteTitle, useFeed } from '../../ui/shell';
 import type { FeedItem, FeedKind, ResultNote } from '../../ui/shell';
-import { ContactLines, fmtWhen } from './infokit';
+import { Nothing, fmtWhen, useHashScroll } from './infokit';
 import './info.css';
 
 type Cat = 'apply' | 'exam' | 'card' | 'key' | 'result';
@@ -35,6 +35,8 @@ interface Notice {
   hay: string;
   paras: ReactNode[];
   quote?: string;
+  /** results that changed in a correction, when the service says */
+  changed?: number | null;
   facts: Array<[string, ReactNode]>;
   extra?: ReactNode;
   cta?: { to: string; label: string };
@@ -149,14 +151,14 @@ function describe(item: FeedItem, exam: Exam | null, notes: ResultNote[]): Notic
   if (m) {
     const rev = Number(m[1]);
     const note = notes.find((n) => n.revision === rev);
-    const kv = note?.keyVersion !== undefined && note?.specVersion !== undefined ? `answer key version ${note.keyVersion} and normalisation specification version ${note.specVersion}` : null;
+    const hasCount = note?.count !== undefined && note.count !== null;
+    const changed = rev > 1 && note?.changedCount !== undefined && note.changedCount !== null ? note.changedCount : null;
     const facts: Array<[string, ReactNode]> = [
-      ['Revision', rev],
-      ['Kind', rev <= 1 ? 'Initial publication' : 'Correction'],
+      ['Revision', rev <= 1 ? '1 (first publication)' : `${rev} (correction of revision ${rev - 1})`],
       ['Published', fmtWhen(note?.publishedAt ?? item.at)],
     ];
-    if (note?.count !== undefined && note.count !== null) facts.push(['Candidates in this revision', fmtCount(note.count)]);
-    if (rev > 1 && note?.changedCount !== undefined && note.changedCount !== null) facts.push(['Results that changed', fmtCount(note.changedCount)]);
+    if (changed !== null) facts.push(['Results that changed', hasCount ? `${fmtCount(changed)} of ${fmtCount(note!.count!)}` : fmtCount(changed)]);
+    else if (hasCount) facts.push(['Candidates', fmtCount(note!.count!)]);
     if (note?.keyVersion !== undefined) facts.push(['Answer key version', note.keyVersion]);
     if (note?.specVersion !== undefined) facts.push(['Normalisation version', note.specVersion]);
     if (rev <= 1) {
@@ -164,36 +166,22 @@ function describe(item: FeedItem, exam: Exam | null, notes: ResultNote[]): Notic
         ...base,
         title: item.title,
         paras: [
-          <>
-            The result of {name} was declared on {fmtWhen(note?.publishedAt ?? item.at)}.{kv ? <> It is based on {kv} and covers {note?.count !== undefined && note.count !== null ? fmtCount(note.count) : 'every'} candidates.</> : null}
-          </>,
-          'Look up your result with your roll number and date of birth. If a correction is ever needed it is published as a numbered Supplementary Result Notification with its reason: a published result is never edited silently.',
+          `The result of ${name} was declared on ${fmtWhen(note?.publishedAt ?? item.at)}. Look it up with your roll number and date of birth.`,
+          'If a correction is ever needed it is published as a numbered Supplementary Result Notification with its reason. A published result is never edited silently.',
         ],
         facts,
         cta: { to: '/results', label: 'Check your result' },
       };
     }
-    const changed = note?.changedCount !== undefined && note.changedCount !== null ? note.changedCount : null;
     return {
       ...base,
       correction: true,
       hay: `${base.hay} supplementary correction ${note?.reason ?? ''}`.toLowerCase(),
       quote: note?.reason ?? item.detail ?? undefined,
+      changed,
       paras: [
-        <>
-          This notification corrects the result published earlier. It is revision {rev}; it replaces revision {rev - 1}, which stays on record and is shown, with the reason, on each candidate’s own result page.
-        </>,
-        <>
-          {changed !== null ? (
-            <>
-              <b>{fmtCount(changed)}</b> {changed === 1 ? 'candidate’s result' : 'candidates’ results'} changed{note?.count ? <> out of {fmtCount(note.count)}</> : null}: rank, normalised marks or selection differ from revision {rev - 1}. Every other result is unchanged.
-            </>
-          ) : (
-            <>Results whose rank, normalised marks or selection differ from revision {rev - 1} are changed; every other result is unchanged.</>
-          )}
-          {kv ? <> The revision is based on {kv}.</> : null}
-        </>,
-        'Candidates whose own result changed are told by SMS or WhatsApp. If you were not told, your result page shows every revision of your result, and whether anything moved for you. Every recruiting department affected is notified through its signed feed.',
+        `This notification corrects the result published earlier. Revision ${rev - 1} stays on record, and each candidate’s own result page shows both, with the reason.`,
+        'Candidates whose own result changed are told by SMS or WhatsApp. If you were not told, your result page still shows every revision and whether anything changed for you. Every recruiting department affected is notified through its signed feed.',
       ],
       facts,
       cta: { to: '/results', label: 'See how your result changed' },
@@ -204,6 +192,7 @@ function describe(item: FeedItem, exam: Exam | null, notes: ResultNote[]): Notic
 
 export default function Notices() {
   useDocTitle('Notices');
+  useHashScroll();
   const { exam, loading, error, reload } = useExam();
   const ex = useExamPath();
   const { items, notes } = useFeed();
@@ -217,19 +206,23 @@ export default function Notices() {
   const q = params.get('q') ?? '';
   const [open, setOpen] = useState<Set<string>>(() => new Set(hash.startsWith('#notice-') ? [hash.slice('#notice-'.length)] : []));
 
-  const notices = useMemo(() => items.map((i) => describe(i, exam, notes)), [items, exam, notes]);
-  const term = q.trim().toLowerCase();
-  const hits = (n: Notice) => !term || n.hay.includes(term);
+  // newest first, by the date each notice shows (the feed orders by its own dates, which can differ for the exam schedule)
+  const notices = useMemo(() => items.map((i) => describe(i, exam, notes)).sort((a, b) => b.at - a.at), [items, exam, notes]);
+  const term = q.trim();
+  const matching = useMemo(() => searchItems(notices, term, (notice) => notice.hay), [notices, term]);
   const inCat = (n: Notice, c: Cat | 'all') => c === 'all' || n.kind === c;
-  const counts = (c: Cat | 'all') => notices.filter((n) => hits(n) && inCat(n, c)).length;
-  const shown = notices.filter((n) => hits(n) && inCat(n, cat));
+  const shown = matching.filter((n) => inCat(n, cat));
 
-  const setParam = (k: string, v: string | null) => {
-    const next = new URLSearchParams(params);
-    if (v) next.set(k, v);
-    else next.delete(k);
-    setParams(next, { replace: true });
-  };
+  const setParam = (k: string, v: string | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (v) next.set(k, v);
+        else next.delete(k);
+        return next;
+      },
+      { replace: true },
+    );
   const toggle = (id: string) =>
     setOpen((s) => {
       const n = new Set(s);
@@ -272,7 +265,7 @@ export default function Notices() {
               <small>What you will need</small>
               <p>{next.need}</p>
             </div>
-            <LinkBtn to={next.to} variant="outline" iconRight="arrow-right">
+            <LinkBtn to={next.to} variant="outline">
               {next.cta}
             </LinkBtn>
           </section>
@@ -286,7 +279,6 @@ export default function Notices() {
             <div className="reg-tools">
               <label className="reg-search">
                 <span className="sr-only">Search notices</span>
-                <Icon name="search" size={17} />
                 <input type="search" placeholder="Search notices" value={q} onChange={(e) => setParam('q', e.target.value || null)} />
               </label>
               <span className="muted small" role="status" aria-live="polite">
@@ -298,7 +290,7 @@ export default function Notices() {
                 label="Notice categories"
                 value={cat}
                 onChange={(c) => setParam('cat', c === 'all' ? null : c)}
-                tabs={[{ id: 'all' as const, label: 'All', count: counts('all') }, ...CATS.map((c) => ({ id: c.id, label: c.label, count: counts(c.id) }))]}
+                tabs={[{ id: 'all' as const, label: 'All' }, ...CATS.map((c) => ({ id: c.id, label: c.label }))]}
               />
             </div>
 
@@ -320,11 +312,11 @@ export default function Notices() {
                 <ErrorNote error={error} onRetry={() => void reload()} title="We could not load the notices" />
               </div>
             ) : notices.length === 0 ? (
-              <Empty title="No notices have been published yet" icon="megaphone">
+              <Nothing title="No notices have been published yet">
                 Notices appear here as soon as the Board issues them: the application dates, the examination schedule and every result notification.
-              </Empty>
+              </Nothing>
             ) : shown.length === 0 ? (
-              <Empty title={term ? `No notice matches “${q.trim()}”` : 'Nothing in this category'} icon="search">
+              <Nothing title={term ? `No notice matches “${q.trim()}”` : 'Nothing in this category'}>
                 {term ? (
                   <button type="button" className="linkbtn" onClick={() => setParam('q', null)}>
                     Clear the search
@@ -337,7 +329,7 @@ export default function Notices() {
                     </button>
                   </>
                 )}
-              </Empty>
+              </Nothing>
             ) : (
               <div className="table-wrap reg-wrap">
                 <table className="reg">
@@ -360,26 +352,34 @@ export default function Notices() {
                         <Fragment key={n.id}>
                           <tr className={`nt-row ${isOpen ? 'is-open' : ''} ${n.correction ? 'is-supp' : ''}`} id={`notice-${n.id}`}>
                             <td className="c-date">
-                              <DateBadge iso={n.at} tone={n.kind === 'result' ? 'sun' : n.kind === 'apply' ? 'blue' : undefined} />
+                              <DateBadge iso={n.at} tone="blue" />
                             </td>
                             <td className="c-title">
-                              <button type="button" className="nt-title" aria-expanded={isOpen} aria-controls={`body-${n.id}`} onClick={() => toggle(n.id)}>
+                              <button type="button" className="nt-title" aria-expanded={isOpen} aria-controls={isOpen ? `body-${n.id}` : undefined} onClick={() => toggle(n.id)}>
                                 {n.title}
                               </button>{' '}
-                              {fresh ? <span className="pill-new">New</span> : null}
-                              {upcoming ? <span className="pill-soon">Upcoming</span> : null}
+                              {fresh ? <span className="nt-flag">New</span> : null}
+                              {upcoming ? <span className="nt-flag">Upcoming</span> : null}
+                              {n.correction && n.quote && !isOpen ? (
+                                <p className="nt-excerpt">
+                                  <b>Reason:</b> {n.quote}
+                                  {n.changed ? <> {fmtCount(n.changed)} results changed.</> : null}
+                                </p>
+                              ) : null}
                               <div className="nt-meta">
-                                <span className="nchip meta-cat">{CAT_LABEL[n.kind]}</span>
-                                {n.correction ? <span className="nchip supp meta-cat">Supplementary</span> : null}
+                                <span className="meta-cat">
+                                  {CAT_LABEL[n.kind]}
+                                  {n.correction ? ', supplementary' : ''}
+                                </span>
                                 <span>{fmtWhen(n.at)}</span>
                               </div>
                             </td>
                             <td className="c-cat">
-                              <span className={`nchip ${n.kind}`}>{CAT_LABEL[n.kind]}</span>
-                              {n.correction ? <span className="nchip supp">Supplementary</span> : null}
+                              <span className="nt-cat">{CAT_LABEL[n.kind]}</span>
+                              {n.correction ? <span className="nt-cat strong">Supplementary</span> : null}
                             </td>
                             <td className="c-act">
-                              <Btn size="sm" variant="outline" aria-expanded={isOpen} aria-controls={`body-${n.id}`} iconRight={isOpen ? 'chevron-up' : 'chevron-down'} onClick={() => toggle(n.id)}>
+                              <Btn size="sm" variant="outline" tabIndex={-1} aria-hidden="true" iconRight={isOpen ? 'chevron-up' : 'chevron-down'} onClick={() => toggle(n.id)}>
                                 {isOpen ? 'Close' : 'Read'}
                               </Btn>
                             </td>
@@ -393,10 +393,9 @@ export default function Notices() {
                                   </p>
                                   <h3 className="serif">{n.title}</h3>
                                   {n.quote ? (
-                                    <blockquote className="nt-reason">
-                                      <small>Reason for this revision</small>
-                                      {n.quote}
-                                    </blockquote>
+                                    <p>
+                                      <b>Reason for this revision:</b> {n.quote}
+                                    </p>
                                   ) : null}
                                   {n.paras.map((p, i) => (
                                     <p key={i}>{p}</p>
@@ -405,7 +404,7 @@ export default function Notices() {
                                   {n.facts.length ? <KV items={n.facts} table /> : null}
                                   {n.cta ? (
                                     <div style={{ marginTop: 14 }}>
-                                      <LinkBtn to={n.cta.to} variant={n.correction ? 'cta' : 'primary'} iconRight="arrow-right">
+                                      <LinkBtn to={n.cta.to}>
                                         {n.cta.label}
                                       </LinkBtn>
                                     </div>
@@ -422,21 +421,24 @@ export default function Notices() {
               </div>
             )}
             <p className="muted small" style={{ marginTop: 10 }}>
-              The date of a notice is the day it takes effect or was published. Result notices are numbered; the title of a correction says which one it is, for example “{resultNoteTitle({ revision: 2 }, 'the examination').split(':')[0]}”.
+              The date of a notice is the day it takes effect or was published. A Result Notification is the first publication of the result; a “{resultNoteTitle({ revision: 2 }, 'the examination').split(':')[0]}” is a correction, with its number and reason. An earlier result is never overwritten.{' '}
+              <Link to="/about#safeguards">How results are protected</Link>
             </p>
           </section>
 
-          <aside className="stack" aria-label="About notices">
-            <Panel title="Get notices on your phone" icon="smartphone" dense>
+          <aside aria-label="Notices by SMS and WhatsApp">
+            <Panel title="Notices by SMS and WhatsApp" dense>
               <p className="small" style={{ marginTop: 0 }}>
-                Reading notices needs no login. Candidates who have registered also receive the ones that concern them, on the mobile number in their application:
+                The notices on this page are public. Three kinds of message are also sent to a registered candidate personally, by SMS or WhatsApp, on the mobile number in the application:
               </p>
               <ul className="plain-list">
-                <li>Their result, by SMS or WhatsApp. A correction is sent only to candidates whose own result changed.</li>
-                <li>A new admit card when the old one is replaced, for example after a change of centre or a new photograph.</li>
-                <li>A confirmation when an upheld objection is refunded.</li>
+                <li>Your result, when it is published. After a correction you are told again only if your own result changed.</li>
+                <li>A new admit card, when the one you hold is replaced. The old card is then no longer valid.</li>
+                <li>A refund, when an upheld objection or a duplicate charge is paid back.</li>
               </ul>
-              <p className="small">Each message goes out once per channel, and every one is also kept under Messages in the candidate corner, so a genuine message can always be told from a fake.</p>
+              <p className="small">
+                If a message does not get through on one channel it is tried on the other, and every message is kept under Messages in your candidate portal. A genuine message ends with this portal’s address and never asks for a password, a code or money.
+              </p>
               {session?.role === 'candidate' ? (
                 <LinkBtn to="/portal/notifications" variant="outline" size="sm" block>
                   Open my messages
@@ -446,20 +448,6 @@ export default function Notices() {
                   Register to receive them
                 </LinkBtn>
               )}
-            </Panel>
-            <Panel title="Two kinds of result notice" icon="file-text" dense>
-              <p className="small" style={{ margin: 0 }}>
-                A <b>Result Notification</b> is the first publication. A <b>Supplementary Result Notification</b> is a correction: it is numbered, states the reason and says how many candidates’ results changed. An earlier result is never overwritten; every revision stays visible.
-              </p>
-              <p className="small" style={{ margin: '8px 0 0' }}>
-                <Link to="/about#safeguards">How results are protected</Link>
-              </p>
-            </Panel>
-            <Panel title="Helpline" icon="headset" dense>
-              <ContactLines compact />
-              <LinkBtn to="/help" variant="outline" size="sm" block iconRight="arrow-right">
-                Help and FAQs
-              </LinkBtn>
             </Panel>
           </aside>
         </div>

@@ -275,12 +275,11 @@ export function Timeline({ items }: { items: TimelineItem[] }) {
   );
 }
 
-/** A section heading with the board's saffron tab; `te` is the Telugu form. */
-export function SectionTitle({ children, te, id, action }: { children: ReactNode; te?: string; id?: string; action?: ReactNode }) {
+/** A plain section heading with a thin rule. */
+export function SectionTitle({ children, id, action }: { children: ReactNode; id?: string; action?: ReactNode }) {
   return (
     <div className="divider-title" id={id}>
       <h2>{children}</h2>
-      {te ? <span className="te">{te}</span> : null}
       {action ? <span style={{ order: 3 }}>{action}</span> : null}
     </div>
   );

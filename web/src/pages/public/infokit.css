@@ -1,0 +1,47 @@
+/* Shared by the information pages, the department portal's dates and the service-unavailable page. */
+.plain-list {
+  margin: 0 0 12px;
+  padding-left: 1.15rem;
+  display: grid;
+  gap: 6px;
+}
+.steps-list {
+  margin: 0 0 12px;
+  padding-left: 1.3rem;
+  display: grid;
+  gap: 6px;
+}
+.contact-lines {
+  margin: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+.contact-lines dt {
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  font-weight: 700;
+}
+.contact-lines dd {
+  margin: 1px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.contact-lines.compact {
+  gap: 9px;
+}
+.nothing {
+  padding: 20px 2px 8px;
+  border-top: 1px solid var(--line);
+}
+.nothing h3 {
+  margin: 0 0 4px;
+  font-size: 1.05rem;
+}
+.nothing p {
+  margin: 0;
+  max-width: 70ch;
+  color: var(--ink-2);
+}

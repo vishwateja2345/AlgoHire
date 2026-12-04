@@ -2,58 +2,58 @@ import { useState } from 'react';
 import { api, fmtInr } from '../../../lib/api';
 import { fmtCount } from '../../../lib/format';
 import { useDebounced } from '../../../lib/hooks';
-import { Alert, Btn, Field, KV, Panel } from '../../../ui/comp';
+import { statusLabel } from '../../../lib/labels';
+import { Btn, KV, Panel } from '../../../ui/comp';
 import { Drawer } from '../../../ui/dialog';
-import { Consequences, DataTable, FilterBar, FilterField, ResultNote, SegBar, ShortId, StatusTag, useCan, useConfirmed, useCursorList } from '../kit';
-import { RuleLine, Stamp } from '../deskkit/kit';
-import { QN, SHIFTS } from './types';
+import { Consequences, DataTable, FilterBar, FilterField, useCan, useConfirmed, useCursorList } from '../kit';
+import { Stamp } from '../deskkit/kit';
+import { Callout, H, Note, Outcome, Summary, Tag } from '../review/calm';
+import { SHIFTS } from './types';
 import type { Contested, KeyVersion, ObjStatus, ObjSummary, Objection } from './types';
 
-const STATUS_TONE: Record<ObjStatus, 'ok' | 'bad' | 'warn' | 'info'> = { AWAITING_PAYMENT: 'warn', FILED: 'info', UPHELD: 'ok', REJECTED: 'bad' };
-const STATUS_LABEL: Record<ObjStatus, string> = { AWAITING_PAYMENT: 'Awaiting payment', FILED: 'Filed', UPHELD: 'Upheld', REJECTED: 'Rejected' };
+const STATUSES: ObjStatus[] = ['AWAITING_PAYMENT', 'FILED', 'UPHELD', 'REJECTED'];
 
 const splitOf = (c: Contested): string =>
-  ([[c.upheld, 'upheld'], [c.rejected, 'rejected'], [c.filed, 'filed'], [c.awaitingPayment, 'awaiting payment']] as const)
+  ([[c.upheld, 'upheld'], [c.rejected, 'not upheld'], [c.filed, 'filed'], [c.awaitingPayment, 'awaiting payment']] as const)
     .filter(([n]) => n > 0)
     .map(([n, l]) => `${fmtCount(n)} ${l}`)
     .join(', ');
 
-/** One strip per shift, one cell per question, shaded by how many objections it drew (only the most contested 50 questions are known). */
-function HeatStrips({ list, onPick }: { list: Contested[]; onPick: (shift: number, q: number) => void }) {
-  const max = Math.max(1, ...list.map((c) => c.total));
-  const floor = list.length ? Math.min(...list.map((c) => c.total)) : 0;
+const TOP = 10;
+
+/** The questions that drew the most objections, ranked. Selecting one lists its objections below. */
+function ContestedTable({ list, onPick }: { list: Contested[]; onPick: (shift: number, q: number) => void }) {
+  const top = [...list].sort((a, b) => b.total - a.total || a.shift - b.shift || a.q - b.q).slice(0, TOP);
+  if (!top.length) return <p className="dk-sub">No question has drawn an objection yet.</p>;
   return (
-    <div className="ky-heat">
-      {SHIFTS.map((s) => (
-        <div key={s} className="ky-strip">
-          <span className="ky-strip-l">Shift {s}</span>
-          <div className="ky-cells" role="group" aria-label={`Objections per question, shift ${s}`}>
-            {Array.from({ length: QN }, (_, i) => {
-              const c = list.find((x) => x.shift === s && x.q === i + 1);
-              const t = c?.total ?? 0;
-              return (
-                <button
-                  key={i}
-                  type="button"
-                  className={t ? 'hot' : ''}
-                  tabIndex={t ? 0 : -1}
-                  style={t ? { background: `rgba(194, 47, 57, ${(0.22 + 0.78 * (t / max)).toFixed(2)})` } : undefined}
-                  title={t ? `Shift ${s} Q${i + 1}: ${fmtCount(t)} objections (${splitOf(c!)})` : `Shift ${s} Q${i + 1}: fewer than ${fmtCount(floor)}`}
-                  aria-label={t ? `Shift ${s} question ${i + 1}: ${t} objections` : `Shift ${s} question ${i + 1}`}
-                  onClick={() => onPick(s, i + 1)}
-                />
-              );
-            })}
-          </div>
-          <div className="ky-ticks" aria-hidden="true">
-            {[1, 25, 50, 75, 100, 125, 150].map((n) => (
-              <span key={n} style={{ left: `${((n - 0.5) / QN) * 100}%` }}>
-                {n}
-              </span>
-            ))}
-          </div>
-        </div>
-      ))}
+    <div className="table-wrap">
+      <table className="dt dense">
+        <caption className="sr-only">Most contested questions</caption>
+        <thead>
+          <tr>
+            <th scope="col">Question</th>
+            <th scope="col" className="r">
+              Objections
+            </th>
+            <th scope="col">So far</th>
+          </tr>
+        </thead>
+        <tbody>
+          {top.map((c) => (
+            <tr key={`${c.shift}:${c.q}`}>
+              <td>
+                <button type="button" className="linkbtn" onClick={() => onPick(c.shift, c.q)}>
+                  Shift {c.shift}, question {c.q}
+                </button>
+              </td>
+              <td className="r">
+                <b className="num">{fmtCount(c.total)}</b>
+              </td>
+              <td className="muted">{splitOf(c)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }
@@ -70,17 +70,18 @@ export function ObjectionsPanel({ path, summary, error, onRetry, latest, feePais
 
   const list = useCursorList<Objection, string>(
     async (cursor, signal) => {
-      const p = path(`/objections?limit=100${status ? `&status=${status}` : ''}${shift ? `&shift=${shift}` : ''}${/^\d+$/.test(q) ? `&q=${q}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)!;
+      const p = path(`/objections?limit=100${status ? `&status=${status}` : ''}${shift ? `&shift=${shift}` : ''}${/^\d+$/.test(q) ? `&q=${q}` : ''}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`);
+      if (!p) return { items: [], next: null };
       const r = await api<{ items: Objection[]; nextCursor: string | null }>(p, { signal });
       return { items: r.items, next: r.nextCursor };
     },
-    [status, shift, q],
+    [status, shift, q, path('/objections')],
+    { enabled: !!path('/objections') },
   );
 
   const s = summary;
   const filed = s?.byStatus.FILED ?? 0;
   const upheld = s?.byStatus.UPHELD ?? 0;
-  const paid = s?.batches.find((b) => b.status === 'PAID');
 
   const decide = async () => {
     if (!latest) return;
@@ -93,10 +94,10 @@ export function ObjectionsPanel({ path, summary, error, onRetry, latest, feePais
             lead={`${fmtCount(filed)} objections are filed and undecided.`}
             items={[
               <>
-                <b>The rule:</b> an objection is upheld if and only if its question’s key entry differs between the version it was filed against and version {latest.version}. Otherwise it is rejected.
+                <b>The rule:</b> an objection is upheld if and only if its question’s key entry differs between the version it was filed against and version {latest.version}. Otherwise it is not upheld.
               </>,
               `Each objection is decided exactly once; running this again never decides one twice.`,
-              `Every upheld objection triggers a refund of ${fmtInr(feePaise)}, once. Rejected ones are not refunded.`,
+              `Every upheld objection triggers a refund of ${fmtInr(feePaise)}, once. Objections that are not upheld are not refunded.`,
             ]}
           />
         ),
@@ -113,102 +114,73 @@ export function ObjectionsPanel({ path, summary, error, onRetry, latest, feePais
 
   return (
     <div className="dk-stackp">
-      <RuleLine icon="scale">
-        <b>The decision rule.</b> An objection is <b>upheld if and only if</b> the question’s key entry changed in the revised version (a different answer, an extra accepted answer, or the question dropped) compared with the version it was filed against. Otherwise it is <b>rejected</b>. There is no discretion and each objection is decided exactly once.
-      </RuleLine>
+      <Note>
+        <b>The decision rule.</b> An objection is <b>upheld if and only if</b> the question’s key entry changed in the revised version (a different answer, an extra accepted answer, or the question dropped) compared with the version it was filed against. Otherwise it is <b>not upheld</b>. There is no discretion and each objection is decided exactly once.
+      </Note>
 
-      <div className="dk-two">
-        <Panel title="Objections" icon="gavel" dense>
-          {error && !s ? (
-            <Alert tone="warn" title="Objection summary unavailable">
-              The keys service did not answer. The list below may still work.{' '}
-              <button type="button" className="linkbtn" onClick={onRetry}>
-                Try again
-              </button>
-            </Alert>
-          ) : s ? (
-            <>
-              <SegBar
-                label="Objections by status"
-                parts={[
-                  { key: 'wait', label: 'Awaiting payment', value: s.byStatus.AWAITING_PAYMENT, tone: 'warn' },
-                  { key: 'filed', label: 'Filed', value: s.byStatus.FILED, tone: 'info' },
-                  { key: 'up', label: 'Upheld', value: s.byStatus.UPHELD, tone: 'ok' },
-                  { key: 'rej', label: 'Rejected', value: s.byStatus.REJECTED, tone: 'bad' },
-                ]}
-              />
-              <KV
-                items={[
-                  ['Objections', `${fmtCount(s.total)} from ${fmtCount(s.candidates)} candidates`],
-                  ['Fees collected', paid ? `${fmtInr(paid.amountPaise)} in ${fmtCount(paid.batches)} paid batches` : '—'],
-                  [
-                    'Refunds triggered',
-                    <span key="r" className="num">
-                      <b>{fmtCount(upheld)} upheld × {fmtInr(feePaise)} = {fmtInr(upheld * feePaise)}</b>, each exactly once
-                    </span>,
-                  ],
-                ]}
-              />
-            </>
-          ) : (
-            <div className="skel" style={{ height: 120 }} />
-          )}
-        </Panel>
+      <Panel title="Where objections stand" dense>
+        {error && !s ? (
+          <Callout tone="warn" title="The objection figures are not available right now">
+            Nothing was lost; the list below may still work.{' '}
+            <button type="button" className="linkbtn" onClick={onRetry}>
+              Try again
+            </button>
+          </Callout>
+        ) : s ? (
+          <>
+            <Summary
+              label="Objections by state"
+              items={[
+                { label: 'Filed, waiting for a decision', value: fmtCount(s.byStatus.FILED) },
+                { label: 'Upheld', value: fmtCount(s.byStatus.UPHELD) },
+                { label: 'Not upheld', value: fmtCount(s.byStatus.REJECTED) },
+                { label: 'Awaiting payment', value: fmtCount(s.byStatus.AWAITING_PAYMENT) },
+              ]}
+            />
+            <p className="ky-refunds">
+              Refunds triggered: <b className="num">{fmtCount(upheld)} upheld × {fmtInr(feePaise)} = {fmtInr(upheld * feePaise)}</b>, each exactly once.
+            </p>
+          </>
+        ) : (
+          <div className="skel" style={{ height: 96 }} />
+        )}
 
-        <Panel title="Decide filed objections" icon="check-circle" dense>
-          <p className="dk-sub" style={{ marginBottom: 8 }}>
-            A revised key decides every filed objection when it is published, and finalising decides the rest. Use this to run the decision again for what is still filed.
-          </p>
+        <div className="ky-decide">
+          <H>Decide the filed objections</H>
+          <p className="dk-sub">A revised key decides every filed objection when it is published, and finalising decides the rest. Use this to run the decision again for what is still filed.</p>
           {result ? (
-            <ResultNote title={`Decision against version ${result.keyVersion}`} onClose={() => setResult(null)}>
+            <Outcome title={`Decision against version ${result.keyVersion}`} onClose={() => setResult(null)}>
               {result.decided
-                ? `${fmtCount(result.decided)} objections decided: ${fmtCount(result.upheld)} upheld, ${fmtCount(result.rejected)} rejected. Refunds triggered: ${fmtCount(result.upheld)} × ${fmtInr(feePaise)} = ${fmtInr(result.upheld * feePaise)}, once each.`
+                ? `${fmtCount(result.decided)} objections decided: ${fmtCount(result.upheld)} upheld, ${fmtCount(result.rejected)} not upheld. Refunds triggered: ${fmtCount(result.upheld)} × ${fmtInr(feePaise)} = ${fmtInr(result.upheld * feePaise)}, once each.`
                 : 'Nothing was waiting: no objection is filed and undecided.'}
-            </ResultNote>
+            </Outcome>
           ) : null}
-          <div className="row" style={{ marginTop: 8 }}>
-            <Btn onClick={() => void decide()} busy={busy} disabled={!canEdit || !latest || !filed} icon="gavel">
+          <div className="row">
+            <Btn onClick={() => void decide()} busy={busy} disabled={!canEdit || !latest || !filed}>
               Decide {fmtCount(filed)} filed against version {latest?.version ?? '—'}
             </Btn>
             {!canEdit ? <span className="dk-sub">Subject experts run decisions.</span> : !filed ? <span className="dk-sub">Nothing is waiting for a decision.</span> : null}
           </div>
-        </Panel>
-      </div>
+        </div>
+      </Panel>
 
-      <Panel title="Most contested questions" icon="chart" dense>
+      <Panel title="Most contested questions" dense>
         {s ? (
-          <>
-            <HeatStrips
-              list={s.mostContested}
-              onPick={(sh, qn) => {
-                setShift(String(sh));
-                setQText(String(qn));
-                document.getElementById('ky-objection-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }}
-            />
-            <p className="dk-sub" style={{ marginTop: 6 }}>
-              Darker means more objections. The service reports the 50 most contested questions across all shifts; a pale cell drew fewer than the 50th (
-              {fmtCount(s.mostContested[s.mostContested.length - 1]?.total ?? 0)}). Click a cell to list its objections.
-            </p>
-            <ol className="ky-top">
-              {s.mostContested.slice(0, 6).map((c) => (
-                <li key={`${c.shift}:${c.q}`}>
-                  <button type="button" className="linkbtn" onClick={() => (setShift(String(c.shift)), setQText(String(c.q)))}>
-                    Shift {c.shift} · Q{c.q}
-                  </button>{' '}
-                  <b className="num">{fmtCount(c.total)}</b> objections
-                  <span className="muted"> ({splitOf(c)})</span>
-                </li>
-              ))}
-            </ol>
-          </>
+          <ContestedTable
+            list={s.mostContested}
+            onPick={(sh, qn) => {
+              setShift(String(sh));
+              setQText(String(qn));
+              document.getElementById('ky-objection-list')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+          />
         ) : (
           <div className="skel" style={{ height: 110 }} />
         )}
       </Panel>
 
       <div id="ky-objection-list">
-        <Panel title="All objections" icon="list" dense>
+        <Panel title="All objections" dense>
           <FilterBar
             label="Filter objections"
             active={!!(status || shift || qText)}
@@ -221,9 +193,9 @@ export function ObjectionsPanel({ path, summary, error, onRetry, latest, feePais
             <FilterField label="Status">
               <select value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="">All</option>
-                {(Object.keys(STATUS_LABEL) as ObjStatus[]).map((k) => (
+                {STATUSES.map((k) => (
                   <option key={k} value={k}>
-                    {STATUS_LABEL[k]}
+                    {statusLabel(k)}
                   </option>
                 ))}
               </select>
@@ -248,18 +220,17 @@ export function ObjectionsPanel({ path, summary, error, onRetry, latest, feePais
               rows={list.rows}
               error={list.error}
               onRetry={() => void list.reload()}
-              service="Keys"
+              service="Answer keys"
               refreshing={list.refreshing}
               columns={[
-                { key: 'id', header: 'Objection', cell: (o: Objection) => <ShortId id={o.objectionId} n={10} label="objection id" /> },
                 { key: 'roll', header: 'Roll number', cell: (o: Objection) => <code>{o.rollNo}</code>, sort: (o: Objection) => o.rollNo, nowrap: true },
                 { key: 'shift', header: 'Shift', cell: (o: Objection) => o.shift, sort: (o: Objection) => o.shift, align: 'right' },
                 { key: 'q', header: 'Q', cell: (o: Objection) => <b>{o.q}</b>, sort: (o: Objection) => o.q, align: 'right' },
                 { key: 'cl', header: 'Claimed', title: 'The answer the candidate says is correct', cell: (o: Objection) => <b>{o.claimed}</b>, sort: (o: Objection) => o.claimed, align: 'center' },
                 { key: 'why', header: 'Reason given', cell: (o: Objection) => <span title={o.reason}>{o.reason.length > 58 ? `${o.reason.slice(0, 57)}…` : o.reason}</span>, hide: 'md' },
-                { key: 'st', header: 'Status', cell: (o: Objection) => <StatusTag status={o.status} tone={STATUS_TONE[o.status]} label={STATUS_LABEL[o.status]} />, sort: (o: Objection) => o.status },
-                { key: 'agn', header: 'Against', cell: (o: Objection) => `v${o.filedAgainstVersion}`, sort: (o: Objection) => o.filedAgainstVersion, align: 'right', hide: 'lg' },
-                { key: 'dec', header: 'Decided', cell: (o: Objection) => (o.decidedInVersion ? `in v${o.decidedInVersion}` : <span className="muted">—</span>), sort: (o: Objection) => o.decidedInVersion, align: 'right', hide: 'lg' },
+                { key: 'st', header: 'State', cell: (o: Objection) => <Tag>{statusLabel(o.status)}</Tag>, sort: (o: Objection) => o.status },
+                { key: 'agn', header: 'Filed against', cell: (o: Objection) => `Version ${o.filedAgainstVersion}`, sort: (o: Objection) => o.filedAgainstVersion, nowrap: true, hide: 'lg' },
+                { key: 'dec', header: 'Decided', cell: (o: Objection) => (o.decidedInVersion ? `In version ${o.decidedInVersion}` : <span className="muted">—</span>), sort: (o: Objection) => o.decidedInVersion, nowrap: true, hide: 'lg' },
                 { key: 'at', header: 'Filed', cell: (o: Objection) => <Stamp at={o.createdAt} />, sort: (o: Objection) => Date.parse(o.createdAt), nowrap: true, hide: 'md' },
               ]}
               rowKey={(o) => o.objectionId}
@@ -271,7 +242,7 @@ export function ObjectionsPanel({ path, summary, error, onRetry, latest, feePais
               emptyTitle="No objection matches"
               footer={
                 <span className="muted">
-                  <b>Awaiting payment</b>: raised, fee not yet captured. <b>Filed</b>: paid, waiting for a decision. <b>Upheld</b>: the key entry changed, fee refunded once. <b>Rejected</b>: the key entry did not change. Open a row for the full record.
+                  <b>Awaiting payment</b>: raised, fee not yet captured. <b>Filed</b>: paid, waiting for a decision. <b>Upheld</b>: the key entry changed, fee refunded once. <b>Not upheld</b>: the key entry did not change. Open a row for the full record.
                 </span>
               }
             />
@@ -284,11 +255,9 @@ export function ObjectionsPanel({ path, summary, error, onRetry, latest, feePais
           <div className="stack">
             <KV
               items={[
-                ['Objection', <ShortId key="a" id={open.objectionId} n={18} label="objection id" />],
-                ['Batch', <ShortId key="b" id={open.batchId} n={14} label="batch id" />],
                 ['Roll number', <code key="c">{open.rollNo}</code>],
                 ['Claims the answer is', <b key="d">{open.claimed}</b>],
-                ['Status', <StatusTag key="e" status={open.status} tone={STATUS_TONE[open.status]} label={STATUS_LABEL[open.status]} />],
+                ['State', <Tag key="e">{statusLabel(open.status)}</Tag>],
                 ['Filed against', `Version ${open.filedAgainstVersion}`],
                 ['Decided', open.decidedInVersion ? `In version ${open.decidedInVersion}` : 'Not yet'],
                 ['Refund', open.status === 'UPHELD' ? `${fmtInr(feePaise)}, once` : open.status === 'REJECTED' ? 'None' : 'Not decided'],
@@ -309,7 +278,7 @@ export function ObjectionsPanel({ path, summary, error, onRetry, latest, feePais
               <li>{open.status === 'AWAITING_PAYMENT' ? 'Waiting for the fee to be paid' : 'Fee paid, objection filed'}</li>
               {open.decidedAt ? (
                 <li>
-                  Decided <Stamp at={open.decidedAt} inline /> against version {open.decidedInVersion}: {open.status === 'UPHELD' ? 'upheld' : 'rejected'}
+                  Decided <Stamp at={open.decidedAt} inline /> against version {open.decidedInVersion}: {open.status === 'UPHELD' ? 'upheld' : 'not upheld'}
                 </li>
               ) : null}
             </ol>

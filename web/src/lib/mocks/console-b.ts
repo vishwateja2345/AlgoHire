@@ -7,7 +7,7 @@ import { ME, person } from './world';
 import { garbageBlob, sheetBlob } from './console-b-sheets';
 import {
   CHUNK_MS, DROPPED, FEE_PAISE, FLAG_KINDS, QN, SHIFTS, TOTAL_VAC, POSTS_PER_DEPT,
-  canonEntry, coverage, decideFiled, decisionNote, deltaKind, deptList, diffRow, diffSnaps, digestFor, eligibleNow, finalKey, finalNormReasons, latestKey, liveRevision, manifestOf, meritRow, missingSheets,
+  canonEntry, centreSummary, coverage, decideFiled, decisionNote, deltaKind, deptList, diffRow, diffSnaps, digestFor, eligibleNow, finalKey, finalNormReasons, latestKey, liveRevision, manifestOf, meritRow, missingSheets, positionOf,
   normStats, normView, postIdOf, preflight, rescoreView, scoredAt, selectedPostOf, startNorm, startRescore, tick, tickRevisions, unresolved, vacanciesOf, worldOf, baseKey,
 } from './console-b-world';
 import type { Kind, MItem, MKey, MObj, MRev, World } from './console-b-world';
@@ -70,7 +70,7 @@ reg('GET', `${EX}/scanning/summary`, ['scanning_ops', 'results_officer'], (c) =>
   return {
     examId: w.examId,
     asOf: iso(),
-    attendance: { present: k.present, absent: k.absent, byStatus: w.populated ? { PRESENT: k.present, ABSENT: k.absent } : {} },
+    attendance: { present: k.present, absent: k.absent, byStatus: w.populated ? { PRESENT: k.present, ABSENT: k.absent } : {}, ...(w.populated ? { centres: centreSummary(w) } : {}) },
     sheets: { total: k.stored, byStatus, voided: k.voided },
     review: { openByKind: Object.fromEntries(Object.entries(reviewByKind).map(([kind, v]) => [kind, v.open + v.claimed])), byKind: reviewByKind },
     batches,
@@ -287,6 +287,23 @@ reg('POST', `${EX}/attendance`, ['centre', ...STAFF_SCAN], (c) => {
     } else results.push({ rollNo: e.rollNo, result: 'UPDATED' });
   });
   const n = (r: string) => results.filter((x) => x.result === r).length;
+  // the centre's own report: when the device recorded it, when it arrived, and whether it came after something newer
+  const times = b.entries.map((e) => Date.parse(e.recordedAt)).filter((t) => !Number.isNaN(t));
+  if (times.length && b.centreId) {
+    const cur = w.centres.get(b.centreId);
+    const first = Math.min(...times);
+    const lastRec = Math.max(...times);
+    w.centres.set(b.centreId, {
+      centreId: b.centreId,
+      entries: (cur?.entries ?? 0) + b.entries.length,
+      absent: (cur?.absent ?? 0) + b.entries.filter((e) => e.status === 'ABSENT').length,
+      batches: (cur?.batches ?? 0) + 1,
+      firstRecordedAtMs: Math.min(cur?.firstRecordedAtMs ?? first, first),
+      lastRecordedAtMs: Math.max(cur?.lastRecordedAtMs ?? lastRec, lastRec),
+      lastReceivedAtMs: mockNow(),
+      outOfOrder: (cur?.outOfOrder ?? false) || (!!cur && first < cur.lastRecordedAtMs),
+    });
+  }
   return { centreId: b.centreId, received: b.entries.length, applied: n('APPLIED'), updated: n('UPDATED'), stale: n('STALE'), rejected: n('REJECTED'), sheetsReconciled: reconciled, results };
 });
 
@@ -748,6 +765,42 @@ reg('GET', `${EX}/results/merit`, OFFICER, (c) => {
   });
   const next = w.revisions.find((x) => x.previousRevision === r.revision && (x.status === 'PUBLISHED' || x.status === 'SUPERSEDED'));
   return { revision: r.revision, status: r.status, valid: r.status === 'PUBLISHED', supersededBy: next?.revision ?? null, count: r.count, digest: r.digest, items, nextCursor: end < r.count ? end : null };
+});
+
+reg('GET', `${EX}/results/merit/:rollNo`, [...OFFICER, 'helpdesk'], (c) => {
+  const w = wo(c.examId);
+  const live = readable(w);
+  const roll = c.params.rollNo!;
+  const idx = Number(/^SG26(\d{6})$/.exec(roll)?.[1] ?? 0);
+  const now = mockNow();
+  const rows = w.revisions
+    .filter((r) => (r.status === 'PUBLISHED' || r.status === 'SUPERSEDED') && r.publishAtMs <= now)
+    .sort((a, b) => b.revision - a.revision)
+    .map((r) => {
+      const p = idx ? positionOf(r, idx) : null;
+      if (p === null) return null;
+      const m = meritRow(w, r, p);
+      return {
+        revision: r.revision,
+        valid: r.status === 'PUBLISHED',
+        reason: r.reason,
+        publishedAt: iso(r.publishedAtMs ?? r.publishAtMs),
+        rank: m.rank,
+        position: m.position,
+        normalisedX100: m.normalisedX100,
+        rawX100: m.rawX100,
+        wrong: m.wrong,
+        shift: m.shift,
+        selection: selectedPostOf(m.position),
+        name: m.name,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null);
+  if (!rows.length) throw notFound(`no published result for roll number ${roll}`);
+  const masked = c.session?.role === 'helpdesk';
+  const name = masked ? rows[0]!.name.split(' ').map((s) => `${s[0]}***`).join(' ') : rows[0]!.name;
+  const strip = ({ name: _n, ...rest }: (typeof rows)[number]) => rest;
+  return { rollNo: roll, name, liveRevision: live.revision, current: rows[0]!.revision === live.revision ? strip(rows[0]!) : null, history: rows.map(strip) };
 });
 
 reg('GET', `${EX}/results/selections`, OFFICER, (c) => {

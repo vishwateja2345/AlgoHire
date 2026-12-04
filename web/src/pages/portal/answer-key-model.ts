@@ -4,6 +4,7 @@ import { api } from '../../lib/api';
 import { useExamPath } from '../../lib/exam';
 import { useApi } from '../../lib/hooks';
 import type { Query } from '../../lib/hooks';
+import { statusLabel } from '../../lib/labels';
 import type { RefundDoc } from '../../lib/portal';
 
 /** A key entry: "B", "AC" (any of these is accepted) or "!" (dropped: every candidate is credited). */
@@ -173,17 +174,49 @@ export interface ObjectionsDoc {
   batches: Batch[];
 }
 
-export const STATUS_TEXT: Record<string, { label: string; tone: 'warn' | 'doing' | 'done' | 'bad'; plain: string }> = {
+export const STATUS_TEXT: Record<string, { label: string; tone: 'warn' | 'doing' | 'done' | 'todo'; plain: string }> = {
   AWAITING_PAYMENT: { label: 'Awaiting payment', tone: 'warn', plain: 'Saved, not filed. It counts only after the fee for the whole batch is paid.' },
   FILED: { label: 'Filed', tone: 'doing', plain: 'Paid and with the Board. It is decided when a revised key is published.' },
   UPHELD: { label: 'Upheld', tone: 'done', plain: 'The Board changed the key for this question.' },
-  REJECTED: { label: 'Rejected', tone: 'bad', plain: 'The key for this question stayed as it was.' },
+  REJECTED: { label: 'Rejected', tone: 'todo', plain: 'The key for this question stayed as it was.' },
 };
+/** Any status code, in words: the four objection statuses above, else the shared vocabulary (never the raw code). */
+export const statusText = (code: string): { label: string; tone: 'warn' | 'doing' | 'done' | 'todo'; plain: string } => STATUS_TEXT[code] ?? { label: statusLabel(code), tone: 'todo', plain: '' };
 
 export const shortId = (id: string): string => id.replace(/^[a-z]_/, '').replace(/-/g, '').slice(0, 8).toUpperCase();
 
 /** The refund row of an objection, if the payments service has one (matched by objection id, or by the refund reference "objection:<id>"). */
 export const refundOf = (o: Objection, refunds: RefundDoc[] | undefined): RefundDoc | undefined => refunds?.find((r) => r.objectionId === o.objectionId || r.refundRef === `objection:${o.objectionId}`);
+
+/** Where the candidate's objections stand, counted. */
+export interface ObjSummary {
+  total: number;
+  awaiting: number;
+  filed: number;
+  upheld: number;
+  rejected: number;
+  refundDuePaise: number;
+}
+export function summariseObjections(doc: ObjectionsDoc | undefined): ObjSummary {
+  const out: ObjSummary = { total: 0, awaiting: 0, filed: 0, upheld: 0, rejected: 0, refundDuePaise: 0 };
+  for (const o of doc?.objections ?? []) {
+    out.total++;
+    if (o.status === 'AWAITING_PAYMENT') out.awaiting++;
+    else if (o.status === 'FILED') out.filed++;
+    else if (o.status === 'UPHELD') {
+      out.upheld++;
+      out.refundDuePaise += o.refundPaise ?? 0;
+    } else if (o.status === 'REJECTED') out.rejected++;
+  }
+  return out;
+}
+
+/** question -> status, for the grid (one objection per question, whichever version it was filed against) */
+export function objectedMap(doc: ObjectionsDoc | undefined, shift: number | undefined): Map<number, ObjStatus> {
+  const m = new Map<number, ObjStatus>();
+  for (const o of doc?.objections ?? []) if (shift === undefined || o.shift === shift) m.set(o.q, o.status as ObjStatus);
+  return m;
+}
 
 /** What the questions the candidate has picked would cost, and what comes back, for 0 .. n objections upheld. */
 export function feeOutcomes(n: number, feePaise: number): Array<{ upheld: number; refundPaise: number; netPaise: number }> {

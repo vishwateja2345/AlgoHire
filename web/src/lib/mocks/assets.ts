@@ -1,14 +1,11 @@
 /* Generated stand-ins for the binary things the API serves: candidate photo, answer-sheet image, admit-card PDF. */
+import { create as createQr } from 'qrcode';
 
 const INK = '#17203a';
 
-export function photoSvg(seed: string): string {
-  let h = 7;
-  for (const ch of seed) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  const skin = ['#c68e68', '#a86f4c', '#d9a780', '#8f5a3b'][h % 4]!;
-  const shirt = ['#2b4c9b', '#0e6b5c', '#b7791f', '#4a5270'][(h >> 3) % 4]!;
-  const hair = ['#1b1410', '#2a1c14', '#120e0c'][(h >> 5) % 3]!;
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 150" width="120" height="150"><rect width="120" height="150" fill="#e9e2d0"/><path d="M8 150c4-34 24-46 52-46s48 12 52 46z" fill="${shirt}"/><rect x="50" y="86" width="20" height="22" rx="8" fill="${skin}"/><ellipse cx="60" cy="62" rx="26" ry="31" fill="${skin}"/><path d="M33 58c0-24 16-34 28-34s27 10 26 34c-6-12-14-17-27-17s-21 5-27 17z" fill="${hair}"/></svg>`;
+/** A neutral passport-photo placeholder (3.5 x 4.5): the same grey silhouette for everyone, as the mock holds no real photographs. */
+export function photoSvg(_seed?: string): string {
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 350 450" width="350" height="450"><rect width="350" height="450" fill="#dcdfe3"/><ellipse cx="175" cy="168" rx="68" ry="80" fill="#9ca1a9"/><path d="M44 450c0-92 56-138 131-138s131 46 131 138z" fill="#9ca1a9"/></svg>`;
 }
 
 /** An OMR answer sheet: fiducials, timing track, roll-number columns and 150 questions as 15 × 10 groups of A–D bubbles. */
@@ -55,8 +52,8 @@ export function sheetSvg(o: { rollNo: string; shift: number; answers: string; fa
   return parts.join('');
 }
 
-/** A one-page PDF with a few lines of text: enough for the Download button to produce a real, openable file. */
-export function pdfBlob(title: string, lines: string[]): Blob {
+/** A one-page demo PDF, optionally with a scannable verification code. */
+export function pdfBlob(title: string, lines: string[], verificationUrl?: string): Blob {
   const esc = (s: string) => s.replace(/[^\x20-\x7e]/g, '?').replace(/([\\()])/g, '\\$1');
   let y = 770;
   let content = `BT /F2 20 Tf 56 ${y} Td (${esc(title)}) Tj ET\n`;
@@ -66,6 +63,21 @@ export function pdfBlob(title: string, lines: string[]): Blob {
     y -= 20;
   }
   content += `0.09 0.125 0.227 RG 2 w 56 ${y + 8} 480 0 re S\n`;
+  if (verificationUrl) {
+    const { modules } = createQr(verificationUrl, { errorCorrectionLevel: 'M' });
+    const size = 140;
+    const module = size / (modules.size + 8);
+    const bottom = y - size - 16;
+    const num = (value: number) => value.toFixed(5);
+    content += `1 g 56 ${bottom} ${size} ${size} re f\n0 g\n`;
+    for (let row = 0; row < modules.size; row++) {
+      for (let col = 0; col < modules.size; col++) {
+        if (!modules.get(row, col)) continue;
+        content += `${num(56 + (col + 4) * module)} ${num(bottom + (modules.size + 3 - row) * module)} ${num(module)} ${num(module)} re\n`;
+      }
+    }
+    content += 'f\n';
+  }
   const objs = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',

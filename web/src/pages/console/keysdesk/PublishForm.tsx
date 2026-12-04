@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { ApiError, api, fmtInr, newKey } from '../../../lib/api';
 import { fmtCount, fromIstInput } from '../../../lib/format';
 import { useApi, useQuery } from '../../../lib/hooks';
-import { Alert, Btn, Field, Panel } from '../../../ui/comp';
-import { Consequences, DataTable, ResultNote, useConfirmed } from '../kit';
-import { RuleLine } from '../deskkit/kit';
+import { Btn, Field, Panel } from '../../../ui/comp';
+import { Consequences, DataTable, useConfirmed } from '../kit';
+import { Callout, Note, Outcome } from '../review/calm';
 import { DROPPED, QN, SHIFTS, KIND_TEXT, entryText, kindOf } from './types';
 import type { KeyVersion, Objection, VersionDetail } from './types';
 
@@ -20,12 +20,10 @@ const keyOf = (s: { shift: number; q: number }): string => `${s.shift}:${s.q}`;
 interface Impact {
   filed: number;
   awaiting: number;
-  upheld: number;
-  rejected: number;
   more: boolean;
 }
 
-/** How many objections touch each staged question, from the objection list itself (up to 500 per question). */
+/** How many objections are filed on each staged question (and how many are still awaiting payment), counted from the objection list: up to 500 per question. */
 function useImpacts(path: (s: string) => string | null, staged: Staged[]) {
   const k = staged.map(keyOf).join('|');
   return useQuery<Record<string, Impact>>(
@@ -33,11 +31,12 @@ function useImpacts(path: (s: string) => string | null, staged: Staged[]) {
       const out: Record<string, Impact> = {};
       await Promise.all(
         staged.map(async (s) => {
-          const p = path(`/objections?shift=${s.shift}&q=${s.q}&limit=500`);
-          if (!p) return;
-          const r = await api<{ items: Objection[]; nextCursor: string | null }>(p, { signal });
-          const c = (st: string) => r.items.filter((o) => o.status === st).length;
-          out[keyOf(s)] = { filed: c('FILED'), awaiting: c('AWAITING_PAYMENT'), upheld: c('UPHELD'), rejected: c('REJECTED'), more: !!r.nextCursor };
+          const get = (status: string) => {
+            const p = path(`/objections?shift=${s.shift}&q=${s.q}&status=${status}&limit=500`);
+            return p ? api<{ items: Objection[]; nextCursor: string | null }>(p, { signal }) : Promise.resolve({ items: [] as Objection[], nextCursor: null });
+          };
+          const [filed, awaiting] = await Promise.all([get('FILED'), get('AWAITING_PAYMENT')]);
+          out[keyOf(s)] = { filed: filed.items.length, awaiting: awaiting.items.length, more: !!filed.nextCursor };
         }),
       );
       return out;
@@ -47,7 +46,7 @@ function useImpacts(path: (s: string) => string | null, staged: Staged[]) {
   );
 }
 
-export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s: string) => string | null; latest: KeyVersion | undefined; feePaise: number; onPublished: () => void }) {
+export function PublishForm({ path, latest, feePaise, filedTotal, onPublished }: { path: (s: string) => string | null; latest: KeyVersion | undefined; feePaise: number; filedTotal: number | undefined; onPublished: () => void }) {
   const detail = useApi<VersionDetail>(latest ? path(`/keys/versions/${latest.version}`) : null);
   const { run, busy } = useConfirmed();
   const [staged, setStaged] = useState<Staged[]>([]);
@@ -60,7 +59,8 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
   const [deadline, setDeadline] = useState('');
   const [force, setForce] = useState(false);
   const [done, setDone] = useState<null | { version: number; decided: number; upheld: number; rejected: number }>(null);
-  const [idem] = useState(() => newKey());
+  // one Idempotency-Key per exact request: a retry of the same publication is safe, a different one gets its own key
+  const idem = useRef<{ sig: string; key: string }>({ sig: '', key: '' });
   const impacts = useImpacts(path, staged);
 
   const q = Number(qText);
@@ -84,8 +84,10 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
   const totals = useMemo(() => {
     const d = impacts.data;
     if (!d) return null;
-    return staged.reduce((t, s) => ({ filed: t.filed + (d[keyOf(s)]?.filed ?? 0), awaiting: t.awaiting + (d[keyOf(s)]?.awaiting ?? 0), capped: t.capped || !!d[keyOf(s)]?.more }), { filed: 0, awaiting: 0, capped: false });
-  }, [impacts.data, staged]);
+    const t = staged.reduce((t, s) => ({ filed: t.filed + (d[keyOf(s)]?.filed ?? 0), awaiting: t.awaiting + (d[keyOf(s)]?.awaiting ?? 0), capped: t.capped || !!d[keyOf(s)]?.more }), { filed: 0, awaiting: 0, capped: false });
+    // the other filed objections are on questions this revision leaves alone, so deciding them against it does not uphold them
+    return { ...t, others: filedTotal !== undefined && !t.capped ? Math.max(0, filedTotal - t.filed) : null };
+  }, [impacts.data, staged, filedTotal]);
 
   const publish = async () => {
     if (!latest) return;
@@ -94,6 +96,9 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
     if (deadline && !dl) return setProblem('The objection deadline is not a valid date and time.');
     if (isFinal && !force) return setProblem(`Version ${latest.version} is final. Tick the box to publish a new version anyway.`);
     setProblem(null);
+    const changes = staged.map((s) => (s.mode === 'DROP' ? { shift: s.shift, q: s.q, drop: true } : { shift: s.shift, q: s.q, answers: after(s) }));
+    const sig = JSON.stringify([latest.version, reason.trim(), dl, isFinal, changes]);
+    if (idem.current.sig !== sig) idem.current = { sig, key: newKey() };
     const res = await run(
       {
         title: `Publish version ${nextVersion} for all shifts?`,
@@ -109,13 +114,14 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
               totals ? (
                 <>
                   {totals.capped ? 'At least ' : ''}
-                  <b>{fmtCount(totals.filed)}</b> filed objections touch these questions and are decided by this publication: upheld because the key entry changes. That triggers <b>{fmtCount(totals.filed)} × {fmtInr(feePaise)} = {fmtInr(totals.filed * feePaise)}</b> in refunds, each exactly once.
+                  <b>{fmtCount(totals.filed)}</b> filed objections are on these questions; this publication decides them and upholds them, because the key entry changes. That triggers <b>{fmtCount(totals.filed)} × {fmtInr(feePaise)} = {fmtInr(totals.filed * feePaise)}</b> in refunds, each exactly once.
+                  {totals.others ? ` The other ${fmtCount(totals.others)} filed objections are on questions that do not change; they are decided too and are not upheld.` : ''}
                 </>
               ) : (
                 'Filed objections are decided by this publication (upheld only where the key entry changes); each upheld one is refunded once.'
               ),
               'Every candidate’s marks are recomputed; each can see which questions moved them.',
-              isFinal ? `Version ${latest.version} stays on record as final. Results built on it become stale and a correction revision will be needed.` : 'Anything built on the previous version (a staged result revision) is withdrawn.',
+              isFinal ? `Version ${latest.version} stays on record as final. Results built on it become out of date and a correction revision will be needed.` : 'Anything built on the previous version (a staged result revision) is withdrawn.',
             ]}
           />
         ),
@@ -123,14 +129,14 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
       () =>
         api<{ version: number; decisions: { decided: number; upheld: number; rejected: number } | null }>(path('/keys/versions')!, {
           method: 'POST',
-          headers: { 'Idempotency-Key': idem },
+          headers: { 'Idempotency-Key': idem.current.key },
           body: {
             basedOn: latest.version,
             status: 'REVISED',
             reason: reason.trim(),
             ...(dl ? { objectionDeadline: dl } : {}),
             ...(isFinal ? { force: true } : {}),
-            changes: staged.map((s) => (s.mode === 'DROP' ? { shift: s.shift, q: s.q, drop: true } : { shift: s.shift, q: s.q, answers: after(s) })),
+            changes,
           },
         }),
       { errorPrefix: 'Not published' },
@@ -148,30 +154,26 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
   };
 
   if (!latest) {
-    return (
-      <Alert tone="info" title="There is no key to revise yet">
-        A revision is built on an existing version. The first, provisional key is published once for all shifts by an administrator.
-      </Alert>
-    );
+    return <Callout title="There is no key to revise yet">A revision is built on an existing version. The first, provisional key is published once for all shifts by an administrator.</Callout>;
   }
 
   return (
     <div className="dk-stackp">
-      <RuleLine icon="layers">
-        <b>All shifts are published together as one version.</b> This creates version {nextVersion} with the full key of every shift. Last year a revised key reached two shifts out of three; here that cannot happen: scoring re-scores every shift against a version, or none.
-      </RuleLine>
+      <Note>
+        <b>All shifts are published together as one version.</b> This creates version {nextVersion} with the full key of every shift. Scoring re-scores every shift against a version, or none, so a revised key can never reach only some of the shifts.
+      </Note>
 
       {done ? (
-        <ResultNote title={`Version ${done.version} is published for all shifts`} onClose={() => setDone(null)}>
+        <Outcome title={`Version ${done.version} is published for all shifts`} onClose={() => setDone(null)}>
           {done.decided
-            ? `${fmtCount(done.decided)} objections were decided: ${fmtCount(done.upheld)} upheld, ${fmtCount(done.rejected)} rejected. Refunds triggered: ${fmtCount(done.upheld)} × ${fmtInr(feePaise)} = ${fmtInr(done.upheld * feePaise)}, each exactly once. `
+            ? `${fmtCount(done.decided)} objections were decided: ${fmtCount(done.upheld)} upheld, ${fmtCount(done.rejected)} not upheld. Refunds triggered: ${fmtCount(done.upheld)} × ${fmtInr(feePaise)} = ${fmtInr(done.upheld * feePaise)}, each exactly once. `
             : 'No filed objection was waiting for a decision. '}
-          Scoring has started re-scoring every sheet against it; progress is in the strip above.
-        </ResultNote>
+          Scoring has started re-scoring every sheet against it; progress is shown at the top of this page.
+        </Outcome>
       ) : null}
 
       <div className="dk-two wide-left">
-        <Panel title={`Revise version ${latest.version}`} icon="edit" dense>
+        <Panel title={`Revise version ${latest.version}`} dense>
           <form
             className="form"
             onSubmit={(e) => {
@@ -223,16 +225,16 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
                 <p className="dk-sub">A dropped question gives every candidate +1, whatever they marked, including blank.</p>
               )}
             </fieldset>
-            {problem && !staged.length ? <Alert tone="bad">{problem}</Alert> : null}
+            {problem && !staged.length ? <Callout tone="bad">{problem}</Callout> : null}
             <div>
-              <Btn type="submit" icon="plus" variant="outline">
+              <Btn type="submit" variant="outline">
                 Add to this revision
               </Btn>
             </div>
           </form>
         </Panel>
 
-        <Panel title="This revision" icon="list" dense>
+        <Panel title="This revision" dense>
           {staged.length === 0 ? (
             <p className="dk-sub">No change yet. Add the questions whose key entry should change; a revision can touch several questions and several shifts.</p>
           ) : (
@@ -261,7 +263,7 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
                     const i = impacts.data?.[keyOf(s)];
                     if (!i) return impacts.error ? <span className="muted">unknown</span> : <span className="muted">…</span>;
                     return (
-                      <span title={`${i.filed} filed (decided by this version), ${i.awaiting} awaiting payment, ${i.upheld} already upheld, ${i.rejected} already rejected`}>
+                      <span title={`${i.filed} filed (decided by this version), ${i.awaiting} awaiting payment`}>
                         <b className="num">{fmtCount(i.filed)}</b> filed{i.more ? '+' : ''}
                       </span>
                     );
@@ -283,9 +285,14 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
                 <>
                   <p>
                     {totals.capped ? 'At least ' : ''}
-                    <b className="num">{fmtCount(totals.filed)}</b> filed objections would be decided by this version and <b>upheld</b>, because the key entry changes. Refunds triggered: <b className="num">{fmtCount(totals.filed)} × {fmtInr(feePaise)} = {fmtInr(totals.filed * feePaise)}</b>, each exactly once.
+                    <b className="num">{fmtCount(totals.filed)}</b> filed objections are on these questions. This version decides them and <b>upholds</b> them, because the key entry changes. Refunds triggered: <b className="num">{fmtCount(totals.filed)} × {fmtInr(feePaise)} = {fmtInr(totals.filed * feePaise)}</b>, each exactly once.
                   </p>
-                  {totals.awaiting ? <p className="dk-sub">{fmtCount(totals.awaiting)} more are awaiting payment; they are decided only once they are filed.</p> : null}
+                  {totals.others ? (
+                    <p className="dk-sub">
+                      The other {fmtCount(totals.others)} filed objections are on questions that do not change. They are decided too, and are <b>not upheld</b>.
+                    </p>
+                  ) : null}
+                  {totals.awaiting ? <p className="dk-sub">{fmtCount(totals.awaiting)} more are awaiting payment; this version does not decide them.</p> : null}
                 </>
               ) : (
                 <p className="dk-sub">Counting objections on these questions…</p>
@@ -296,7 +303,7 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
       </div>
 
       {staged.length ? (
-        <Panel title={`Publish version ${nextVersion}`} icon="send" dense>
+        <Panel title={`Publish version ${nextVersion}`} dense>
           <div className="form">
             <Field label="Reason for this revision" required hint="Kept with the version, shown to the results desk and to the departments. Say what the experts decided and why.">
               <textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={3} maxLength={500} placeholder="e.g. Expert review of 312 objections to Shift 2 Q41: option D is correct under the 1996 amendment." />
@@ -305,17 +312,17 @@ export function PublishForm({ path, latest, feePaise, onPublished }: { path: (s:
               <input type="datetime-local" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
             </Field>
             {isFinal ? (
-              <Alert tone="bad" title={`Version ${latest.version} is final`}>
-                Publishing a newer version needs an explicit “force”. The finalisation stays on record; results built on version {latest.version} become stale and a correction revision will be needed.
+              <Callout tone="bad" title={`Version ${latest.version} is final`}>
+                Publishing a newer version needs an explicit “force”. The finalisation stays on record; results built on version {latest.version} become out of date and a correction revision will be needed.
                 <label className="check" style={{ marginTop: 8 }}>
                   <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
                   <span>I understand, and want to publish version {nextVersion} anyway.</span>
                 </label>
-              </Alert>
+              </Callout>
             ) : null}
-            {problem ? <Alert tone="bad">{problem}</Alert> : null}
+            {problem ? <Callout tone="bad">{problem}</Callout> : null}
             <div className="row">
-              <Btn icon="send" busy={busy} onClick={() => void publish()}>
+              <Btn busy={busy} onClick={() => void publish()}>
                 Publish version {nextVersion} for all shifts
               </Btn>
               <span className="dk-sub">You will be asked to confirm what it does.</span>

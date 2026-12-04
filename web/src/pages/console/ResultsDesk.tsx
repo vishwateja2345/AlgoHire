@@ -1,135 +1,170 @@
-import type { FormEvent } from 'react';
-import { api, newKey } from '../../lib/api';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useApi, useDocTitle } from '../../lib/hooks';
 import { useExam, useExamPath } from '../../lib/exam';
-import { fmtCount, fmtStamp, fromIstInput } from '../../lib/format';
-import { useAction, useApi, useDocTitle } from '../../lib/hooks';
-import { Alert, Btn, ErrorNote, Spinner } from '../../ui/comp';
-import { useAsk } from '../../ui/dialog';
+import { Tabs } from '../../ui/comp';
 import { ConsoleHead } from '../../ui/shell';
+import { ExamGate, useCan } from './kit';
+import { PanelBoundary, noteExamNow, useExamClockSync, useTabParam } from './deskkit/kit';
+import { Callout as Alert } from './review/calm';
+import { ClockStrip } from './resultsdesk/Clock';
+import { ChangesPanel, useSelectionDelta } from './resultsdesk/Changes';
+import { DepartmentsPanel } from './resultsdesk/Departments';
+import { Explorer } from './resultsdesk/Explorer';
+import { NormRunsPanel } from './resultsdesk/NormRuns';
+import { PublishGate } from './resultsdesk/Preflight';
+import type { ScanBrief } from './resultsdesk/Preflight';
+import { RebuildPanel } from './resultsdesk/Rebuild';
+import { LedgerPanel, ManifestPanel } from './resultsdesk/Revisions';
+import { ScoringRunsPanel } from './resultsdesk/ScoringRuns';
+import { SpecsPanel } from './resultsdesk/Specs';
+import { StagePanel } from './resultsdesk/Stage';
+import { runNumbers } from './resultsdesk/types';
+import type { Manifest, NormRunList, Pipeline, ScoringRuns, ScoringSummary, SpecList } from './resultsdesk/types';
+import './resultsdesk/resultsdesk.css';
 
-interface NormRun {
-  normRunId: string;
-  keyVersion: number;
-  specVersion: number;
-  final: boolean;
-  state: string;
+type TabId = 'publication' | 'scoring' | 'revisions' | 'merit';
+const TABS = ['publication', 'scoring', 'revisions', 'merit'] as const;
+type DetailTab = 'manifest' | 'changes' | 'departments';
+
+/** One revision in full: its manifest, what it changed against the one before, and which departments were told. */
+function RevisionDetail({ path, r, all, numbers, onChanged }: { path: (s: string) => string | null; r: Manifest; all: Manifest[]; numbers: Map<string, number>; onChanged: () => void }) {
+  const [tab, setTab] = useState<DetailTab>('manifest');
+  const sel = useSelectionDelta(path, r);
+  const showChanges = !!r.previousRevision;
+  const tabs = [
+    { id: 'manifest' as const, label: 'Manifest' },
+    ...(showChanges ? [{ id: 'changes' as const, label: 'What changed' }] : []),
+    { id: 'departments' as const, label: 'Departments notified' },
+  ];
+  const active = tabs.some((t) => t.id === tab) ? tab : 'manifest';
+  return (
+    <div className="rd-detail">
+      <Tabs<DetailTab> label={`Revision ${r.revision}`} value={active} onChange={setTab} tabs={tabs} />
+      <div style={{ marginTop: 12 }}>
+        {active === 'manifest' ? (
+          <PanelBoundary what="Manifest">
+            <ManifestPanel path={path} r={r} all={all} numbers={numbers} onChanged={onChanged} />
+          </PanelBoundary>
+        ) : active === 'changes' ? (
+          <PanelBoundary what="What changed">
+            <ChangesPanel path={path} r={r} delta={sel.delta} deltaError={sel.error} deltaLoading={sel.loading} />
+          </PanelBoundary>
+        ) : (
+          <PanelBoundary what="Departments notified">
+            <DepartmentsPanel path={path} r={r} delta={sel.delta} />
+          </PanelBoundary>
+        )}
+      </div>
+    </div>
+  );
 }
-
-interface Revision {
-  revision: number;
-  status: string;
-  publishAt: string;
-  reason: string | null;
-  lookupReady: boolean;
-  count: number;
-}
-
-const revisionStatus: Record<string, string> = {
-  STAGING: 'Staging', STAGED: 'Scheduled', PUBLISHED: 'Published', SUPERSEDED: 'Replaced', WITHDRAWN: 'Withdrawn',
-};
 
 export default function ResultsDesk() {
   useDocTitle('Results desk');
-  const { exam, loading } = useExam();
+  const { examId, exam } = useExam();
   const ex = useExamPath();
-  const confirm = useAsk();
-  const runs = useApi<{ runs: NormRun[] }>(ex('/scoring/normalisation/runs'), { pollMs: 5000 });
-  const results = useApi<{ liveRevision: number | null; revisions: Revision[] }>(ex('/results/revisions'), { pollMs: 5000 });
-  const finalRuns = runs.data?.runs.filter((run) => run.final && run.state === 'DONE') ?? [];
-  const revisions = results.data?.revisions ?? [];
-  const correction = revisions.length > 0;
+  useExamClockSync(examId);
+  const officer = useCan('results_officer');
+  const [tab, setTab] = useTabParam<TabId>(TABS, 'publication');
+  const [pick, setPick] = useState<number | null>(null);
 
-  const normalise = useAction(async () => {
-    const path = ex('/scoring/normalisation/runs');
-    if (!path) return;
-    await api(path, { body: { final: true } });
-    await runs.reload();
-  });
-  const stage = useAction(async (normRunId: string, localDate: string, reason: string) => {
-    const path = ex('/results/revisions');
-    const publishAt = fromIstInput(localDate);
-    if (!path || !publishAt) throw new Error('Enter a valid publication date and time.');
-    const approved = await confirm({
-      title: correction ? 'Schedule a corrected revision?' : 'Schedule publication?',
-      body: `The Board will publish this revision on ${fmtStamp(publishAt)} if staging succeeds.`,
-      confirmLabel: 'Schedule revision',
-    });
-    if (!approved.ok) return;
-    await api(path, {
-      body: { normRunId, publishAt, ...(reason ? { reason } : {}) },
-      headers: { 'Idempotency-Key': newKey() },
-    });
-    await results.reload();
-  });
+  const pipeline = useApi<Pipeline>(ex('/results/pipeline'), { pollMs: (d) => (d?.revisions.some((r) => r.status === 'STAGING' || r.status === 'STAGED') ? 2500 : 6000) });
+  const scoring = useApi<ScoringSummary>(ex('/scoring/summary'), { pollMs: (d) => (d?.rescoreRuns.some((r) => r.state === 'RUNNING') ? 3000 : 10_000), enabled: officer });
+  const scan = useApi<ScanBrief>(ex('/scanning/summary'), { pollMs: 10_000 });
+  const runs = useApi<ScoringRuns>(ex('/scoring/runs'), { pollMs: (d) => (d?.runs.some((r) => r.state === 'RUNNING') ? 3000 : 12_000), enabled: officer && tab === 'scoring' });
+  const specs = useApi<SpecList>(ex('/scoring/normalisation/specs'), { enabled: officer });
+  const norms = useApi<NormRunList>(ex('/scoring/normalisation/runs'), { pollMs: (d) => (d?.runs.some((r) => r.state === 'RUNNING') ? 2500 : 12_000), enabled: officer });
 
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    void stage.run(String(form.get('run')), String(form.get('publication')), String(form.get('reason')).trim());
-  }
+  const p = pipeline.data;
+  useEffect(() => {
+    if (p?.now) noteExamNow(p.now);
+  }, [p?.now]);
+
+  const manifests = useMemo(() => p?.revisions ?? [], [p]);
+  const numbers = useMemo(() => runNumbers(norms.data?.runs), [norms.data]);
+  const inFlight = [...manifests].reverse().find((r) => r.status === 'STAGING' || r.status === 'STAGED');
+  const live = manifests.find((r) => r.status === 'PUBLISHED');
+  const selected = manifests.find((r) => r.revision === pick) ?? inFlight ?? live ?? manifests[manifests.length - 1];
+
+  const openRevision = useCallback(
+    (n: number) => {
+      setPick(n);
+      setTab('revisions');
+    },
+    [setTab],
+  );
+  const refresh = useCallback(() => {
+    void pipeline.reload();
+    void scoring.reload();
+    void norms.reload();
+  }, [pipeline, scoring, norms]);
+  const gotoScoring = useCallback(() => setTab('scoring'), [setTab]);
 
   return (
-    <div className="stack">
-      <ConsoleHead title="Results desk" lede={exam?.name} />
-      {loading ? <Spinner label="Loading examinations" /> : null}
-      {!exam && !loading ? <Alert>Select an examination to manage its results.</Alert> : null}
-      {exam ? (
-        <>
-          <section className="card">
-            <div className="card-body stack">
-              <h2 style={{ margin: 0 }}>Final normalisation</h2>
-              <p style={{ margin: 0 }}>The final key must cover every shift. Resolve missing sheets, attendance flags and review items before starting.</p>
-              {runs.error ? <ErrorNote error={runs.error} onRetry={() => void runs.reload()} title="We could not load normalisation runs" /> : null}
-              {runs.data?.runs.some((run) => run.final && !['DONE', 'FAILED'].includes(run.state)) ? <Alert>Final normalisation is in progress.</Alert> : null}
-              {normalise.error ? <ErrorNote error={normalise.error} title="Final normalisation could not start" /> : null}
-              <div><Btn busy={normalise.busy} onClick={() => void normalise.run()}>Start final normalisation</Btn></div>
-            </div>
-          </section>
+    <div className="rd-desk">
+      <ConsoleHead title="Results desk" lede={`Prepare the marks, stage a numbered revision, publish it at the announced minute, and correct it in the open when it has to change.${exam ? ` ${exam.name}.` : ''}`} />
+      <ExamGate>
+        <PanelBoundary what="Clock">
+          <ClockStrip pipeline={p} onOpenRevision={openRevision} />
+        </PanelBoundary>
 
-          <form className="card" onSubmit={submit}>
-            <div className="card-body stack">
-              <h2 style={{ margin: 0 }}>{correction ? 'Schedule a corrected revision' : 'Schedule publication'}</h2>
-              {finalRuns.length ? (
-                <>
-                  <div className="field">
-                    <label htmlFor="publication-run">Final normalisation run</label>
-                    <select name="run" id="publication-run" required>
-                      {finalRuns.map((run) => <option key={run.normRunId} value={run.normRunId}>Key {run.keyVersion}, specification {run.specVersion} · {run.normRunId.slice(0, 8)}</option>)}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label htmlFor="publication-time">Publication date and time (IST)</label>
-                    <input id="publication-time" type="datetime-local" name="publication" step={60} required />
-                  </div>
-                  <div className="field">
-                    <label htmlFor="publication-reason">{correction ? 'Reason for the correction' : 'Publication note (optional)'}</label>
-                    <textarea id="publication-reason" name="reason" required={correction} maxLength={2000} />
-                  </div>
-                  {stage.error ? <ErrorNote error={stage.error} title="We could not schedule publication" /> : null}
-                  <div><Btn type="submit" busy={stage.busy}>Review schedule</Btn></div>
-                </>
-              ) : <p style={{ margin: 0 }}>Complete final normalisation before scheduling publication.</p>}
-            </div>
-          </form>
+        <Tabs<TabId>
+          label="Results desk"
+          value={tab}
+          onChange={setTab}
+          tabs={[
+            { id: 'publication', label: 'Publication' },
+            { id: 'scoring', label: 'Scoring and normalisation' },
+            { id: 'revisions', label: 'Revisions' },
+            { id: 'merit', label: 'Merit list' },
+          ]}
+        />
 
-          <section className="card">
-            <div className="card-body stack">
-              <h2 style={{ margin: 0 }}>Publication history</h2>
-              {results.error ? <ErrorNote error={results.error} onRetry={() => void results.reload()} title="We could not load publication history" /> : null}
-              {results.loading ? <Spinner label="Loading publication history" /> : null}
-              {results.data && !revisions.length ? <p style={{ margin: 0 }}>No revisions have been scheduled.</p> : null}
-              {revisions.map((revision) => (
-                <article key={revision.revision} style={{ overflowWrap: 'anywhere' }}>
-                  <h3 style={{ marginBlock: '0 4px' }}>Revision {revision.revision} · {revisionStatus[revision.status] ?? 'Status unavailable'}</h3>
-                  <time className="muted" dateTime={revision.publishAt}>{fmtStamp(revision.publishAt)}</time>
-                  {revision.lookupReady ? <p style={{ margin: 0 }}>{fmtCount(revision.count)} results available to the lookup service.</p> : null}
-                  {revision.reason ? <p style={{ margin: 0 }}>{revision.reason}</p> : null}
-                </article>
-              ))}
-            </div>
-          </section>
-        </>
-      ) : null}
+        <div className="rd-tab">
+          {tab === 'publication' ? (
+            <>
+              <PanelBoundary what="Publication gate">
+                <PublishGate pipeline={p} error={pipeline.error} onRetry={() => void pipeline.reload()} scoring={scoring.data} scan={scan.data} goto={gotoScoring} />
+              </PanelBoundary>
+              <PanelBoundary what="Stage a revision">
+                {officer ? (
+                  <StagePanel path={ex} pipeline={p} numbers={numbers} onStaged={refresh} />
+                ) : (
+                  <Alert tone="info" title="Staging is for the results officer">
+                    You can read the gate and every revision here. Only the results officer (or an administrator) stages and withdraws revisions.
+                  </Alert>
+                )}
+              </PanelBoundary>
+            </>
+          ) : tab === 'scoring' ? (
+            <>
+              <PanelBoundary what="Scoring">
+                <ScoringRunsPanel path={ex} runs={runs} summary={scoring} />
+              </PanelBoundary>
+              <PanelBoundary what="Normalisation specification">
+                <SpecsPanel path={ex} specs={specs} />
+              </PanelBoundary>
+              <PanelBoundary what="Normalisation runs">
+                <NormRunsPanel path={ex} runs={norms} specs={specs} summary={scoring} latestSpec={specs.data?.latestVersion ?? null} numbers={numbers} onStarted={refresh} />
+              </PanelBoundary>
+            </>
+          ) : tab === 'revisions' ? (
+            <>
+              <PanelBoundary what="Revisions">
+                <LedgerPanel rows={p ? manifests : undefined} error={pipeline.error} onRetry={() => void pipeline.reload()} selected={selected?.revision ?? null} onSelect={setPick} />
+              </PanelBoundary>
+              {selected ? <RevisionDetail key={selected.revision} path={ex} r={selected} all={manifests} numbers={numbers} onChanged={refresh} /> : null}
+              <PanelBoundary what="Recovery tool">
+                <RebuildPanel path={ex} manifests={manifests} onChanged={refresh} />
+              </PanelBoundary>
+            </>
+          ) : (
+            <PanelBoundary what="Merit list">
+              <Explorer path={ex} manifests={manifests} gotoRevisions={() => setTab('revisions')} />
+            </PanelBoundary>
+          )}
+        </div>
+      </ExamGate>
     </div>
   );
 }

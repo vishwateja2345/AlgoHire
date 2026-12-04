@@ -128,6 +128,7 @@ function Masthead() {
             <div className="k">Current examination</div>
             {exams.length > 1 ? (
               <select value={exam?.id ?? ''} onChange={(e) => setExamId(e.target.value)} aria-label="Choose examination">
+                {!exam && <option value="" disabled>Select an examination</option>}
                 {exams.map((e) => (
                   <option key={e.id} value={e.id}>
                     {e.shortName || e.name}
@@ -174,7 +175,7 @@ const GROUPS: NavGroup[] = [
     label: 'About',
     items: [
       { to: '/about', label: 'About the portal', hint: 'How an examination runs, start to finish', icon: 'landmark' },
-      { to: '/about#safeguards', label: 'How results are protected', hint: 'Sealed publication, versioned keys, audit trail', icon: 'shield-check' },
+      { to: '/about#safeguards', label: 'How results are protected', hint: 'Publication checks, answer keys and audit history', icon: 'shield-check' },
       { to: '/about#accessibility', label: 'Accessibility', hint: 'Scribe, ground floor, text size, contrast', icon: 'user-check' },
     ],
   },
@@ -199,7 +200,7 @@ function PrimaryNav() {
   useEffect(() => {
     clearGroups();
     setMenu(false);
-  }, [clearGroups, loc.pathname, loc.search]);
+  }, [clearGroups, loc.key]);
   useEffect(() => {
     const compact = window.matchMedia('(max-width: 980px)');
     const reset = () => {
@@ -295,7 +296,7 @@ function PrimaryNav() {
           ) : (
             <>
               <Link className="ghost" to="/login">
-                <Icon name="log-in" size={16} /> Login
+                <Icon name="log-in" size={16} /> Sign in
               </Link>
               <Link className="cta" to="/register">
                 Register
@@ -503,14 +504,13 @@ export function ConsoleShell() {
   const nav = useNavigate();
   const [desksOpen, setDesksOpen] = useState(false);
   const desks = desksFor(session?.role);
-  const dark = loc.pathname === '/console';
   useEffect(() => setDesksOpen(false), [loc.pathname]);
   const signOut = useCallback(() => {
     logout();
     nav('/login?as=staff');
   }, [logout, nav]);
   return (
-    <div className="cshell" data-theme={dark ? 'noc' : undefined}>
+    <div className="cshell">
       <header className="ctop">
         <Link to="/console" className="brand">
           <Emblem size={36} variant="light" />
@@ -522,6 +522,7 @@ export function ConsoleShell() {
         <span className="sp" />
         {exams.length ? (
           <select value={exam?.id ?? ''} onChange={(e) => setExamId(e.target.value)} aria-label="Examination">
+            {!exam && <option value="" disabled>Select an examination</option>}
             {exams.map((e) => (
               <option key={e.id} value={e.id}>
                 {e.shortName || e.name}

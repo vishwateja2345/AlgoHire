@@ -48,6 +48,9 @@
   --bg-strip: #e7ecf4;
   --paper: #ffffff;
   --paper-warm: #fdfbf5;
+  --heading: var(--navy-900);
+  --link: var(--navy-600);
+  --link-hover: var(--navy-800);
 
   --font-sans: 'Noto Sans Variable', 'Noto Sans', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
   --font-serif: 'Noto Serif Variable', 'Noto Serif', Georgia, 'Times New Roman', serif;
@@ -102,6 +105,9 @@
   --red-600: #ff8d8d;
   --amber-100: #1a1500;
   --amber-800: #ffe14d;
+  --heading: var(--ink);
+  --link: var(--sun-500);
+  --link-hover: var(--ink);
   --shadow-1: none;
   --shadow-2: none;
   --shadow-3: none;
@@ -152,12 +158,12 @@ svg {
   max-width: 100%;
 }
 a {
-  color: var(--navy-600);
+  color: var(--link);
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
 a:hover {
-  color: var(--navy-800);
+  color: var(--link-hover);
 }
 h1,
 h2,
@@ -165,7 +171,7 @@ h3,
 h4,
 h5 {
   font-family: var(--font-sans);
-  color: var(--navy-900);
+  color: var(--heading);
   margin: 0 0 0.5em;
   line-height: 1.22;
   font-weight: 700;

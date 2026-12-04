@@ -5,11 +5,12 @@ import { useExamPath } from '../../lib/exam';
 import { asArray, num } from '../../lib/extract';
 import { fmtCount } from '../../lib/format';
 import { useApi, useDebounced, useDocTitle } from '../../lib/hooks';
+import { eventLabel, serviceLabel, statusLabel } from '../../lib/labels';
 import { Alert, Btn, Empty, Field, KV, Panel, Tabs, Timeline } from '../../ui/comp';
 import type { TimelineItem } from '../../ui/comp';
 import { ConsoleHead } from '../../ui/shell';
-import { ExamGate, AuditDrawer, Age, Consequences, DataTable, FilterBar, FilterField, KpiRow, PanelError, QPanel, ResultNote, ShortId, StatusTag, TableLegend, When, errorInfo, fmtLong, rupees, rupeesShort, useConfirmed, useCursorList } from './kit';
-import type { Col, KpiItem } from './kit';
+import { ExamGate, AuditDrawer, Age, Consequences, CopyRef, DataTable, FilterBar, FilterField, PanelBoundary, PanelError, QPanel, ResultNote, StatusTag, TableLegend, When, errorInfo, fmtLong, plainText, rupees, useConfirmed, useCursorList } from './kit';
+import type { Col } from './kit';
 import './finance.css';
 
 /* ------------------------------------------------------------------ what the payments service says (services/payments/queries.ts) */
@@ -110,6 +111,10 @@ const PURPOSE: Record<string, string> = { EXAM_FEE: 'Exam fee', OBJECTION_FEE: '
 const REASON: Record<string, string> = { DUPLICATE_CHARGE: 'Duplicate charge', OBJECTION_UPHELD: 'Objection upheld' };
 const reasonText = (r: string | null | undefined): string => (r ? (REASON[r] ?? r.replace(/_/g, ' ').toLowerCase()) : '—');
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** waiver categories are written the way the application form names them */
+const humanCategory = (c: string): string => ({ BPL: 'Below poverty line', PWD: 'Person with disability', EX_SERVICEMAN: 'Ex-serviceman' } as Record<string, string>)[c] ?? c.replace(/_/g, ' ').toLowerCase().replace(/^./, (x) => x.toUpperCase());
+/** who published a policy version: the exam set-up, or the finance desk */
+const policySource = (s: string | null): string => (!s ? '—' : s.startsWith('finance:') ? 'The finance desk' : eventLabel(s));
 
 /** sum the `count` of ledger groups that match */
 const countOf = (s: PaySummary, f: (k: PaySummary['ledger']['byKind'][number]) => boolean): number => s.ledger.byKind.filter(f).reduce((n, k) => n + k.count, 0);
@@ -121,6 +126,7 @@ function FinanceDesk() {
   const { run: confirm, busy: confirming } = useConfirmed();
   const [tab, setTab] = useState<Tab>('ledger');
   const [intentId, setIntentId] = useState<string | null>(null);
+  const [candidate, setCandidate] = useState('');
   const [note, setNote] = useState<{ tone: 'ok' | 'warn' | 'info'; title: string; text: ReactNode; traceId?: string } | null>(null);
 
   const summaryQ = useApi<PaySummary>(ex('/payments/summary'), { pollMs: 15_000 });
@@ -131,28 +137,28 @@ function FinanceDesk() {
   const reconcile = () =>
     confirm(
       {
-        title: 'Reconcile with the gateway now?',
-        confirmLabel: 'Reconcile now',
+        title: 'Check with the payment gateway now?',
+        confirmLabel: 'Check now',
         body: (
           <Consequences
             lead="This asks the payment gateway about everything that is waiting, without waiting for the usual 20-second delay."
             items={[
-              'Every payment still waiting for the gateway, every success callback not yet accounted for and every pending refund is queued for checking.',
-              'Nothing is captured on a callback alone: money is recorded only where the gateway’s own status query confirms it.',
-              'It is safe to repeat. The sweep also runs by itself every few seconds.',
+              'Every payment still waiting for the gateway, every confirmation message not yet accounted for and every pending refund is queued for checking.',
+              'Nothing is recorded as paid on a confirmation message alone: money is recorded only where the gateway’s own status check confirms it.',
+              'It is safe to repeat. The same check also runs by itself every few seconds.',
             ]}
           />
         ),
       },
       async () => apiFull<{ examId: string; verify: number; callbacks: number; refunds: number }>(ex('/payments/reconcile') ?? '', { method: 'POST', body: {} }),
-      { errorPrefix: 'Reconcile failed' },
+      { errorPrefix: 'The check failed' },
     ).then((r) => {
       if (!r.ok) return;
       const d = r.value.data;
       setNote({
         tone: 'ok',
-        title: 'Reconcile queued',
-        text: `${fmtCount(num(d.verify) ?? 0)} payments, ${fmtCount(num(d.callbacks) ?? 0)} unresolved callbacks and ${fmtCount(num(d.refunds) ?? 0)} pending refunds were queued for checking. The figures below update as the gateway answers.`,
+        title: 'Check started',
+        text: `${fmtCount(num(d.verify) ?? 0)} payments, ${fmtCount(num(d.callbacks) ?? 0)} unresolved confirmations and ${fmtCount(num(d.refunds) ?? 0)} pending refunds were queued for checking. The figures below update as the gateway answers.`,
         traceId: r.value.traceId,
       });
       window.setTimeout(() => {
@@ -161,16 +167,20 @@ function FinanceDesk() {
       }, 2500);
     });
 
-  const kpis: KpiItem[] = s ? kpisOf(s) : [];
+  const showCandidate = (candidateId: string) => {
+    setCandidate(candidateId);
+    setIntentId(null);
+    setTab('ledger');
+  };
 
   return (
     <div className="kit-page fin-page stack">
       <ConsoleHead
         title="Finance desk"
-        lede="Every payment is confirmed by the gateway’s own status query, never by a callback alone. The ledger is append-only: a charge, a refund or a waiver is one line that is never edited."
+        lede="A payment counts only when the gateway’s own status check confirms it. The ledger only grows: no line is ever edited."
         actions={
-          <Btn icon="refresh" busy={confirming} onClick={() => void reconcile()}>
-            Reconcile now…
+          <Btn busy={confirming} onClick={() => void reconcile()}>
+            Check with the gateway…
           </Btn>
         }
       />
@@ -179,8 +189,12 @@ function FinanceDesk() {
           {note.text}
         </ResultNote>
       ) : null}
-      {summaryQ.error && !s ? <PanelError error={summaryQ.error} onRetry={() => void summaryQ.reload()} service="Payments" /> : <KpiRow items={kpis} loading={!s} />}
-      {s ? <Integrity s={s} /> : null}
+      {summaryQ.error && !s ? <PanelError error={summaryQ.error} onRetry={() => void summaryQ.reload()} service={serviceLabel('payments')} /> : null}
+      {s ? (
+        <PanelBoundary what="Ledger cross-checks">
+          <Integrity s={s} />
+        </PanelBoundary>
+      ) : null}
 
       <Tabs<Tab>
         label="Finance sections"
@@ -188,47 +202,36 @@ function FinanceDesk() {
         onChange={setTab}
         tabs={[
           { id: 'ledger', label: 'Ledger' },
-          { id: 'disputes', label: 'Disputes', count: disputes?.length },
+          { id: 'disputes', label: disputes?.length ? `Disputes (${disputes.length})` : 'Disputes' },
           { id: 'refunds', label: 'Refunds' },
           { id: 'policy', label: 'Fee policy' },
           { id: 'payment', label: 'Find a payment' },
         ]}
       />
-      {tab === 'ledger' ? <LedgerTab onOpen={setIntentId} /> : null}
-      {tab === 'disputes' ? (
-        <DisputesTab
-          q={disputesQ}
-          disputes={disputes}
-          onResolved={() => {
-            void disputesQ.reload();
-            void summaryQ.reload();
-          }}
-          onOpen={setIntentId}
-        />
-      ) : null}
-      {tab === 'refunds' ? <RefundsTab onOpen={setIntentId} /> : null}
-      {tab === 'policy' ? <PolicyTab onPublished={() => void summaryQ.reload()} /> : null}
-      {tab === 'payment' ? <FindPayment onOpen={setIntentId} /> : null}
+      <PanelBoundary what={TAB_NAME[tab]}>
+        {tab === 'ledger' ? <LedgerTab onOpen={setIntentId} candidate={candidate} onClearCandidate={() => setCandidate('')} /> : null}
+        {tab === 'disputes' ? (
+          <DisputesTab
+            q={disputesQ}
+            disputes={disputes}
+            onResolved={() => {
+              void disputesQ.reload();
+              void summaryQ.reload();
+            }}
+            onOpen={setIntentId}
+          />
+        ) : null}
+        {tab === 'refunds' ? <RefundsTab onOpen={setIntentId} /> : null}
+        {tab === 'policy' ? <PolicyTab onPublished={() => void summaryQ.reload()} /> : null}
+        {tab === 'payment' ? <FindPayment onOpen={setIntentId} /> : null}
+      </PanelBoundary>
 
-      <IntentDrawer id={intentId} onClose={() => setIntentId(null)} />
+      <IntentDrawer id={intentId} onClose={() => setIntentId(null)} onShowCandidate={showCandidate} />
     </div>
   );
 }
 
-function kpisOf(s: PaySummary): KpiItem[] {
-  const waivers = s.ledger.examFee.waivers;
-  const byCat = s.ledger.byKind.filter((k) => k.kind === 'WAIVER' && k.reason).map((k) => `${k.reason} ${fmtCount(k.count)}`);
-  const refundCount = (s.refunds.byStatus.PROCESSED?.count ?? 0) + (s.refunds.byStatus.PENDING?.count ?? 0);
-  const refundPending = s.refunds.byStatus.PENDING?.count ?? 0;
-  const pending = ['EXAM_FEE', 'OBJECTION_FEE'].reduce((n, p) => n + intentsOf(s, p, 'PENDING') + intentsOf(s, p, 'CREATED'), 0);
-  return [
-    { key: 'col', label: 'Collected', value: rupeesShort(s.ledger.chargedPaise), title: rupees(s.ledger.chargedPaise), sub: `${rupees(s.ledger.chargedPaise)} charged; ${rupees(s.ledger.netPaise)} after refunds` },
-    { key: 'wai', label: 'Waived', value: fmtCount(waivers), sub: byCat.length ? byCat.join(' · ') : 'no money moved' },
-    { key: 'ref', label: 'Refunded', value: rupeesShort(s.ledger.refundedPaise), title: rupees(s.ledger.refundedPaise), sub: `${fmtCount(refundCount)} refunds${refundPending ? `, ${fmtCount(refundPending)} pending` : ''}` },
-    { key: 'dis', label: 'Disputes', value: fmtCount(s.disputes.open), tone: s.disputes.open > 0 ? 'bad' : 'ok', sub: s.disputes.open > 0 ? 'callback and gateway disagree' : 'none open' },
-    { key: 'pen', label: 'Pending', value: fmtCount(pending), tone: pending > 0 ? 'sun' : 'ok', sub: 'waiting for the gateway; never failed on a timeout' },
-  ];
-}
+const TAB_NAME: Record<Tab, string> = { ledger: 'The ledger', disputes: 'Disputes', refunds: 'Refunds', policy: 'The fee policy', payment: 'Payment details' };
 
 /* ================================================================== exactly one charge, exactly one refund */
 
@@ -245,6 +248,8 @@ function Integrity({ s }: { s: PaySummary }) {
   const objCharges = countOf(s, (k) => k.purpose === 'OBJECTION_FEE' && k.kind === 'CHARGE');
   const objCaptured = intentsOf(s, 'OBJECTION_FEE', 'CAPTURED');
   const moneyOk = s.ledger.chargedPaise - s.ledger.refundedPaise === s.ledger.netPaise;
+  const waiverByCat = s.ledger.byKind.filter((k) => k.kind === 'WAIVER' && k.reason).map((k) => `${humanCategory(k.reason!)} ${fmtCount(k.count)}`);
+  const pending = ['EXAM_FEE', 'OBJECTION_FEE'].reduce((n, p) => n + intentsOf(s, p, 'PENDING') + intentsOf(s, p, 'CREATED'), 0);
 
   interface Row {
     key: string;
@@ -254,15 +259,16 @@ function Integrity({ s }: { s: PaySummary }) {
     ok: boolean;
     note?: string;
   }
+  const many = (n: number, one: string): string => `${one}${n === 1 ? '' : 's'}`;
   const rows: Row[] = [
-    { key: 'one', what: 'One charge per paying candidate', left: <><b>{fmtCount(charges - dup)}</b> charge lines, net of duplicates</>, right: <><b>{fmtCount(captured)}</b> payments captured</>, ok: charges - dup === captured },
-    { key: 'dup', what: 'Every duplicate refunded exactly once', left: <><b>{fmtCount(dup)}</b> duplicate captures</>, right: <><b>{fmtCount(dupRefunds)}</b> duplicate-charge refund lines</>, ok: dup === dupRefunds },
-    { key: 'ref', what: 'Every refund request has one ledger line', left: <><b>{fmtCount(processed)}</b> refunds processed</>, right: <><b>{fmtCount(refundLines)}</b> refund lines in the ledger</>, ok: processed === refundLines, note: pendingRefunds ? `${fmtCount(pendingRefunds)} more are pending at the gateway and appear in the ledger when they are processed.` : undefined },
-    { key: 'wai', what: 'Waivers match their payments', left: <><b>{fmtCount(waived)}</b> payments waived</>, right: <><b>{fmtCount(waiverLines)}</b> waiver lines</>, ok: waived === waiverLines },
-    ...(objCharges || objCaptured ? [{ key: 'obj', what: 'Objection fees match their payments', left: <><b>{fmtCount(objCaptured)}</b> objection payments captured</>, right: <><b>{fmtCount(objCharges)}</b> objection charge lines</>, ok: objCaptured === objCharges } as Row] : []),
+    { key: 'one', what: 'One charge per paying candidate', left: <><b>{fmtCount(charges - dup)}</b> {many(charges - dup, 'charge line')}, net of duplicates</>, right: <><b>{fmtCount(captured)}</b> {many(captured, 'payment')} received</>, ok: charges - dup === captured },
+    { key: 'dup', what: 'Every duplicate refunded exactly once', left: <><b>{fmtCount(dup)}</b> duplicate {many(dup, 'payment')}</>, right: <><b>{fmtCount(dupRefunds)}</b> {many(dupRefunds, 'refund line')} for them</>, ok: dup === dupRefunds },
+    { key: 'ref', what: 'Every refund has one ledger line', left: <><b>{fmtCount(processed)}</b> {many(processed, 'refund')} processed</>, right: <><b>{fmtCount(refundLines)}</b> {many(refundLines, 'refund line')} in the ledger</>, ok: processed === refundLines, note: pendingRefunds ? `${fmtCount(pendingRefunds)} more are waiting for the gateway and appear in the ledger when they are processed.` : undefined },
+    { key: 'wai', what: 'Waivers match their payments', left: <><b>{fmtCount(waived)}</b> {many(waived, 'payment')} waived</>, right: <><b>{fmtCount(waiverLines)}</b> {many(waiverLines, 'waiver line')}</>, ok: waived === waiverLines, note: waiverByCat.length ? `By category: ${waiverByCat.join(', ')}. No money moves for a waiver.` : undefined },
+    ...(objCharges || objCaptured ? [{ key: 'obj', what: 'Objection fees match their payments', left: <><b>{fmtCount(objCaptured)}</b> objection {many(objCaptured, 'payment')} received</>, right: <><b>{fmtCount(objCharges)}</b> objection {many(objCharges, 'charge line')}</>, ok: objCaptured === objCharges } as Row] : []),
   ];
   return (
-    <Panel title="Exactly one charge, exactly one refund" icon="shield-check" dense>
+    <Panel title="Exactly one charge, exactly one refund" dense>
       <div className="fin-integ" role="table" aria-label="Ledger cross-checks">
         {rows.map((r) => (
           <div key={r.key} className="row3" role="row">
@@ -277,7 +283,7 @@ function Integrity({ s }: { s: PaySummary }) {
               <span>{r.right}</span>
             </div>
             <div className="tag" role="cell">
-              <StatusTag status={r.ok ? 'Match' : 'Differs'} tone={r.ok ? 'ok' : r.note ? 'warn' : 'bad'} />
+              <StatusTag status={r.ok ? 'Matches' : 'Differs'} tone={r.ok ? 'info' : 'bad'} />
             </div>
             {r.note ? <div className="note">{r.note}</div> : null}
           </div>
@@ -300,12 +306,13 @@ function Integrity({ s }: { s: PaySummary }) {
             </span>
           </div>
           <div className="tag" role="cell">
-            <StatusTag status={moneyOk ? 'Match' : 'Differs'} tone={moneyOk ? 'ok' : 'bad'} />
+            <StatusTag status={moneyOk ? 'Matches' : 'Differs'} tone={moneyOk ? 'info' : 'bad'} />
           </div>
         </div>
       </div>
       <p className="muted small" style={{ margin: '8px 0 0' }}>
-        Computed from the payments service’s own ledger and payment records. {s.callbacks.duplicateDeliveries > 0 ? `The gateway delivered ${fmtCount(s.callbacks.duplicateDeliveries)} duplicate callbacks; each was recorded once and moved no money. ` : ''}The service’s own checks (PAY-1 to PAY-5) run in the control room.
+        Worked out from the ledger itself, line by line. {pending > 0 ? `${fmtCount(pending)} payments are still waiting for the gateway; none is marked failed just because the gateway was slow. ` : ''}
+        {s.callbacks.duplicateDeliveries > 0 ? `The gateway sent ${fmtCount(s.callbacks.duplicateDeliveries)} repeat confirmation messages; each was recorded once and moved no money.` : ''}
       </p>
     </Panel>
   );
@@ -313,13 +320,15 @@ function Integrity({ s }: { s: PaySummary }) {
 
 /* ================================================================== ledger */
 
-function LedgerTab({ onOpen }: { onOpen: (id: string) => void }) {
+function LedgerTab({ onOpen, candidate, onClearCandidate }: { onOpen: (id: string) => void; candidate: string; onClearCandidate: () => void }) {
   const ex = useExamPath();
   const [kind, setKind] = useState('');
-  const [cand, setCand] = useState('');
+  const [typed, setTyped] = useState('');
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
-  const candQ = useDebounced(cand.trim(), 450);
+  const typedQ = useDebounced(typed.trim(), 450);
+  // a candidate chosen from a payment's details wins over a pasted reference
+  const candQ = candidate || typedQ;
   const list = useCursorList<LedgerEntry, number>(
     async (cursor, signal) => {
       const base = ex('/payments/ledger');
@@ -362,23 +371,24 @@ function LedgerTab({ onOpen }: { onOpen: (id: string) => void }) {
     }
     return { charges, refunds, waivers };
   }, [rows]);
-  const filtering = !!kind || !!cand || !!from || !!to;
+  const filtering = !!kind || !!candQ || !!from || !!to;
 
+  // identifiers stay out of the table (the row opens the payment); they are in the search and in the CSV
   const columns: Array<Col<LedgerEntry>> = [
-    { key: 'seq', header: 'Seq', align: 'right', nowrap: true, sort: (e) => e.seq, csv: (e) => e.seq, cell: (e) => <span className="num">{fmtCount(e.seq)}</span> },
+    { key: 'seq', header: 'Line', title: 'Ledger line number, in the order the lines were written', align: 'right', nowrap: true, sort: (e) => e.seq, csvHeader: 'Seq', csv: (e) => e.seq, cell: (e) => <span className="num">{fmtCount(e.seq)}</span> },
     { key: 'at', header: 'Time', nowrap: true, sort: (e) => e.createdAt, csv: (e) => e.createdAt, cell: (e) => <When at={e.createdAt} /> },
     { key: 'kind', header: 'Kind', nowrap: true, sort: (e) => e.kind, csv: (e) => e.kind, cell: (e) => <StatusTag status={e.kind} /> },
-    { key: 'cand', header: 'Candidate', csvHeader: 'Candidate id', csv: (e) => e.candidateId, cell: (e) => <ShortId id={e.candidateId} label="candidate id" /> },
-    { key: 'purpose', header: 'For', nowrap: true, hide: 'md', sort: (e) => e.purpose, csv: (e) => e.purpose, cell: (e) => PURPOSE[e.purpose] ?? e.purpose },
+    { key: 'purpose', header: 'For', nowrap: true, sort: (e) => e.purpose, csv: (e) => e.purpose, cell: (e) => PURPOSE[e.purpose] ?? e.purpose },
     { key: 'amt', header: 'Amount', align: 'right', nowrap: true, sort: (e) => e.amountPaise, csvHeader: 'Amount (paise)', csv: (e) => e.amountPaise, cell: (e) => <span className="num">{e.kind === 'WAIVER' ? <span className="muted">no money</span> : rupees(e.amountPaise, { signed: true })}</span> },
     { key: 'run', header: 'Running total', title: 'Sum of every loaded ledger line up to this one, in ledger order; load more to continue it', align: 'right', nowrap: true, sort: (e) => running.get(e.seq), csvHeader: 'Running total (paise)', csv: (e) => running.get(e.seq), cell: (e) => <span className="num muted">{rupees(running.get(e.seq))}</span> },
-    { key: 'why', header: 'Reason', hide: 'lg', csv: (e) => e.reason ?? '', cell: (e) => (e.kind === 'WAIVER' ? (e.reason ?? '—') : reasonText(e.reason)) },
-    { key: 'ref', header: 'Reference', hide: 'lg', csv: (e) => e.ref, cell: (e) => <ShortId id={e.ref} n={14} label="ledger reference" /> },
-    { key: 'int', header: 'Payment', csvHeader: 'Payment id', csv: (e) => e.intentId, cell: (e) => <ShortId id={e.intentId} label="payment id" /> },
+    { key: 'why', header: 'Reason', hide: 'md', csv: (e) => e.reason ?? '', cell: (e) => (e.kind === 'WAIVER' ? (e.reason ? humanCategory(e.reason) : '—') : reasonText(e.reason)) },
+    { key: 'cand', header: 'Candidate', csvOnly: true, csvHeader: 'Candidate id', csv: (e) => e.candidateId },
+    { key: 'int', header: 'Payment', csvOnly: true, csvHeader: 'Payment id', csv: (e) => e.intentId },
+    { key: 'ref', header: 'Reference', csvOnly: true, csvHeader: 'Ledger reference', csv: (e) => e.ref },
   ];
 
   return (
-    <Panel title="Ledger" icon="receipt" dense>
+    <Panel title="Ledger" dense>
       <DataTable<LedgerEntry>
         label="Money ledger, oldest first"
         rows={rows}
@@ -386,7 +396,7 @@ function LedgerTab({ onOpen }: { onOpen: (id: string) => void }) {
         rowKey={(e) => e.id}
         error={list.error}
         onRetry={() => void list.reload()}
-        service="Payments"
+        service={serviceLabel('payments')}
         refreshing={list.refreshing}
         initialSort={{ key: 'seq', dir: 'asc' }}
         pageSize={50}
@@ -401,9 +411,10 @@ function LedgerTab({ onOpen }: { onOpen: (id: string) => void }) {
             active={filtering}
             onReset={() => {
               setKind('');
-              setCand('');
+              setTyped('');
               setFrom('');
               setTo('');
+              onClearCandidate();
             }}
           >
             <FilterField label="Kind">
@@ -416,9 +427,22 @@ function LedgerTab({ onOpen }: { onOpen: (id: string) => void }) {
                 </select>
               )}
             </FilterField>
-            <FilterField label="Candidate id">
-              {(id) => <input id={id} value={cand} onChange={(e) => setCand(e.target.value)} placeholder="the candidate’s id" className="mono" spellCheck={false} style={{ width: 210 }} />}
-            </FilterField>
+            {candidate ? (
+              <FilterField label="Candidate">
+                {() => (
+                  <span className="fin-pick">
+                    One candidate’s lines
+                    <button type="button" className="linkbtn small" onClick={onClearCandidate}>
+                      Show everyone
+                    </button>
+                  </span>
+                )}
+              </FilterField>
+            ) : (
+              <FilterField label="Candidate reference">
+                {(id) => <input id={id} value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="paste a reference" spellCheck={false} style={{ width: 180 }} />}
+              </FilterField>
+            )}
             <FilterField label="From (IST)">{(id) => <input id={id} type="date" value={from} onChange={(e) => setFrom(e.target.value)} />}</FilterField>
             <FilterField label="To (IST)">{(id) => <input id={id} type="date" value={to} onChange={(e) => setTo(e.target.value)} />}</FilterField>
           </FilterBar>
@@ -431,14 +455,14 @@ function LedgerTab({ onOpen }: { onOpen: (id: string) => void }) {
           </span>
         }
         emptyTitle="The ledger is empty"
-        empty={<Empty icon="receipt" title="The ledger is empty">{filtering ? 'No line matches these filters. Clear them to see the whole ledger.' : 'Lines appear here when the first payment is captured or waived.'}</Empty>}
+        empty={<Empty title="The ledger is empty">{filtering ? 'No line matches these filters. Clear them to see the whole ledger.' : 'Lines appear here when the first payment is received or waived.'}</Empty>}
       />
       <TableLegend
         items={[
-          { term: 'Charge', means: 'money received for a captured payment; positive' },
-          { term: 'Refund', means: 'money returned (duplicate charge or upheld objection); negative, once per refund reference' },
+          { term: 'Charge', means: 'money received for a payment; positive' },
+          { term: 'Refund', means: 'money returned (duplicate payment or upheld objection); negative, once per refund' },
           { term: 'Waiver', means: 'fee waived for the applicant’s category; no money moves' },
-          { term: 'Order', means: 'oldest first, 100 lines at a time; filter by candidate id to jump to one person' },
+          { term: 'Order', means: 'oldest first, 100 lines at a time. Open a line to see its payment, and from there every line of the same candidate.' },
         ]}
       />
     </Panel>
@@ -456,15 +480,15 @@ function DisputesTab({ q, disputes, onResolved, onOpen }: { q: ReturnType<typeof
   }, [ordered, sel]);
   const cur = ordered?.find((d) => d.intent.id === sel) ?? null;
   const columns: Array<Col<Dispute>> = [
-    { key: 'age', header: 'Waiting', nowrap: true, sort: (d) => d.since, csv: (d) => d.since, cell: (d) => <Age since={d.since} prefix="" /> },
-    { key: 'id', header: 'Payment', csvHeader: 'Payment id', csv: (d) => d.intent.id, cell: (d) => <ShortId id={d.intent.id} label="payment id" /> },
-    { key: 'cand', header: 'Candidate', hide: 'md', csv: (d) => d.candidateId, cell: (d) => <ShortId id={d.candidateId} label="candidate id" /> },
+    { key: 'age', header: 'Waiting', nowrap: true, sort: (d) => d.since, csvHeader: 'Waiting since', csv: (d) => d.since, cell: (d) => <Age since={d.since} prefix="" /> },
     { key: 'amt', header: 'Amount', align: 'right', nowrap: true, sort: (d) => d.intent.amountPaise, csv: (d) => d.intent.amountPaise, cell: (d) => <span className="num">{rupees(d.intent.amountPaise)}</span> },
-    { key: 'why', header: 'What disagrees', csv: (d) => d.detail ?? '', cell: (d) => <span className="fin-clip" title={d.detail ?? ''}>{d.detail ?? '—'}</span> },
+    { key: 'why', header: 'What disagrees', csv: (d) => d.detail ?? '', cell: (d) => <span className="fin-clip" title={plainText(d.detail)}>{plainText(d.detail) || '—'}</span> },
+    { key: 'id', header: 'Payment', csvOnly: true, csvHeader: 'Payment id', csv: (d) => d.intent.id },
+    { key: 'cand', header: 'Candidate', csvOnly: true, csvHeader: 'Candidate id', csv: (d) => d.candidateId },
   ];
   return (
     <div className="stack">
-      <Panel title="Payments the callback and the gateway disagree about" icon="alert" dense>
+      <Panel title="Payments the gateway and its confirmation message disagree about" dense>
         <DataTable<Dispute>
           label="Disputed payments, oldest first"
           rows={ordered}
@@ -472,7 +496,7 @@ function DisputesTab({ q, disputes, onResolved, onOpen }: { q: ReturnType<typeof
           rowKey={(d) => d.intent.id}
           error={q.error}
           onRetry={() => void q.reload()}
-          service="Payments"
+          service={serviceLabel('payments')}
           refreshing={q.refreshing}
           initialSort={{ key: 'age', dir: 'asc' }}
           pageSize={10}
@@ -480,9 +504,9 @@ function DisputesTab({ q, disputes, onResolved, onOpen }: { q: ReturnType<typeof
           onRowClick={(d) => setSel(d.intent.id)}
           selectedKey={sel}
           emptyTitle="No disputes"
-          empty={<Empty icon="shield-check" title="No payment is in dispute">The callback and the gateway’s status query agree for every payment. A dispute appears here when they do not.</Empty>}
+          empty={<Empty title="No payment is in dispute">The confirmation message and the gateway’s own status check agree for every payment. A dispute appears here when they do not.</Empty>}
         />
-        <TableLegend items={[{ term: 'Waiting', means: 'how long the payment has been waiting for a decision, oldest first' }, { term: 'Disputed', means: 'nothing moves automatically: finance decides, on the gateway’s evidence' }]} />
+        <TableLegend items={[{ term: 'Waiting', means: 'how long the payment has been waiting for a decision, oldest first' }, { term: 'Dispute', means: 'nothing moves automatically: finance decides, on the gateway’s evidence' }]} />
       </Panel>
       {cur ? <ResolvePanel key={cur.intent.id} d={cur} onResolved={onResolved} onOpen={onOpen} /> : null}
     </div>
@@ -508,16 +532,16 @@ function ResolvePanel({ d, onResolved, onOpen }: { d: Dispute; onResolved: () =>
     const spec =
       decision === 'CAPTURE'
         ? {
-            title: `Capture ${amount} for this payment?`,
-            confirmLabel: 'Capture payment',
-            input: { label: 'Note (kept in the audit trail)', required: true, multiline: true, placeholder: 'For example: gateway status query confirms CAPTURED for the exact amount' },
+            title: `Record ${amount} as paid?`,
+            confirmLabel: 'Record as paid',
+            input: { label: 'Note (kept in the audit trail)', required: true, multiline: true, placeholder: 'For example: the gateway’s own status check confirms the payment for the exact amount' },
             body: (
               <Consequences
                 lead="The gateway is asked again right now."
                 items={[
-                  <>It is captured <b>only if</b> the gateway reports the order CAPTURED for exactly {amount} and our receipt. Otherwise nothing changes and you will see what the gateway said.</>,
-                  'If it is confirmed: the candidate is charged once, one charge line is written, payment.captured is sent once and the application completes.',
-                  'If the candidate already has a captured fee, this capture is recorded as a duplicate and refunded automatically.',
+                  <>It is recorded as paid <b>only if</b> the gateway reports this payment as paid for exactly {amount}. Otherwise nothing changes and you will see what the gateway said.</>,
+                  'If it is confirmed: the candidate is charged once, one charge line is written and their application is completed.',
+                  'If the candidate has already paid the fee, this payment is recorded as a duplicate and refunded automatically.',
                 ]}
               />
             ),
@@ -526,7 +550,7 @@ function ResolvePanel({ d, onResolved, onOpen }: { d: Dispute; onResolved: () =>
             title: 'Declare this payment failed?',
             tone: 'danger' as const,
             confirmLabel: 'Declare failed',
-            input: { label: 'Note (kept in the audit trail)', required: true, multiline: true, placeholder: 'For example: gateway shows FAILED and the candidate was not charged' },
+            input: { label: 'Note (kept in the audit trail)', required: true, multiline: true, placeholder: 'For example: the gateway shows the payment failed and the candidate was not charged' },
             body: (
               <Consequences
                 lead="You are saying this payment is not valid."
@@ -557,14 +581,14 @@ function ResolvePanel({ d, onResolved, onOpen }: { d: Dispute; onResolved: () =>
       const det = (e.details ?? {}) as { gatewayStatus?: string; capturedAmountPaise?: number; expectedAmountPaise?: number; status?: string };
       setOutcome({
         tone: 'warn',
-        title: e.code === 'NOT_CONFIRMED' ? 'Not captured: the gateway does not confirm it' : e.code === 'NOT_DISPUTED' ? 'Already resolved' : 'Nothing changed',
+        title: e.code === 'NOT_CONFIRMED' ? 'Not recorded as paid: the gateway does not confirm it' : e.code === 'NOT_DISPUTED' ? 'Already resolved' : 'Nothing changed',
         text:
           e.code === 'NOT_CONFIRMED' ? (
             <>
-              The gateway answers <b>{det.gatewayStatus ?? 'unknown'}</b> with {rupees(det.capturedAmountPaise ?? 0)} captured; the payment is for {rupees(det.expectedAmountPaise ?? d.intent.amountPaise)}. Nothing was changed. You can declare the payment failed instead.
+              The gateway answers <b>{det.gatewayStatus ? statusLabel(det.gatewayStatus) : 'nothing useful'}</b> with {rupees(det.capturedAmountPaise ?? 0)} received; the payment is for {rupees(det.expectedAmountPaise ?? d.intent.amountPaise)}. Nothing was changed. You can declare the payment failed instead.
             </>
           ) : (
-            e.message
+            plainText(e.message)
           ),
         traceId: e.traceId,
       });
@@ -574,7 +598,7 @@ function ResolvePanel({ d, onResolved, onOpen }: { d: Dispute; onResolved: () =>
     const { data, traceId } = r.value.res!;
     setOutcome(
       data.result === 'CAPTURED'
-        ? { tone: 'ok', title: 'Captured', text: <>The gateway confirmed {amount}. The candidate is charged once and the charge line is in the ledger.</>, traceId }
+        ? { tone: 'ok', title: 'Recorded as paid', text: <>The gateway confirmed {amount}. The candidate is charged once and the charge line is in the ledger.</>, traceId }
         : data.result === 'DUPLICATE_REFUND_REQUESTED'
           ? { tone: 'ok', title: 'Recorded as a duplicate and refunded', text: <>The gateway holds money for this payment. It is recorded as a charge and one refund was requested, so the candidate is not out of pocket and the fee still counts once.</>, traceId }
           : { tone: 'ok', title: 'Declared failed', text: <>The payment is closed; the candidate may pay again.</>, traceId },
@@ -584,12 +608,11 @@ function ResolvePanel({ d, onResolved, onOpen }: { d: Dispute; onResolved: () =>
 
   return (
     <Panel
-      title={`Resolve payment ${d.intent.id.slice(0, 8)}`}
-      icon="scale"
+      title="Decide this payment"
       dense
       actions={
         <Btn size="sm" variant="ghost" onClick={() => onOpen(d.intent.id)}>
-          Open the payment timeline
+          Open the payment details
         </Btn>
       }
     >
@@ -600,29 +623,26 @@ function ResolvePanel({ d, onResolved, onOpen }: { d: Dispute; onResolved: () =>
             <KV
               table
               items={[
-                ['Payment', <ShortId key="p" id={d.intent.id} n={12} label="payment id" />],
-                ['Candidate', <ShortId key="c" id={d.candidateId} n={12} label="candidate id" />],
                 ['Amount due', <b key="a">{amount}</b>],
-                ['Gateway order', d.intent.orderId ? <code key="o">{d.intent.orderId}</code> : '—'],
-                ['Disagreement', d.detail ?? '—'],
-                ['Success callbacks', fmtCount(d.successCallbacks)],
-                ['Gateway says now', detail.error && !gw ? <span key="g" className="muted">not available</span> : gw ? <span key="g"><StatusTag status={gw.gatewayStatus ?? 'Unknown'} tone={gw.gatewayStatus === 'CAPTURED' ? 'ok' : gw.gatewayStatus === 'FAILED' ? 'bad' : 'warn'} /> <span className="muted small">as last checked, {fmtCount(gw.verifyAttempts ?? 0)} checks</span></span> : '…'],
+                ['What disagrees', plainText(d.detail) || '—'],
+                ['Confirmation messages', `${fmtCount(d.successCallbacks)} said it was paid`],
+                ['Gateway says now', detail.error && !gw ? <span key="g" className="muted">not available</span> : gw ? <span key="g"><StatusTag status={gw.gatewayStatus ?? 'UNKNOWN'} label={gw.gatewayStatus ? undefined : 'No answer yet'} tone={gw.gatewayStatus === 'FAILED' ? 'bad' : 'info'} /> <span className="muted small">as last checked ({fmtCount(gw.verifyAttempts ?? 0)} checks)</span></span> : '…'],
                 ['Waiting', <Age key="w" since={d.since} prefix="" />],
               ]}
             />
           </div>
           <div className="fin-choices">
             <div className="choice">
-              <h4>Capture</h4>
-              <p>Only if the gateway confirms the capture for exactly {amount} and our receipt, asked again now. If it does not, nothing changes.</p>
-              <Btn variant="good" icon="check-circle" busy={busy} onClick={() => void decide('CAPTURE')}>
-                Capture…
+              <h4>Record as paid</h4>
+              <p>Only if the gateway confirms the payment for exactly {amount}, asked again now. If it does not, nothing changes.</p>
+              <Btn variant="outline" busy={busy} onClick={() => void decide('CAPTURE')}>
+                Record as paid…
               </Btn>
             </div>
             <div className="choice">
               <h4>Declare failed</h4>
               <p>The payment is invalid. Money the gateway still holds is recorded and refunded automatically; otherwise the candidate may pay again.</p>
-              <Btn variant="danger" icon="x-circle" busy={busy} onClick={() => void decide('FAIL')}>
+              <Btn variant="danger" busy={busy} onClick={() => void decide('FAIL')}>
                 Declare failed…
               </Btn>
             </div>
@@ -642,17 +662,17 @@ function RefundsTab({ onOpen }: { onOpen: (id: string) => void }) {
   const rows = q.data ? asArray<Refund>(q.data, 'refunds') : undefined;
   const columns: Array<Col<Refund>> = [
     { key: 'at', header: 'Requested', nowrap: true, sort: (r) => r.requestedAt, csv: (r) => r.requestedAt, cell: (r) => <When at={r.requestedAt} /> },
-    { key: 'ref', header: 'Refund reference', csv: (r) => r.refundRef, cell: (r) => <ShortId id={r.refundRef} n={16} label="refund reference" /> },
-    { key: 'cand', header: 'Candidate', hide: 'lg', csv: (r) => r.candidateId ?? '', cell: (r) => <ShortId id={r.candidateId} label="candidate id" /> },
     { key: 'why', header: 'Reason', nowrap: true, sort: (r) => r.reason, csv: (r) => r.reason, cell: (r) => reasonText(r.reason) },
     { key: 'amt', header: 'Amount', align: 'right', nowrap: true, sort: (r) => r.amountPaise, csv: (r) => r.amountPaise, cell: (r) => <span className="num">{rupees(r.amountPaise)}</span> },
-    { key: 'st', header: 'Status', nowrap: true, sort: (r) => r.status, csv: (r) => r.status, cell: (r) => <StatusTag status={r.status} /> },
+    { key: 'st', header: 'Status', nowrap: true, sort: (r) => r.status, csv: (r) => r.status, cell: (r) => <StatusTag status={r.status} label={REFUND_WORD[r.status]} tone={r.status === 'REJECTED' ? 'bad' : 'info'} /> },
     { key: 'done', header: 'Processed', nowrap: true, hide: 'md', sort: (r) => r.processedAt, csv: (r) => r.processedAt, cell: (r) => (r.processedAt ? <When at={r.processedAt} /> : <span className="muted">not yet</span>) },
     { key: 'try', header: 'Tries', align: 'right', hide: 'lg', sort: (r) => r.attempts, csv: (r) => r.attempts, cell: (r) => <span className="num">{fmtCount(r.attempts)}</span> },
-    { key: 'err', header: 'Last error', hide: 'lg', csv: (r) => r.lastError ?? '', cell: (r) => (r.lastError ? <span className="fin-clip" title={r.lastError}>{r.lastError}</span> : <span className="muted">—</span>) },
+    { key: 'err', header: 'Last problem', hide: 'lg', csv: (r) => r.lastError ?? '', cell: (r) => (r.lastError ? <span className="fin-clip" title={plainText(r.lastError)}>{plainText(r.lastError)}</span> : <span className="muted">—</span>) },
+    { key: 'ref', header: 'Refund reference', csvOnly: true, csv: (r) => r.refundRef },
+    { key: 'cand', header: 'Candidate', csvOnly: true, csvHeader: 'Candidate id', csv: (r) => r.candidateId ?? '' },
   ];
   return (
-    <Panel title="Refunds" icon="undo" dense>
+    <Panel title="Refunds" dense>
       <DataTable<Refund>
         label="Refund requests, oldest first"
         rows={rows}
@@ -660,7 +680,7 @@ function RefundsTab({ onOpen }: { onOpen: (id: string) => void }) {
         rowKey={(r) => r.refundRef}
         error={q.error}
         onRetry={() => void q.reload()}
-        service="Payments"
+        service={serviceLabel('payments')}
         refreshing={q.refreshing}
         pageSize={25}
         csv="refunds"
@@ -670,27 +690,29 @@ function RefundsTab({ onOpen }: { onOpen: (id: string) => void }) {
             {(id) => (
               <select id={id} value={status} onChange={(e) => setStatus(e.target.value)}>
                 <option value="">All</option>
-                <option value="PENDING">Pending</option>
+                <option value="PENDING">Waiting for the bank</option>
                 <option value="PROCESSED">Processed</option>
                 <option value="REJECTED">Rejected</option>
               </select>
             )}
           </FilterField>
         }
-        footer={rows && rows.length >= 1000 ? 'The service returns at most 1,000 refunds; use the ledger filter for the rest.' : undefined}
+        footer={rows && rows.length >= 1000 ? 'At most 1,000 refunds are listed; use the ledger filter for the rest.' : undefined}
         emptyTitle="No refund yet"
-        empty={<Empty icon="undo" title="No refund yet">Refunds appear when an objection is upheld or when a duplicate charge is returned.</Empty>}
+        empty={<Empty title="No refund yet">Refunds appear when an objection is upheld or when a duplicate payment is returned.</Empty>}
       />
       <TableLegend
         items={[
-          { term: 'Pending', means: 'asked of the gateway, not yet confirmed; retried with the same reference, so it can never be refunded twice' },
+          { term: 'Waiting for the bank', means: 'asked of the gateway, not yet confirmed; tried again under the same reference, so it can never be refunded twice' },
           { term: 'Processed', means: 'confirmed by the gateway and written to the ledger once' },
-          { term: 'Duplicate charge', means: 'a second capture for the same fee, refunded automatically' },
+          { term: 'Duplicate charge', means: 'a second payment for the same fee, refunded automatically' },
         ]}
       />
     </Panel>
   );
 }
+
+const REFUND_WORD: Record<Refund['status'], string> = { PENDING: 'Waiting for the bank', PROCESSED: 'Processed', REJECTED: 'Rejected' };
 
 /* ================================================================== fee policy */
 
@@ -753,7 +775,7 @@ function PolicyTab({ onPublished }: { onPublished: () => void }) {
     <div className="stack">
       {done ? <ResultNote title={done.title} traceId={done.traceId} onClose={() => setDone(null)}>{done.text}</ResultNote> : null}
       <div className="fin-two">
-        <QPanel title="Current policy" icon="file-text" q={q} service="Payments" dense>
+        <QPanel title="Current policy" q={q} service="Payments" dense>
           {(pol) => (
             <div className="stack-sm">
               <KV
@@ -762,14 +784,14 @@ function PolicyTab({ onPublished }: { onPublished: () => void }) {
                   ['Version', <b key="v">{pol.version}</b>],
                   ['Exam fee', rupees(pol.amountPaise)],
                   ['Objection fee', `${rupees(pol.objectionFeePaise)} per question`],
-                  ['Waived for', pol.waiverCategories.length ? <span key="w" className="chips">{pol.waiverCategories.map((c) => <span key={c} className="chip">{c.replace(/_/g, ' ')}</span>)}</span> : 'nobody'],
+                  ['Waived for', pol.waiverCategories.length ? <span key="w" className="chips">{pol.waiverCategories.map((c) => <span key={c} className="chip">{humanCategory(c)}</span>)}</span> : 'nobody'],
                   ['Published', pol.createdAt ? fmtLong(pol.createdAt) : '—'],
-                  ['By', pol.source ?? '—'],
+                  ['By', policySource(pol.source)],
                 ]}
               />
               <h5 className="fin-h5">Worked examples from this policy</h5>
               <ul className="kit-cons">
-                <li>A candidate pays <b>{rupees(pol.amountPaise)}</b> once. If the gateway captures it twice, the second capture is refunded automatically and the fee still counts once.</li>
+                <li>A candidate pays <b>{rupees(pol.amountPaise)}</b> once. If the gateway takes the payment twice, the second payment is refunded automatically and the fee still counts once.</li>
                 <li>A candidate in a waived category ({pol.waiverCategories.join(', ') || 'none'}) pays <b>{rupees(0)}</b>; the ledger records a waiver line and no money moves.</li>
                 <li>
                   Objecting to 3 questions costs 3 × {rupees(pol.objectionFeePaise)} = <b>{rupees(3 * pol.objectionFeePaise)}</b>, paid once. If 2 are upheld, {rupees(2 * pol.objectionFeePaise)} is refunded, exactly once; the net cost is {rupees(pol.objectionFeePaise)}. If none is upheld, nothing is refunded.
@@ -778,7 +800,7 @@ function PolicyTab({ onPublished }: { onPublished: () => void }) {
             </div>
           )}
         </QPanel>
-        <Panel title="Publish a new version" icon="edit" dense>
+        <Panel title="Publish a new version" dense>
           <form
             className="form"
             onSubmit={(e) => {
@@ -800,7 +822,7 @@ function PolicyTab({ onPublished }: { onPublished: () => void }) {
                   <span className="chips">
                     {cats.map((c) => (
                       <span key={c} className="chip">
-                        {c.replace(/_/g, ' ')}
+                        {humanCategory(c)}
                         <button type="button" className="fin-chipx" aria-label={`Remove ${c}`} onClick={() => setCats(cats.filter((x) => x !== c))}>
                           ×
                         </button>
@@ -819,7 +841,7 @@ function PolicyTab({ onPublished }: { onPublished: () => void }) {
             </Field>
             {!valid ? <Alert tone="warn">Enter both amounts in rupees (zero or more).</Alert> : null}
             <div>
-              <Btn type="submit" icon="check" busy={busy} disabled={!valid || !changed}>
+              <Btn type="submit" busy={busy} disabled={!valid || !changed}>
                 Review and publish…
               </Btn>
               {valid && !changed ? <span className="muted small"> Nothing differs from version {p?.version}.</span> : null}
@@ -837,7 +859,7 @@ function FindPayment({ onOpen }: { onOpen: (id: string) => void }) {
   const [v, setV] = useState('');
   const ok = UUID.test(v.trim());
   return (
-    <Panel title="Find a payment" icon="search" dense>
+    <Panel title="Find a payment" dense>
       <form
         className="fin-find"
         onSubmit={(e) => {
@@ -845,21 +867,21 @@ function FindPayment({ onOpen }: { onOpen: (id: string) => void }) {
           if (ok) onOpen(v.trim().toLowerCase());
         }}
       >
-        <Field label="Payment id" hint="The id shown in the ledger, a dispute or a refund. You see its timeline, ledger lines, refunds and gateway callbacks.">
-          {(id) => <input id={id} className="mono" value={v} onChange={(e) => setV(e.target.value)} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" spellCheck={false} />}
+        <Field label="Payment reference" hint="Paste a payment reference copied from a dispute, a refund or a payment’s details. You see its timeline, ledger lines, refunds and the gateway’s messages.">
+          {(id) => <input id={id} className="mono" value={v} onChange={(e) => setV(e.target.value)} placeholder="paste the reference" spellCheck={false} />}
         </Field>
-        <Btn type="submit" icon="search" disabled={!ok}>
+        <Btn type="submit" disabled={!ok}>
           Open
         </Btn>
       </form>
       <p className="muted small" style={{ margin: '10px 0 0' }}>
-        Tip: in any table, click a row to open its payment.
+        Tip: in any table, click a line to open its payment.
       </p>
     </Panel>
   );
 }
 
-function IntentDrawer({ id, onClose }: { id: string | null; onClose: () => void }) {
+function IntentDrawer({ id, onClose, onShowCandidate }: { id: string | null; onClose: () => void; onShowCandidate: (candidateId: string) => void }) {
   const ex = useExamPath();
   const q = useApi<IntentDetail>(id ? ex(`/payments/intents/${encodeURIComponent(id)}`) : null);
   const d = q.data;
@@ -867,32 +889,31 @@ function IntentDrawer({ id, onClose }: { id: string | null; onClose: () => void 
   const charges = d ? d.ledger.filter((l) => l.kind === 'CHARGE') : [];
   const refunds = d ? d.ledger.filter((l) => l.kind === 'REFUND') : [];
   const items: TimelineItem[] = d ? timelineOf(d) : [];
+  const candidateId = d?.ledger[0]?.candidateId;
   return (
     <AuditDrawer
       open={!!id}
       onClose={onClose}
-      title="Payment timeline"
-      lede={id ? <>Payment <code>{id}</code></> : undefined}
+      title="Payment details"
       data={d}
-      dataLabel="The payment as the payments service stores it"
+      dataLabel="The payment as stored"
       traceId={e?.traceId}
       facts={
         d
           ? [
               ['Status', <StatusTag key="s" status={d.intent.status} />],
-              ['For', `${PURPOSE[d.intent.purpose] ?? d.intent.purpose}${d.intent.refId ? ` (${d.intent.refId})` : ''}`],
+              ['For', PURPOSE[d.intent.purpose] ?? humanCategory(d.intent.purpose)],
               ['Amount due', rupees(d.intent.amountPaise)],
-              ['Captured', d.intent.capturedAmountPaise !== null ? rupees(d.intent.capturedAmountPaise) : '—'],
-              ['Gateway order', d.intent.orderId ? <code key="o">{d.intent.orderId}</code> : '—'],
-              ['Gateway status', d.gatewayStatus ?? '—'],
+              ['Amount received', d.intent.capturedAmountPaise !== null ? rupees(d.intent.capturedAmountPaise) : '—'],
+              ['Gateway says', d.gatewayStatus ? statusLabel(d.gatewayStatus) : '—'],
               ['Status checks', fmtCount(d.verifyAttempts ?? 0)],
-              ...(d.disputeDetail ? ([['Dispute', d.disputeDetail]] as Array<[ReactNode, ReactNode]>) : []),
+              ...(d.disputeDetail ? ([['Dispute', plainText(d.disputeDetail)]] as Array<[ReactNode, ReactNode]>) : []),
             ]
           : undefined
       }
     >
       {q.loading ? <p className="muted">Loading the payment…</p> : null}
-      {e && !d ? <PanelError error={q.error} onRetry={() => void q.reload()} service="Payments" missing="No payment with this id" /> : null}
+      {e && !d ? <PanelError error={q.error} onRetry={() => void q.reload()} service={serviceLabel('payments')} missing="No payment matches this reference" /> : null}
       {d ? (
         <>
           <div className="fin-one" role="group" aria-label="Charge and refund check for this payment">
@@ -912,6 +933,15 @@ function IntentDrawer({ id, onClose }: { id: string | null; onClose: () => void 
               <span className="m">{d.intent.status === 'DUPLICATE' ? 'charged and refunded: nets to zero' : d.intent.status === 'CAPTURED' ? 'one charge, counted once' : ''}</span>
             </div>
           </div>
+          <div className="row" style={{ gap: 8 }}>
+            {candidateId ? (
+              <Btn size="sm" variant="outline" onClick={() => onShowCandidate(candidateId)}>
+                Show every ledger line of this candidate
+              </Btn>
+            ) : null}
+            <CopyRef text={d.intent.id} label="payment reference" withText />
+            {candidateId ? <CopyRef text={candidateId} label="candidate reference" withText /> : null}
+          </div>
           <h5 className="fin-h5">What happened, in order</h5>
           <Timeline items={items} />
         </>
@@ -920,24 +950,26 @@ function IntentDrawer({ id, onClose }: { id: string | null; onClose: () => void 
   );
 }
 
+const CALLBACK_WORD: Record<string, string> = { 'payment.captured': 'paid', 'payment.failed': 'failed', 'refund.processed': 'refund processed' };
+
 function timelineOf(d: IntentDetail): TimelineItem[] {
   const out: Array<TimelineItem & { t: number }> = [];
   const t = (s: string | null | undefined): number => (s ? Date.parse(s) : 0);
-  out.push({ t: t(d.intent.createdAt), when: fmtLong(d.intent.createdAt, true), what: `Payment created for ${rupees(d.intent.amountPaise)}`, more: d.intent.orderId ? `Gateway order ${d.intent.orderId}, attempt ${d.intent.attempt}. The payment waits as PENDING until the gateway confirms.` : 'Waiting for the gateway to create the order.', state: 'done', icon: 'plus' });
+  out.push({ t: t(d.intent.createdAt), when: fmtLong(d.intent.createdAt, true), what: `Payment started for ${rupees(d.intent.amountPaise)}`, more: d.intent.orderId ? `Attempt ${d.intent.attempt}. The payment waits until the gateway confirms it.` : 'Waiting for the gateway to take the order.', state: 'done' });
   for (const c of d.callbacks ?? []) {
-    out.push({ t: t(c.receivedAt), when: fmtLong(c.receivedAt, true), what: `Gateway callback: ${c.type.replace('payment.', '').replace('refund.', 'refund ')}`, more: `${c.deliveries > 1 ? `Delivered ${c.deliveries} times; the repeats were recognised and moved no money. ` : 'Delivered once. '}A callback only triggers a check; it never moves money by itself.`, state: '', icon: 'send' });
+    out.push({ t: t(c.receivedAt), when: fmtLong(c.receivedAt, true), what: `The gateway sent a confirmation message: ${CALLBACK_WORD[c.type] ?? eventLabel(c.type).toLowerCase()}`, more: `${c.deliveries > 1 ? `It arrived ${c.deliveries} times; the repeats were recognised and moved no money. ` : 'It arrived once. '}A confirmation message only prompts a check; it never moves money by itself.`, state: '' });
   }
   if ((d.verifyAttempts ?? 0) > 0 || d.gatewayStatus) {
-    out.push({ t: Math.max(t(d.intent.createdAt), ...(d.callbacks ?? []).map((c) => t(c.receivedAt))) + 1, when: 'Status query', what: `Gateway status check: ${d.gatewayStatus ?? 'no answer yet'}`, more: `Asked ${fmtCount(d.verifyAttempts ?? 0)} time${d.verifyAttempts === 1 ? '' : 's'}. The status query is the authority; the callback is only a trigger.`, state: d.gatewayStatus === 'CAPTURED' ? 'done' : d.gatewayStatus === 'FAILED' ? 'bad' : '', icon: 'shield-check' });
+    out.push({ t: Math.max(t(d.intent.createdAt), ...(d.callbacks ?? []).map((c) => t(c.receivedAt))) + 1, when: 'Status check', what: `The gateway’s own status check says: ${d.gatewayStatus ? statusLabel(d.gatewayStatus).toLowerCase() : 'no answer yet'}`, more: `Asked ${fmtCount(d.verifyAttempts ?? 0)} time${d.verifyAttempts === 1 ? '' : 's'}. The status check decides; the confirmation message only prompts it.`, state: d.gatewayStatus === 'CAPTURED' ? 'done' : d.gatewayStatus === 'FAILED' ? 'bad' : '' });
   }
-  if (d.intent.capturedAt) out.push({ t: t(d.intent.capturedAt), when: fmtLong(d.intent.capturedAt, true), what: d.intent.status === 'DUPLICATE' ? 'Captured again: recorded as a duplicate' : 'Captured', more: d.intent.status === 'DUPLICATE' ? 'The candidate had already paid, so this capture is refunded and the fee still counts once.' : `${rupees(d.intent.capturedAmountPaise)} confirmed by the gateway; one charge line written.`, state: d.intent.status === 'DUPLICATE' ? 'bad' : 'done', icon: 'check-circle' });
-  if (d.intent.status === 'DISPUTED') out.push({ t: t(d.intent.createdAt) + 5, when: 'Now', what: 'In dispute: waiting for finance', more: d.disputeDetail ?? 'The callback and the status query disagree.', state: 'bad', icon: 'alert-circle' });
-  if (d.intent.status === 'WAIVED') out.push({ t: t(d.ledger[0]?.createdAt), when: d.ledger[0] ? fmtLong(d.ledger[0].createdAt, true) : undefined, what: 'Fee waived', more: 'No money moved; the ledger records a waiver line.', state: 'done', icon: 'check' });
+  if (d.intent.capturedAt) out.push({ t: t(d.intent.capturedAt), when: fmtLong(d.intent.capturedAt, true), what: d.intent.status === 'DUPLICATE' ? 'Paid again: recorded as a duplicate' : 'Recorded as paid', more: d.intent.status === 'DUPLICATE' ? 'The candidate had already paid, so this payment is refunded and the fee still counts once.' : `${rupees(d.intent.capturedAmountPaise)} confirmed by the gateway; one charge line written.`, state: d.intent.status === 'DUPLICATE' ? 'bad' : 'done' });
+  if (d.intent.status === 'DISPUTED') out.push({ t: t(d.intent.createdAt) + 5, when: 'Now', what: 'In dispute: waiting for finance', more: plainText(d.disputeDetail) || 'The confirmation message and the status check disagree.', state: 'bad' });
+  if (d.intent.status === 'WAIVED') out.push({ t: t(d.ledger[0]?.createdAt), when: d.ledger[0] ? fmtLong(d.ledger[0].createdAt, true) : undefined, what: 'Fee waived', more: 'No money moved; the ledger records a waiver line.', state: 'done' });
   for (const l of d.ledger) {
-    out.push({ t: t(l.createdAt) + 1, when: fmtLong(l.createdAt, true), what: `Ledger line ${l.seq}: ${l.kind.toLowerCase()} ${l.kind === 'WAIVER' ? '(no money)' : rupees(l.amountPaise, { signed: true })}`, more: `Reference ${l.ref}${l.reason ? ` · ${reasonText(l.reason)}` : ''}`, state: '', icon: 'receipt' });
+    out.push({ t: t(l.createdAt) + 1, when: fmtLong(l.createdAt, true), what: `Ledger line ${l.seq}: ${l.kind.toLowerCase()} ${l.kind === 'WAIVER' ? '(no money)' : rupees(l.amountPaise, { signed: true })}`, more: l.reason ? (l.kind === 'WAIVER' ? humanCategory(l.reason) : reasonText(l.reason)) : undefined, state: '' });
   }
   for (const r of d.refunds) {
-    out.push({ t: t(r.requestedAt), when: fmtLong(r.requestedAt, true), what: `Refund requested: ${rupees(r.amountPaise)} (${reasonText(r.reason).toLowerCase()})`, more: `Reference ${r.refundRef}. ${r.status === 'PROCESSED' ? `Processed${r.processedAt ? ` ${fmtLong(r.processedAt)}` : ''}; one refund line in the ledger.` : r.status === 'PENDING' ? 'Waiting for the gateway; retried with the same reference, so it cannot be refunded twice.' : 'Rejected by the gateway.'}`, state: r.status === 'PROCESSED' ? 'done' : r.status === 'REJECTED' ? 'bad' : '', icon: 'undo' });
+    out.push({ t: t(r.requestedAt), when: fmtLong(r.requestedAt, true), what: `Refund requested: ${rupees(r.amountPaise)} (${reasonText(r.reason).toLowerCase()})`, more: r.status === 'PROCESSED' ? `Processed${r.processedAt ? ` ${fmtLong(r.processedAt)}` : ''}; one refund line in the ledger.` : r.status === 'PENDING' ? 'Waiting for the gateway; tried again under the same reference, so it cannot be refunded twice.' : 'Rejected by the gateway.', state: r.status === 'PROCESSED' ? 'done' : r.status === 'REJECTED' ? 'bad' : '' });
   }
   return out.sort((a, b) => a.t - b.t).map(({ t: _t, ...rest }) => rest);
 }

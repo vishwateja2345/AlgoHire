@@ -158,6 +158,17 @@ export interface MRev {
   settled: boolean;
 }
 
+export interface MCentre {
+  centreId: string;
+  entries: number;
+  absent: number;
+  batches: number;
+  firstRecordedAtMs: number;
+  lastRecordedAtMs: number;
+  lastReceivedAtMs: number;
+  outOfOrder: boolean;
+}
+
 export interface World {
   examId: string;
   populated: boolean;
@@ -169,6 +180,9 @@ export interface World {
   startWall: number;
   attendance: Map<string, { status: 'PRESENT' | 'ABSENT'; at: number; seq: number }>;
   attSeq: number;
+  /** attendance as each centre has reported it (late and out-of-order arrivals included) */
+  centres: Map<string, MCentre>;
+  centresExpected: number;
   // keys
   versions: MKey[];
   objections: MObj[];
@@ -206,6 +220,20 @@ function queueSize(published: boolean): number {
     /* storage can be blocked */
   }
   return published ? 6 : 142;
+}
+
+/* ------------------------------------------------------------------ a late upload still arriving can be switched off: ?late=0 (handy for walking the publication gate without waiting) */
+function lateUploadOn(): boolean {
+  try {
+    const q = new URLSearchParams(location.search).get('late');
+    if (q === '0' || q === '1') {
+      sessionStorage.setItem('ph.mock.late', q);
+      return q === '1';
+    }
+    return sessionStorage.getItem('ph.mock.late') !== '0';
+  } catch {
+    return true;
+  }
 }
 
 /* ------------------------------------------------------------------ keys: the demo key, version by version */
@@ -533,6 +561,44 @@ function genItems(w: World, n: number): void {
   });
 }
 
+/* ------------------------------------------------------------------ attendance as the centres reported it: a few arrived late or out of order, two have not reported */
+const NOT_REPORTED = ['C-211', 'C-398'];
+function seedCentres(w: World): void {
+  // [centre, entries, absent, batches, hours between the last entry on the device and its arrival, out of order]
+  const seed: Array<[string, number, number, number, number, boolean]> = [
+    ['C-017', 4310, 212, 3, 5.2, false],
+    ['C-044', 3980, 301, 2, 2.67, false],
+    ['C-089', 4120, 188, 4, 0.05, true],
+    ['C-102', 4005, 264, 3, 1.42, true],
+    ['C-156', 4240, 330, 2, 7.05, false],
+    ['C-203', 3890, 175, 3, 0.1, true],
+    ['C-247', 4075, 241, 2, 3.3, false],
+    ['C-291', 4160, 199, 2, 0.92, false],
+    ['C-338', 3955, 402, 2, 9.68, false],
+    ['C-366', 4190, 233, 3, 0.04, true],
+    ['C-412', 4020, 286, 2, 4.03, false],
+  ];
+  seed.forEach(([id, entries, absent, batches, lateH, ooo], i) => {
+    const rec = T0 - (19 - (i % 5)) * HOUR;
+    w.centres.set(id, { centreId: id, entries, absent, batches, firstRecordedAtMs: rec - 3 * HOUR, lastRecordedAtMs: rec, lastReceivedAtMs: rec + Math.round(lateH * HOUR), outOfOrder: ooo });
+  });
+}
+/** the optional `attendance.centres` of the scanning summary: how many centres have reported, and which ones were late or out of order */
+export function centreSummary(w: World) {
+  const rows = [...w.centres.values()];
+  const lateMs = (c: MCentre) => c.lastReceivedAtMs - c.lastRecordedAtMs;
+  const reported = w.centresExpected - NOT_REPORTED.filter((id) => !w.centres.has(id)).length;
+  return {
+    expected: w.centresExpected,
+    reported,
+    late: rows.filter((c) => lateMs(c) > 10 * MIN).length,
+    outOfOrder: rows.filter((c) => c.outOfOrder).length,
+    rows: rows
+      .sort((a, b) => lateMs(b) - lateMs(a))
+      .map((c) => ({ centreId: c.centreId, entries: c.entries, absent: c.absent, batches: c.batches, firstRecordedAt: iso(c.firstRecordedAtMs), lastRecordedAt: iso(c.lastRecordedAtMs), lastReceivedAt: iso(c.lastReceivedAtMs), outOfOrder: c.outOfOrder })),
+  };
+}
+
 /* ------------------------------------------------------------------ the whole world */
 function build(examId: string, populated: boolean): World {
   const w: World = {
@@ -545,6 +611,8 @@ function build(examId: string, populated: boolean): World {
     startWall: wall(),
     attendance: new Map(),
     attSeq: 0,
+    centres: new Map(),
+    centresExpected: 450,
     versions: [],
     objections: [],
     rescores: [],
@@ -566,7 +634,8 @@ function build(examId: string, populated: boolean): World {
     for (const v of w.versions) if (v.version >= 2) decideFiled(w, v.version);
   }
   w.readPendingAtStart = published ? 0 : 24;
-  genHubs(w, !published);
+  seedCentres(w);
+  genHubs(w, !published && lateUploadOn());
   genItems(w, queueSize(published));
   const c = w.counters;
   c.stored = w.hubs.reduce((s, h) => s + h.batches.reduce((t, b) => t + b.stored, 0), 0);
@@ -739,7 +808,7 @@ export function normView(w: World, n: MNorm) {
 
 export function normStats(w: World, n: MNorm) {
   const spec = w.specs.find((s) => s.version === n.specVersion)!.spec;
-  const shifts: Record<string, { n: number; mean: number; sd: number; overridden: { mean?: number; sd?: number } | null }> = {};
+  const shifts: Record<string, { n: number; mean: number; sd: number; overridden: { mean: boolean; sd: boolean } }> = {};
   const parts = [0.3331, 0.3352, 0.3317];
   let sumN = 0;
   let sumMean = 0;
@@ -751,7 +820,8 @@ export function normStats(w: World, n: MNorm) {
     const mean = Number((71.6 + i * 2.35 + r() * 0.9 + n.keyVersion * 0.12).toFixed(2));
     const sd = Number((20.4 + r() * 1.2).toFixed(2));
     const ov = spec.overrides[String(s)];
-    shifts[String(s)] = { n: cnt, mean: ov?.mean ?? mean, sd: ov?.sd ?? sd, overridden: ov && (ov.mean !== undefined || ov.sd !== undefined) ? ov : null };
+    // as the scoring service reports it: which numbers a specification pinned; mean and sd are the ones actually used
+    shifts[String(s)] = { n: cnt, mean: ov?.mean ?? mean, sd: ov?.sd ?? sd, overridden: { mean: ov?.mean !== undefined, sd: ov?.sd !== undefined } };
     sumN += cnt;
     sumMean += cnt * mean;
     sumSq += cnt * (sd * sd + mean * mean);
@@ -974,17 +1044,42 @@ const TOTAL_VAC = (() => {
 })();
 export { TOTAL_VAC };
 
-/** the candidate at merit position p of a revision (p is 1-based). A correction reshuffles the neighbourhood of shift 2. */
+/** every TIE_EVERY-th position shares the figures (and so the rank) of the candidate just above it */
+const TIE_EVERY = 371;
+const tied = (p: number): boolean => p > 1 && p % TIE_EVERY === 0;
+const MARK_STEPS = 11_700;
+/** the mark (hundredths) at merit position q is non-increasing in q; also the first and last position that share it */
+function markBlock(q: number, n: number): { norm: number; lo: number; hi: number } {
+  const kOf = (x: number): number => Math.min(MARK_STEPS - 1, Math.floor(MARK_STEPS * Math.pow(x / n, 0.82)));
+  const k = kOf(q);
+  let lo = Math.max(1, Math.ceil(n * Math.pow(k / MARK_STEPS, 1 / 0.82)));
+  while (lo > 1 && kOf(lo - 1) === k) lo--;
+  while (lo < q && kOf(lo) !== k) lo++;
+  let hi = q;
+  while (hi < n && kOf(hi + 1) === k) hi++;
+  return { norm: 14_800 - k, lo, hi };
+}
+
+/** the candidate at merit position p of a revision (p is 1-based). The list is ordered: marks fall down the list, and within equal marks the wrong answers rise. A correction reshuffles who stands where. */
 export function meritRow(w: World, rev: MRev, p: number) {
   const n = rev.count;
   const salt = rev.revision === 1 ? 0 : 1;
+  const q = tied(p) ? p - 1 : p;
   const idx = ((p * 7919 + 13 + salt * 3 * Math.floor(p / 40)) % 872_000) + 1;
   const pr = person(idx);
-  const norm = Math.round(14_800 - 11_700 * Math.pow(p / n, 0.82)) + (salt && idx % 3 === 1 ? 37 : 0);
-  const raw = norm - 90 + (idx % 7) * 25;
-  const wrong = 4 + (idx % 38);
-  const rank = p - (p > 1 && p % 97 === 0 ? 1 : 0);
-  return { position: p, rank, rollNo: pr.rollNo, name: pr.name, normalisedX100: norm, rawX100: raw, wrong, shift: 1 + (idx % 3), idx };
+  const shift = 1 + (idx % 3);
+  const { norm, lo, hi } = markBlock(q, n);
+  const cap = Math.min(60, Math.max(0, Math.floor((15_000 - norm) / 125)));
+  const wrong = Math.min(cap, Math.floor(((q - lo) * (cap + 1)) / Math.max(1, hi - lo + 1)));
+  const raw = Math.min(15_000, norm - [90, 0, -70][shift - 1]!); // the shifts differ a little in difficulty, which normalisation evens out
+  const rank = tied(p) ? p - 1 : p;
+  return { position: p, rank, rollNo: pr.rollNo, name: pr.name, normalisedX100: norm, rawX100: raw, wrong, shift, idx };
+}
+/** where a roll number stands in a revision (null when it is not on the list) */
+export function positionOf(rev: MRev, idx: number): number | null {
+  const salt = rev.revision === 1 ? 0 : 1;
+  for (let p = 1; p <= rev.count; p++) if (((p * 7919 + 13 + salt * 3 * Math.floor(p / 40)) % 872_000) + 1 === idx) return p;
+  return null;
 }
 export function selectedPostOf(p: number): { deptId: string; postId: string; postTitle: string } | null {
   if (p > TOTAL_VAC) return null;
@@ -1004,12 +1099,14 @@ export function diffRow(w: World, rev: MRev, i: number) {
   const dr = Math.round((r() - 0.5) * 2 * Math.min(400, 20 + (i % 9) * 40));
   const curPost = selectedPostOf(p);
   const prevPost = selectedPostOf(Math.max(1, p - dr));
+  const added = i % 41 === 7;
+  const removed = !added && i % 59 === 13;
   return {
     rollNo: cur.rollNo,
     candidateId: person(cur.idx).candidateId,
-    change: i % 41 === 0 ? 'ADDED' : i % 59 === 0 ? 'REMOVED' : 'CHANGED',
-    previous: i % 41 === 0 ? null : { rank: Math.max(1, cur.rank - dr), normalisedX100: before.normalisedX100 - (cur.shift === 2 ? 55 + (i % 13) : 0), postId: prevPost?.postId ?? null },
-    current: i % 59 === 0 ? null : { rank: cur.rank, normalisedX100: cur.normalisedX100, postId: curPost?.postId ?? null },
+    change: added ? 'ADDED' : removed ? 'REMOVED' : 'CHANGED',
+    previous: added ? null : { rank: Math.max(1, cur.rank - dr), normalisedX100: before.normalisedX100 - (cur.shift === 2 ? 55 + (i % 13) : 0), postId: prevPost?.postId ?? null },
+    current: removed ? null : { rank: cur.rank, normalisedX100: cur.normalisedX100, postId: curPost?.postId ?? null },
   };
 }
 

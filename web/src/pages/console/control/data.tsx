@@ -2,16 +2,18 @@
    always show the same moment, and one failing endpoint only dims its own panel. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ApiError, apiFull, serverNow } from '../../../lib/api';
+import { ApiError, api, apiFull, serverNow } from '../../../lib/api';
 import type { Exam } from '../../../lib/exam';
 import { useExam } from '../../../lib/exam';
 import { fmtDur } from '../../../lib/format';
-import { useApi, usePoll, useStored } from '../../../lib/hooks';
+import { useApi, usePoll, useQuery } from '../../../lib/hooks';
 import type { Query } from '../../../lib/hooks';
+import { serviceLabel } from '../../../lib/labels';
 import { useSession } from '../../../lib/session';
 import { QUEUE_META, consumerOf } from './queues-meta';
+import type { TabId } from './attention';
 import type { StageId } from './stages';
-import type { ClockResp, ConsumerRow, ConsumersResp, InvResp, ProbeRow, QueuesResp, ServicesResp } from './types';
+import type { ClockResp, ConsumerRow, ConsumersResp, InvResp, ProbeRow, QueuesResp, ServicesResp, ThroughputResp } from './types';
 
 type Loose = Record<string, any>;
 
@@ -46,22 +48,26 @@ export interface ActionEntry {
   status: number;
   summary: string;
   traceId?: string;
-  body?: unknown;
 }
 export type ActionInput = Omit<ActionEntry, 'id' | 'at' | 'actor'>;
 
-const ACTIONS_KEY = 'ph.ctl.actions';
-function loadActions(): ActionEntry[] {
+function loadActions(key: string): ActionEntry[] {
   try {
-    const raw = sessionStorage.getItem(ACTIONS_KEY);
-    return raw ? (JSON.parse(raw) as ActionEntry[]) : [];
+    const raw = sessionStorage.getItem(key);
+    const entries = raw ? JSON.parse(raw) : [];
+    return Array.isArray(entries) ? entries : [];
   } catch {
     return [];
   }
 }
 
 /* ------------------------------------------------------------------ what we saw happen to each component */
-export type CompState = 'up' | 'paused' | 'down';
+export type CompState = 'up' | 'unready' | 'paused' | 'down';
+/** a health check that took this long counts as "slow" */
+export const SLOW_MS = 750;
+/** an instance that answered a health check within this long ago is still counted as a running copy */
+const COPY_WINDOW_MS = 30_000;
+
 export interface CompView {
   name: string;
   kind: ProbeRow['kind'];
@@ -69,6 +75,8 @@ export interface CompView {
   ms: number;
   role?: string;
   instance?: string;
+  /** distinct instances that answered a health check lately (a load balancer hands each probe to one copy) */
+  copies: number;
   error?: string;
   /** when this page first saw the component in its present state */
   since: number;
@@ -101,12 +109,16 @@ export interface Ctl {
   examId: string | null;
   exam: Exam | null;
   isAdmin: boolean;
+  demoMode: boolean;
+  chaosEnabled: boolean;
+  setDiagnosticsOpen: (open: boolean) => void;
   actor: string;
   services: Query<ServicesResp>;
   consumers: Query<ConsumersResp>;
   queues: Query<QueuesResp>;
   overview: Query<Loose>;
   clock: Query<ClockResp>;
+  throughput: Query<ThroughputResp>;
   departments: Query<Loose>;
   comps: CompView[];
   health: HealthEvent[];
@@ -119,7 +131,7 @@ export interface Ctl {
   select: (name: string | null) => void;
   inv: InvRun;
   /** refetch everything now (after an action that changes the world) */
-  refreshAll: () => void;
+  refreshAll: () => Promise<void>;
 }
 
 const CtlContext = createContext<Ctl | null>(null);
@@ -136,22 +148,32 @@ export const useTick = (): number => useContext(TickContext);
 /* a replica that has not announced itself for this long is gone (it announces every 10 s) */
 export const LIVE_WITHIN_MS = 25_000;
 
-export function ControlProvider({ children }: { children: ReactNode }) {
+export function ControlProvider({ children, tab }: { children: ReactNode; tab: TabId }) {
   const { examId, exam } = useExam();
   const { session } = useSession();
   const isAdmin = session?.role === 'admin';
   const actor = session?.name ?? session?.role ?? 'operator';
   const enc = examId ? encodeURIComponent(examId) : null;
 
-  const services = useStableQuery(useApi<ServicesResp>('/api/v1/ops/services', { pollMs: 3000 }));
-  const consumers = useStableQuery(useApi<ConsumersResp>('/api/v1/ops/consumers', { pollMs: 5000 }));
-  const queues = useStableQuery(useApi<QueuesResp>('/api/v1/ops/queues', { pollMs: 3000 }));
-  const overview = useStableQuery(useApi<Loose>(enc ? `/api/v1/ops/overview?examId=${enc}` : null, { pollMs: 6000 }));
-  const clock = useStableQuery(useApi<ClockResp>(enc ? `/api/v1/ops/clock?examId=${enc}` : null, { pollMs: 2000 }));
-  const departments = useStableQuery(useApi<Loose>(enc ? `/api/v1/exams/${enc}/departments` : null, { pollMs: 10_000 }));
+  const config = useApi<{ demoMode: boolean; chaosEnabled: boolean }>('/api/v1/config', { anonymous: true });
+  const demoMode = config.data?.demoMode === true;
+  const chaosEnabled = config.data?.chaosEnabled === true;
+  const canReadDepartments = isAdmin || session?.role === 'helpdesk' || session?.role === 'results_officer';
+  const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
 
-  /* ---------------------------------------------- action log */
-  const [actions, setActions] = useState<ActionEntry[]>(loadActions);
+  const services = useTimedApi<ServicesResp>('/api/v1/ops/services', 15_000, 12_000);
+  const queues = useTimedApi<QueuesResp>('/api/v1/ops/queues', 15_000, 12_000);
+  const overview = useTimedApi<Loose>(enc ? `/api/v1/ops/overview?examId=${enc}` : null, 20_000, 15_000);
+  const departments = useTimedApi<Loose>(canReadDepartments && enc ? `/api/v1/exams/${enc}/departments` : null, 30_000, 12_000);
+  const consumers = useTimedApi<ConsumersResp>(tab === 'components' ? '/api/v1/ops/consumers' : null, 25_000, 20_000);
+  const throughput = useTimedApi<ThroughputResp>(diagnosticsOpen ? '/api/v1/ops/throughput?minutes=15' : null, 30_000, 12_000);
+  // Every overview snapshot already includes the selected exam's clock.
+  const clock = useMemo<Query<ClockResp>>(() => ({
+    ...overview, data: overview.data?.clock, mutate: (update) => overview.mutate((current) => current && { ...current, clock: update(current.clock) }),
+  }), [overview]);
+
+  const actionsKey = `ph.ctl.actions.${JSON.stringify([session?.sub, examId])}`;
+  const [actions, setActions] = useState<ActionEntry[]>(() => loadActions(actionsKey));
   const seq = useRef(actions.reduce((m, a) => Math.max(m, a.id), 0));
   const record = useCallback(
     (a: ActionInput): ActionEntry => {
@@ -159,7 +181,7 @@ export function ControlProvider({ children }: { children: ReactNode }) {
       setActions((xs) => {
         const next = [entry, ...xs].slice(0, 60);
         try {
-          sessionStorage.setItem(ACTIONS_KEY, JSON.stringify(next));
+          sessionStorage.setItem(actionsKey, JSON.stringify(next));
         } catch {
           /* private mode */
         }
@@ -167,19 +189,17 @@ export function ControlProvider({ children }: { children: ReactNode }) {
       });
       return entry;
     },
-    [actor],
+    [actor, actionsKey],
   );
 
-  const refreshAll = useCallback(() => {
-    void services.reload();
-    void consumers.reload();
-    void queues.reload();
-    void overview.reload();
-    void clock.reload();
-    void departments.reload();
-  }, [services, consumers, queues, overview, clock, departments]);
-  const refreshRef = useRef(refreshAll);
-  refreshRef.current = refreshAll;
+  const refreshAll = useCallback(async () => {
+    const reads = [services.reload(), queues.reload()];
+    if (enc) reads.push(overview.reload());
+    if (enc && canReadDepartments) reads.push(departments.reload());
+    if (tab === 'components') reads.push(consumers.reload());
+    if (diagnosticsOpen) reads.push(throughput.reload());
+    await Promise.all(reads);
+  }, [services, queues, overview, departments, consumers, throughput, enc, canReadDepartments, tab, diagnosticsOpen]);
 
   const perform = useCallback<Ctl['perform']>(
     async (spec) => {
@@ -192,7 +212,6 @@ export function ControlProvider({ children }: { children: ReactNode }) {
         status: r.status,
         traceId: r.traceId,
         summary: r.ok ? (spec.summary ? spec.summary(r.data) : `${r.status} OK`) : `${r.status} ${r.error?.code ?? ''}: ${r.error?.message ?? ''}`.trim(),
-        body: r.ok ? r.data : r.error,
       });
       return r;
     },
@@ -203,6 +222,7 @@ export function ControlProvider({ children }: { children: ReactNode }) {
   const [comps, setComps] = useState<CompView[]>([]);
   const [health, setHealth] = useState<HealthEvent[]>([]);
   const track = useRef(new Map<string, CompView>());
+  const seen = useRef(new Map<string, Map<string, number>>());
   const healthSeq = useRef(0);
   useEffect(() => {
     const rows = services.data?.services;
@@ -211,21 +231,30 @@ export function ControlProvider({ children }: { children: ReactNode }) {
     const map = track.current;
     const events: HealthEvent[] = [];
     const note = (name: string, tone: HealthEvent['tone'], text: string) => events.push({ id: ++healthSeq.current, at: t, name, tone, text });
-    const next = rows.map((r): CompView => {
-      const state: CompState = r.ok ? 'up' : r.status === 'paused' ? 'paused' : 'down';
+    const next = rows.filter((r) => !r.hostedBy).map((r): CompView => {
+      const state: CompState = r.ok ? (r.readiness === 'not-ready' ? 'unready' : 'up') : r.status === 'paused' ? 'paused' : 'down';
       const prev = map.get(r.name);
+      const inst = seen.current.get(r.name) ?? new Map<string, number>();
+      seen.current.set(r.name, inst);
+      // a restarted component is a new process: the old one must not be counted as a second copy
+      if (state === 'down') inst.clear();
+      if (r.instance && r.ok) inst.set(r.instance, t);
+      for (const [k, at] of inst) if (t - at > COPY_WINDOW_MS) inst.delete(k);
+      const copies = state === 'down' ? 0 : Math.max(1, inst.size);
       let v: CompView;
       if (!prev) {
-        v = { name: r.name, kind: r.kind, state, ms: r.ms, role: r.role, instance: r.instance, error: r.error, since: t, lastOkAt: r.ok ? t : null };
+        v = { name: r.name, kind: r.kind, state, ms: r.ms, role: r.role, instance: r.instance, copies, error: r.error, since: t, lastOkAt: state === 'up' ? t : null };
       } else if (prev.state === state) {
-        v = { ...prev, kind: r.kind, ms: r.ms, role: r.role ?? prev.role, instance: r.instance ?? prev.instance, error: r.error, lastOkAt: r.ok ? t : prev.lastOkAt, recovered: prev.recovered && t - prev.recovered.at < 150_000 ? prev.recovered : undefined };
+        v = { ...prev, kind: r.kind, ms: r.ms, role: r.role ?? prev.role, instance: r.instance ?? prev.instance, copies, error: r.error, lastOkAt: state === 'up' ? t : prev.lastOkAt, recovered: prev.recovered && t - prev.recovered.at < 150_000 ? prev.recovered : undefined };
       } else {
-        v = { ...prev, state, ms: r.ms, role: r.role ?? prev.role, instance: r.instance ?? prev.instance, error: r.error, since: t, lastOkAt: r.ok ? t : prev.lastOkAt, recovered: undefined };
+        v = { ...prev, state, ms: r.ms, role: r.role ?? prev.role, instance: r.instance ?? prev.instance, copies, error: r.error, since: t, lastOkAt: state === 'up' ? t : prev.lastOkAt, recovered: undefined };
+        const label = serviceLabel(r.name);
         if (state === 'up') {
           v.recovered = { at: t, afterMs: t - prev.since };
-          note(r.name, 'ok', `${r.name} is answering again after ${fmtDur((t - prev.since) / 1000)}`);
-        } else if (state === 'paused') note(r.name, 'warn', `${r.name} is paused: it answers 503 and has stopped consuming`);
-        else note(r.name, 'bad', `${r.name} stopped answering${r.error ? ` (${r.error})` : ''}`);
+          note(r.name, 'ok', `${label} is answering again after ${fmtDur((t - prev.since) / 1000)}.`);
+        } else if (state === 'paused') note(r.name, 'warn', `${label} is paused: it refuses requests and has stopped taking work.`);
+        else if (state === 'unready') note(r.name, 'bad', `${label} is running but cannot serve work.`);
+        else note(r.name, 'bad', `${label} stopped answering.`);
       }
       map.set(r.name, v);
       return v;
@@ -241,7 +270,7 @@ export function ControlProvider({ children }: { children: ReactNode }) {
   const select = useCallback((name: string | null) => setSelected(name), []);
 
   /* ---------------------------------------------- invariants */
-  const [auto, setAuto] = useStored<boolean>('ph.ctl.autoinv', false);
+  const [auto, setAuto] = useState(false);
   const [result, setResult] = useState<InvResp | null>(null);
   const [at, setAt] = useState<number | null>(null);
   const [ms, setMs] = useState<number | null>(null);
@@ -266,6 +295,7 @@ export function ControlProvider({ children }: { children: ReactNode }) {
       setError(undefined);
       setTraceId(r.traceId);
     } catch (e) {
+      if (examRef.current !== id) return;
       setError(e);
       if (e instanceof ApiError) setTraceId(e.traceId);
     } finally {
@@ -273,11 +303,11 @@ export function ControlProvider({ children }: { children: ReactNode }) {
       setRunning(false);
     }
   }, []);
-  usePoll(run, auto && examId ? 10_000 : null);
+  usePoll(run, auto && examId && tab === 'checks' ? 60_000 : null);
   // turning auto-check on runs one check at once instead of after the first ten seconds
   useEffect(() => {
-    if (auto && examId) void run();
-  }, [auto, examId, run]);
+    if (auto && examId && tab === 'checks') void run();
+  }, [auto, examId, run, tab]);
   useEffect(() => {
     // a different exam is a different set of checks
     setResult(null);
@@ -289,8 +319,8 @@ export function ControlProvider({ children }: { children: ReactNode }) {
   const inv = useMemo<InvRun>(() => ({ result, at, ms, running, error, traceId, auto, setAuto, run }), [result, at, ms, running, error, traceId, auto, setAuto, run]);
 
   const value = useMemo<Ctl>(
-    () => ({ examId, exam, isAdmin, actor, services, consumers, queues, overview, clock, departments, comps, health, actions, record, perform, focus, setFocus, selected, select, inv, refreshAll }),
-    [examId, exam, isAdmin, actor, services, consumers, queues, overview, clock, departments, comps, health, actions, record, perform, focus, selected, select, inv, refreshAll],
+    () => ({ examId, exam, isAdmin, demoMode, chaosEnabled, setDiagnosticsOpen, actor, services, consumers, queues, overview, clock, throughput, departments, comps, health, actions, record, perform, focus, setFocus, selected, select, inv, refreshAll }),
+    [examId, exam, isAdmin, demoMode, chaosEnabled, actor, services, consumers, queues, overview, clock, throughput, departments, comps, health, actions, record, perform, focus, selected, select, inv, refreshAll],
   );
   return (
     <CtlContext.Provider value={value}>
@@ -307,6 +337,29 @@ function Ticker({ children }: { children: ReactNode }) {
     return () => window.clearInterval(id);
   }, []);
   return <TickContext.Provider value={tick}>{children}</TickContext.Provider>;
+}
+
+/** like `useApi`, but a request that has not been answered after `timeoutMs` becomes an error instead of hanging (the consumer registry can be slow on a big Redis) */
+export function useTimedApi<T>(path: string | null, pollMs: number, timeoutMs: number): Query<T> {
+  return useStableQuery(useQuery<T>(
+    async (signal) => {
+      const own = new AbortController();
+      const stop = () => own.abort();
+      const timer = window.setTimeout(stop, timeoutMs);
+      signal.addEventListener('abort', stop);
+      try {
+        return await api<T>(path!, { signal: own.signal });
+      } catch (e) {
+        if ((e as { name?: string })?.name === 'AbortError' && !signal.aborted) throw new ApiError(0, 'TIMEOUT', 'The platform did not answer in time.');
+        throw e;
+      } finally {
+        window.clearTimeout(timer);
+        signal.removeEventListener('abort', stop);
+      }
+    },
+    [path],
+    { enabled: path !== null, pollMs },
+  ));
 }
 
 /** a poll that did not change keeps the same object, so panels that read it do not re-render */

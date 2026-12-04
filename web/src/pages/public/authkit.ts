@@ -7,13 +7,19 @@ export interface DemoAccount {
   note?: string;
 }
 
-/** the accounts the platform seeds in demonstration mode; used when the server does not list them */
-export const DEFAULT_DEMOS: DemoAccount[] = [
-  { role: 'candidate', email: 'candidate@ssrb.demo', password: 'demo-candidate-2026', note: 'A candidate with an application, fee and seat' },
-  ...['admin', 'controller', 'finance', 'scanning_ops', 'reviewer', 'key_expert', 'results_officer', 'helpdesk'].map((role) => ({ role, email: `${role}@ssrb.demo`, password: `demo-${role}-2026` })),
-  { role: 'department', email: 'dept01@ssrb.demo', password: 'demo-dept-2026', note: 'Receives the selection list of its posts' },
-  { role: 'department', email: 'dept02@ssrb.demo', password: 'demo-dept-2026', note: 'Receives the selection list of its posts' },
-];
-
 /** only same-site paths may be followed after sign-in */
 export const safeNext = (n: string | null): string | null => (n && n.startsWith('/') && !n.startsWith('//') && !n.startsWith('/\\') ? n : null);
+
+/** What each demonstration account is for, in plain words (the server's own note is only a fallback for a role not listed). */
+export const ROLE_NOTE: Record<string, string> = {
+  candidate: 'Applies, pays the fee, downloads the admit card, objects to the answer key, checks the result',
+  admin: 'Runs the platform: examination clock, system checks and recovery tools',
+  controller: 'Centres, seat allocation and admit cards',
+  finance: 'Fee payments, refunds and payment disputes',
+  scanning_ops: 'Answer-sheet scanning and attendance',
+  reviewer: 'Reads the answer sheets a machine could not',
+  key_expert: 'Answer keys and objections',
+  results_officer: 'Result preparation and publication',
+  helpdesk: 'Answers candidates’ questions about their own case',
+  department: 'Selection list and notifications for one recruiting department',
+};

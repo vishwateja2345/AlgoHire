@@ -2,6 +2,15 @@
    The API speaks in hundredths of a mark. Nothing in here invents a number: whatever cannot be derived from a response is left
    undefined and the caller hides the widget that needed it. */
 import { fmtCount, fmtDay, fmtDelta, fmtHm } from '../../lib/format';
+import { POSTS, deptName } from '../../lib/reference';
+
+/** a post's title for display: what the API sent, else the board's own list, else a plain word (never the raw id) */
+const titleOfPost = (id: string, sent: unknown): string => (typeof sent === 'string' && sent ? sent : (POSTS.find((p) => p.id === id)?.title ?? 'Post'));
+/** the department's name, or null when it is unknown (the raw id is never shown) */
+export const deptNameOf = (id: string | null | undefined): string | null => {
+  const n = deptName(id);
+  return n && n !== id && n !== '—' ? n : null;
+};
 
 /** "Fri 12 Jun 2026, 10:00 IST": the one way every date on the result pages is written */
 export const fmtWhen = (x: string | number | Date | null | undefined): string => (x === null || x === undefined || x === '' ? '—' : `${fmtDay(x)}, ${fmtHm(x)} IST`);
@@ -81,7 +90,7 @@ export interface ResultDoc {
 
 const n0 = (x: unknown, d = 0): number => (typeof x === 'number' && Number.isFinite(x) ? x : d);
 const s0 = (x: unknown): string => (typeof x === 'string' ? x : '');
-const sel = (x: any): Selection | null => (x && typeof x === 'object' && typeof x.postId === 'string' ? { deptId: s0(x.deptId), postId: x.postId, postTitle: s0(x.postTitle) } : null);
+const sel = (x: any): Selection | null => (x && typeof x === 'object' && typeof x.postId === 'string' ? { deptId: s0(x.deptId), postId: x.postId, postTitle: titleOfPost(x.postId, x.postTitle) } : null);
 
 /** The server's document with safe defaults, revisions oldest first (the real API sends them that way; a mock might not). */
 export function normaliseDoc(raw: any): ResultDoc {
@@ -186,7 +195,7 @@ export function normaliseStats(raw: any): ResultStats | null {
     overall: raw.overall && typeof raw.overall === 'object' ? raw.overall : {},
     cutoffs: (Array.isArray(raw.cutoffs) ? raw.cutoffs : [])
       .filter((c: any) => c && typeof c.postId === 'string' && Number.isFinite(c.lastSelectedRank) && Number.isFinite(c.lastSelectedNormalisedX100))
-      .map((c: any) => ({ deptId: s0(c.deptId), postId: c.postId, postTitle: s0(c.postTitle), selected: n0(c.selected), lastSelectedRank: c.lastSelectedRank, lastSelectedNormalisedX100: c.lastSelectedNormalisedX100 })),
+      .map((c: any) => ({ deptId: s0(c.deptId), postId: c.postId, postTitle: titleOfPost(c.postId, c.postTitle), selected: n0(c.selected), lastSelectedRank: c.lastSelectedRank, lastSelectedNormalisedX100: c.lastSelectedNormalisedX100 })),
   };
 }
 
@@ -275,30 +284,28 @@ export function normInputs(doc: ResultDoc, stats: ResultStats | null): NormInput
 }
 export const applyNorm = (rawMarks: number, p: NormInputs): number => ((rawMarks - p.shiftMean) / p.shiftSd) * p.overallSd + p.overallMean;
 
-/* ------------------------------------------------------------------ revision history chips */
-export interface Chip {
-  tone: 'ok' | 'bad' | 'warn' | 'info';
-  text: string;
-}
-/** What this revision did to the candidate, against the revision before it. The first revision has no chips. */
-export function chipsOf(e: RevisionEntry): Chip[] {
+/* ------------------------------------------------------------------ what a revision did to the candidate */
+/** One plain sentence, against the revision before it ("Marks +3.41, rank up 1,492, selection unchanged"). The first revision has none. */
+export function changeLine(e: RevisionEntry): string | null {
   const c = e.change;
-  if (!c) return [];
-  const out: Chip[] = [];
+  if (!c) return null;
+  const parts: string[] = [];
   if (c.prevNormalisedX100 !== null) {
     const d = e.normalisedX100 - c.prevNormalisedX100;
-    out.push(d === 0 ? { tone: 'info', text: 'Marks unchanged' } : { tone: d > 0 ? 'ok' : 'warn', text: `Marks ${fmtDelta(d)}` });
+    parts.push(d === 0 ? 'marks unchanged' : `marks ${fmtDelta(d)}`);
   }
   if (c.prevRank !== null) {
     const r = c.prevRank - e.rank;
-    out.push(r === 0 ? { tone: 'info', text: 'Rank unchanged' } : { tone: r > 0 ? 'ok' : 'warn', text: `Rank ${r > 0 ? 'up' : 'down'} ${fmtCount(Math.abs(r))}` });
+    parts.push(r === 0 ? 'rank unchanged' : `rank ${r > 0 ? 'up' : 'down'} ${fmtCount(Math.abs(r))}`);
   }
   const a = c.prevSelection;
   const b = e.selection;
-  if (!a && b) out.push({ tone: 'ok', text: 'Selection gained' });
-  else if (a && !b) out.push({ tone: 'bad', text: 'Selection lost' });
-  else if (a && b) out.push(a.postId === b.postId ? { tone: 'info', text: 'Selection unchanged' } : { tone: 'info', text: 'Post changed' });
-  return out;
+  if (!a && b) parts.push('selection gained');
+  else if (a && !b) parts.push('selection lost');
+  else if (a && b) parts.push(a.postId === b.postId ? 'selection unchanged' : 'post changed');
+  if (parts.length === 0) return null;
+  const s = parts.join(', ');
+  return `${s.charAt(0).toUpperCase()}${s.slice(1)}.`;
 }
 
 /* ------------------------------------------------------------------ cut-offs and the histogram */
@@ -330,21 +337,4 @@ export function reasonText(r: ExplainReason): string {
   if (r.kind === 'DROPPED') return `Question dropped (key was ${r.before === '!' ? 'already dropped' : r.before}); every candidate is credited`;
   if (r.kind === 'ALTERNATE_ACCEPTED') return `Another answer is now accepted (key ${r.before} → ${r.after})`;
   return `Key changed ${r.before === '!' ? 'from dropped' : r.before} → ${r.after}`;
-}
-
-/* ------------------------------------------------------------------ "has this reveal played in this browser session?" */
-const memKey = (exam: string, roll: string, rev: number, what: 'reveal' | 'confetti'): string => `ph.reveal.${exam}.${roll}.${rev}.${what}`;
-export function playedBefore(exam: string, roll: string, rev: number, what: 'reveal' | 'confetti'): boolean {
-  try {
-    return sessionStorage.getItem(memKey(exam, roll, rev, what)) === '1';
-  } catch {
-    return false;
-  }
-}
-export function rememberPlayed(exam: string, roll: string, rev: number, what: 'reveal' | 'confetti'): void {
-  try {
-    sessionStorage.setItem(memKey(exam, roll, rev, what), '1');
-  } catch {
-    /* storage blocked: the sequence may play again, which is harmless */
-  }
 }

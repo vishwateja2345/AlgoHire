@@ -28,45 +28,13 @@
 }
 .hd-who .k {
   display: block;
-  font-size: 0.7rem;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  font-size: 0.82rem;
+  font-weight: 600;
   color: var(--ink-3);
 }
 .hd-who b.mono {
   font-size: 1.15rem;
   letter-spacing: 0.04em;
-}
-.hd-filter {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-bottom: 14px;
-}
-.hd-filter button {
-  font: inherit;
-  font-size: 0.8rem;
-  font-weight: 600;
-  padding: 4px 10px;
-  border: 1px solid var(--line);
-  background: var(--paper);
-  color: var(--ink-2);
-  border-radius: 99px;
-  cursor: pointer;
-}
-.hd-filter button:hover {
-  border-color: var(--navy-600);
-}
-.hd-filter button[aria-pressed='true'] {
-  background: var(--navy-800);
-  border-color: var(--navy-800);
-  color: #fff;
-}
-.hd-filter .n {
-  font-variant-numeric: tabular-nums;
-  opacity: 0.75;
-  margin-left: 3px;
 }
 .hd-tl .tl .what {
   font-weight: 600;
@@ -74,51 +42,12 @@
 .hd-tl .tl .more {
   margin-top: 1px;
 }
-.hd-trace {
-  display: inline-flex;
-  gap: 4px;
-  align-items: center;
-  margin-left: 8px;
-  font-size: 0.74rem;
-  color: var(--ink-3);
-}
 .hd-answer {
   margin: 0;
   padding: 10px 12px;
-  background: var(--paper-warm);
-  border-left: 4px solid var(--sun-500);
-  border-radius: 0 var(--r-1) var(--r-1) 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
   line-height: 1.5;
   font-size: 0.94rem;
-}
-.hd-sealed {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  align-self: flex-start;
-  padding: 2px 9px;
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--navy-800);
-  background: var(--blue-100);
-  border-radius: 3px;
-}
-.hd-guide {
-  border: 1px solid var(--line);
-  border-radius: var(--r-2);
-  background: var(--paper);
-}
-.hd-guide > summary {
-  cursor: pointer;
-  padding: 10px 14px;
-  font-weight: 600;
-  font-size: 0.9rem;
-  color: var(--navy-700);
-}
-.hd-guide > .table-wrap {
-  border: 0;
-  border-top: 1px solid var(--line-2);
-  border-radius: 0;
 }

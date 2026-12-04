@@ -21,15 +21,18 @@
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: var(--green-600);
-  color: #fff;
+  background: var(--paper);
+  border: 2px solid var(--navy-700);
+  color: var(--navy-700);
   margin-top: 1px;
 }
 .dk-check.bad .dk-mark {
-  background: var(--red-600);
+  border-color: var(--red-600);
+  color: var(--red-700);
 }
 .dk-check.na .dk-mark {
-  background: var(--ink-4);
+  border-color: var(--ink-4);
+  color: var(--ink-3);
 }
 .dk-check-title {
   font-weight: 700;
@@ -70,10 +73,9 @@
   font-size: 0.86rem;
   line-height: 1.45;
   color: var(--ink-2);
-  background: var(--blue-50);
-  border: 1px solid var(--blue-100);
-  border-left: 3px solid var(--navy-600);
-  border-radius: 0 var(--r-1) var(--r-1) 0;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
 }
 .dk-rule > svg {
   flex: none;
@@ -83,7 +85,6 @@
 .dk-rule.warn {
   background: var(--amber-100);
   border-color: #efd27a;
-  border-left-color: var(--sun-600);
 }
 .dk-rule.warn > svg {
   color: var(--sun-700);
@@ -92,7 +93,7 @@
   color: var(--navy-900);
 }
 
-/* ---------------------------------------------------------------- state stamps (flat, bordered, never animated) */
+/* ---------------------------------------------------------------- state tags (flat, bordered, never animated) */
 .dk-stamp {
   display: inline-block;
   padding: 1px 8px 0;
@@ -108,7 +109,7 @@
   background: transparent;
 }
 .dk-stamp.s-ok {
-  color: var(--green-700);
+  color: var(--navy-700);
 }
 .dk-stamp.s-warn {
   color: var(--amber-800);
@@ -233,7 +234,8 @@
   color: var(--red-700);
 }
 .dk-add {
-  color: var(--green-700);
+  color: var(--navy-800);
+  font-weight: 600;
 }
 .dk-textlist {
   margin: 4px 0 0;

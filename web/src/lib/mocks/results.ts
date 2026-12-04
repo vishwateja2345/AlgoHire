@@ -14,6 +14,8 @@ export const PUBLISHED_REV2 = T0 - 2 * HOUR;
 // `?publishin=25` makes the "announced" scenario go live in 25 seconds (reviews, screenshots, the demo video)
 const quick = Number(new URLSearchParams(location.search).get('publishin'));
 if (Number.isFinite(quick) && quick > 0) W.publishAt = Date.now() + quick * 1000;
+// `?skew=4` makes the lookup lag the status by 4 seconds: the gate already says LIVE, the lookup still answers 425 (a replica a beat behind)
+const SKEW_MS = Math.max(0, Number(new URLSearchParams(location.search).get('skew')) || 0) * 1000;
 
 export interface Gate {
   state: 'NOT_ANNOUNCED' | 'ANNOUNCED' | 'LIVE';
@@ -42,7 +44,8 @@ reg('GET', '/api/v1/exams/:examId/results/status', PUBLIC, () => gate());
 /** Not live yet: 425 with the announced minute and nothing else (exactly what the lookup service sends). */
 function requireLive(): Gate {
   const g = gate();
-  if (g.state !== 'LIVE') throw err(425, 'NOT_YET_PUBLISHED', 'Results have not been published yet.', { publishAt: g.publishAt ?? null });
+  const lagging = scn.results === 'announced' && mockNow() < W.publishAt + SKEW_MS;
+  if (g.state !== 'LIVE' || lagging) throw err(425, 'NOT_YET_PUBLISHED', 'Results have not been published yet.', { publishAt: g.publishAt ?? iso(W.publishAt) });
   return g;
 }
 
@@ -456,7 +459,13 @@ reg('GET', '/api/v1/exams/:examId/results/stats', PUBLIC, () => {
 
 /* ------------------------------------------------------------------ admit-card verification (public, from the QR) */
 export function cardToken(version: number): string {
-  return `${hex(rng(`ctok:${version}`), 22)}.${hex(rng(`csig:${version}`), 14)}`;
+  return `${hex(rng(`ctok:${version}`), 24)}.${hex(rng(`csig:${version}`), 14)}`;
+}
+
+function matchesDemoCard(token: string, version: number): boolean {
+  const current = cardToken(version);
+  const legacy = current.slice(0, 22) + current.slice(24);
+  return token === current || token === legacy;
 }
 
 reg('GET', '/api/v1/verify/:token', PUBLIC, (c) => {
@@ -467,15 +476,15 @@ reg('GET', '/api/v1/verify/:token', PUBLIC, (c) => {
     const sh = SHIFT_DEFS[1]!;
     return { cardVersion: cv, examName: DEFAULT_EXAM.name, centre: { name: ce.name, district: ce.district }, shift: { label: sh.label, date: sh.date, startTime: sh.startTime }, issuedAt: new Date(T0 - 2 * DAY).toISOString() };
   };
+  const issuedVersion = Array.from({ length: W.cardVersion }, (_, index) => index + 1).find((v) => matchesDemoCard(t, v));
   let kind: string;
-  if (low.startsWith('valid') || t === cardToken(W.cardVersion)) kind = 'VALID';
-  else if (low.startsWith('replaced') || low.startsWith('seat') || t === cardToken(W.cardVersion - 1)) kind = 'SEAT';
+  if (low.startsWith('valid') || (W.stage === 'ready' && issuedVersion === W.cardVersion)) kind = 'VALID';
+  else if (low.startsWith('replaced') || low.startsWith('seat') || (issuedVersion !== undefined && (issuedVersion < W.cardVersion || W.stage === 'replaced'))) kind = 'SEAT';
   else if (low.startsWith('photo')) kind = 'PHOTO';
   else if (low.startsWith('withdrawn')) kind = 'WITHDRAWN';
-  else if (low.startsWith('unknown')) kind = 'UNKNOWN';
-  else kind = pickFrom(rng(t), ['VALID', 'VALID', 'SEAT', 'PHOTO', 'WITHDRAWN', 'UNKNOWN']);
+  else kind = 'UNKNOWN';
   if (kind === 'VALID') return { valid: true, status: 'VALID', ...base(W.cardVersion, 0 + W.centreIdx) };
   if (kind === 'UNKNOWN') return { valid: false, status: 'UNKNOWN' };
   if (kind === 'WITHDRAWN') return { valid: false, status: 'WITHDRAWN', ...base(1, 3), invalidatedAt: new Date(T0 - 6 * HOUR).toISOString(), reason: 'WITHDRAWN' };
-  return { valid: false, status: 'SUPERSEDED', ...base(1, 3), invalidatedAt: new Date(T0 - 3 * HOUR).toISOString(), reason: kind === 'SEAT' ? 'SEAT_CHANGED' : 'PHOTO_UPDATED' };
+  return { valid: false, status: 'SUPERSEDED', ...base(issuedVersion ?? 1, 3), invalidatedAt: new Date(T0 - 3 * HOUR).toISOString(), reason: kind === 'SEAT' ? 'SEAT_CHANGED' : 'PHOTO_UPDATED' };
 });

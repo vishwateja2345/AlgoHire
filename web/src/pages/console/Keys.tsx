@@ -2,11 +2,11 @@ import { useMemo } from 'react';
 import { fmtCount } from '../../lib/format';
 import { useExam, useExamPath } from '../../lib/exam';
 import { useApi, useDocTitle } from '../../lib/hooks';
-import { Alert, Tabs } from '../../ui/comp';
+import { Tabs } from '../../ui/comp';
 import { ConsoleHead } from '../../ui/shell';
-import { KpiRow, PanelError, StatusTag, useCan } from './kit';
-import type { KpiItem } from './kit';
-import { PanelBoundary, Stamp, useExamClockSync, useTabParam } from './deskkit/kit';
+import { PanelError, useCan } from './kit';
+import { PanelBoundary, useExamClockSync, useTabParam } from './deskkit/kit';
+import { Callout, Note } from './review/calm';
 import { ObjectionsPanel } from './keysdesk/ObjectionsPanel';
 import { PublishForm } from './keysdesk/PublishForm';
 import { VersionsPanel } from './keysdesk/VersionsPanel';
@@ -34,35 +34,12 @@ export default function Keys() {
   const fee = exam?.objectionFeePaise ?? 10_000;
   const sc = scoring.data;
   const run = sc?.rescoreRuns.find((r) => r.keyVersion === latest?.version);
-
-  const kpis: KpiItem[] = [
-    {
-      key: 'latest',
-      label: 'Latest version',
-      value: latest ? `Version ${latest.version}` : 'None yet',
-      sub: latest ? (
-        <span>
-          {latest.status === 'PROVISIONAL' ? 'Provisional' : 'Revised'}, published <Stamp at={latest.publishedAt} inline />
-        </span>
-      ) : (
-        'No key published'
-      ),
-    },
-    { key: 'final', label: 'Final version', value: fin ? `Version ${fin.version}` : 'Not set', sub: fin ? (fin.version === latest?.version ? 'It is the latest' : `Version ${latest?.version} is newer`) : 'Results cannot be published yet', tone: fin ? (fin.version === latest?.version ? 'ok' : 'sun') : 'bad' },
-    {
-      key: 'obj',
-      label: 'Objections',
-      value: objections.data ? fmtCount(objections.data.total) : objections.error ? '—' : '…',
-      sub: objections.data ? `${fmtCount(objections.data.byStatus.FILED)} filed · ${fmtCount(objections.data.byStatus.UPHELD)} upheld · ${fmtCount(objections.data.byStatus.REJECTED)} rejected` : 'Summary unavailable',
-    },
-    {
-      key: 'score',
-      label: 'Re-scoring the latest key',
-      value: run ? (run.state === 'RUNNING' ? `${run.chunksDone} of ${run.chunksTotal} chunks` : run.state === 'SCORED' ? 'Normalising' : 'Complete') : sc ? '—' : scoring.error ? '—' : '…',
-      sub: sc ? (sc.pendingScoring ? `${fmtCount(sc.pendingScoring)} sheets not yet scored` : 'Every eligible sheet is scored') : 'Scoring status unavailable',
-      tone: run?.state === 'RUNNING' ? 'sun' : run ? 'ok' : undefined,
-    },
-  ];
+  const ob = objections.data;
+  const reload = () => {
+    void versions.reload();
+    void objections.reload();
+    void scoring.reload();
+  };
 
   return (
     <div className="keys-desk">
@@ -71,14 +48,33 @@ export default function Keys() {
         lede={`Subject experts publish the key, decide objections and finalise the version results are built on.${exam ? ` ${exam.shortName || exam.name}.` : ''}`}
       />
 
-      <PanelBoundary what="Key figures">
-        <KpiRow items={kpis} loading={!versions.data && !versions.error} />
+      <PanelBoundary what="Key status">
+        {versions.data && latest ? (
+          <p className="ky-status">
+            {!fin ? (
+              <>
+                <b>No version is final yet.</b> Results cannot be published until one is.
+              </>
+            ) : fin.version === latest.version ? (
+              <>
+                <b>Version {fin.version} is final.</b> Results are built on it.
+              </>
+            ) : (
+              <span className="ky-amber">
+                <b>Version {fin.version} is final, but version {latest.version} is newer.</b> Results built on version {fin.version} are out of date.
+              </span>
+            )}
+          </p>
+        ) : !versions.error && !versions.data ? (
+          <div className="skel" style={{ height: 22, maxWidth: 420 }} />
+        ) : null}
       </PanelBoundary>
-      {versions.error && !versions.data ? <PanelError error={versions.error} onRetry={() => void versions.reload()} service="Keys" /> : null}
+      {versions.error && !versions.data ? <PanelError error={versions.error} onRetry={() => void versions.reload()} service="Answer keys" /> : null}
       {sc?.pendingScoring && latest ? (
-        <Alert tone="warn" icon="hourglass" title="Scoring is catching up with the latest key">
-          {fmtCount(sc.pendingScoring)} eligible sheets are not scored against version {latest.version} yet; results cannot be built until every sheet is. This strip updates by itself.
-        </Alert>
+        <Note title="Scoring is catching up with the latest key">
+          {fmtCount(sc.pendingScoring)} eligible sheets are not scored against version {latest.version} yet
+          {run?.state === 'RUNNING' ? ` (${fmtCount(run.chunksDone)} of ${fmtCount(run.chunksTotal)} parts done)` : ''}; results cannot be built until every sheet is. This updates by itself.
+        </Note>
       ) : null}
 
       <Tabs
@@ -86,59 +82,32 @@ export default function Keys() {
         value={tab}
         onChange={setTab}
         tabs={[
-          { id: 'versions', label: 'Versions', count: list.length || undefined },
+          { id: 'versions', label: list.length ? `Versions (${list.length})` : 'Versions' },
           { id: 'publish', label: 'Publish a revision' },
-          {
-            id: 'objections',
-            label: (
-              <>
-                Objections{objections.data?.byStatus.FILED ? <span className="count">{fmtCount(objections.data.byStatus.FILED)}</span> : null}
-              </>
-            ),
-          },
+          { id: 'objections', label: ob?.byStatus.FILED ? `Objections (${fmtCount(ob.byStatus.FILED)} to decide)` : 'Objections' },
         ]}
       />
 
       <div className="keys-tab">
         {tab === 'versions' ? (
           <PanelBoundary what="Versions">
-            <VersionsPanel
-              path={ex}
-              versions={list}
-              latest={latest?.version ?? null}
-              contested={objections.data?.mostContested}
-              filedCount={objections.data?.byStatus.FILED}
-              onChanged={() => {
-                void versions.reload();
-                void objections.reload();
-                void scoring.reload();
-              }}
-            />
+            <VersionsPanel path={ex} versions={list} latest={latest?.version ?? null} contested={ob?.mostContested} filedCount={ob?.byStatus.FILED} onChanged={reload} />
           </PanelBoundary>
         ) : tab === 'publish' ? (
           <PanelBoundary what="Publish a revision">
             {canEdit ? (
-              <PublishForm
-                path={ex}
-                latest={latest}
-                feePaise={fee}
-                onPublished={() => {
-                  void versions.reload();
-                  void objections.reload();
-                  void scoring.reload();
-                }}
-              />
+              <PublishForm path={ex} latest={latest} feePaise={fee} filedTotal={ob?.byStatus.FILED} onPublished={reload} />
             ) : (
-              <Alert tone="info" icon="lock" title="Publishing is for subject experts">
+              <Callout title="Publishing is for subject experts">
                 You can read every version and diff here. Only a subject expert (or an administrator) may publish a revision or finalise a version.
-              </Alert>
+              </Callout>
             )}
           </PanelBoundary>
         ) : (
           <PanelBoundary what="Objections">
             <ObjectionsPanel
               path={ex}
-              summary={objections.data}
+              summary={ob}
               error={objections.error}
               onRetry={() => void objections.reload()}
               latest={latest}
@@ -151,11 +120,6 @@ export default function Keys() {
           </PanelBoundary>
         )}
       </div>
-      {latest ? (
-        <p className="dk-sub">
-          Status key: <StatusTag status="PROVISIONAL" tone="warn" /> open to objections · <StatusTag status="REVISED" tone="info" /> built on an earlier version · <StatusTag status="FINAL" tone="ok" /> results are built on it.
-        </p>
-      ) : null}
     </div>
   );
 }

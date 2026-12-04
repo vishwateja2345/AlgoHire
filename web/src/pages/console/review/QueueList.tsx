@@ -1,9 +1,9 @@
 import { useMemo } from 'react';
 import { fmtCount, fmtDur } from '../../../lib/format';
-import { Alert, Btn, Empty } from '../../../ui/comp';
-import { Icon } from '../../../ui/Icon';
+import { Btn } from '../../../ui/comp';
 import { PanelError } from '../kit';
 import { useExamNow } from '../deskkit/kit';
+import { More, Note } from './calm';
 import { KINDS, KIND_META, holderLabel } from './types';
 import type { ReviewItem, ReviewKind } from './types';
 
@@ -51,10 +51,10 @@ export function QueueList({
     <section className="wb-queue" aria-label="Review queue">
       <div className="wb-seg" role="group" aria-label="Which items">
         <button type="button" aria-pressed={mode === 'UNRESOLVED'} onClick={() => onMode('UNRESOLVED')}>
-          Unresolved
+          To do
         </button>
         <button type="button" aria-pressed={mode === 'RESOLVED'} onClick={() => onMode('RESOLVED')}>
-          Resolved
+          Done
         </button>
       </div>
 
@@ -87,11 +87,11 @@ export function QueueList({
           </p>
         </>
       ) : (
-        <p className="wb-sla">The most recent decisions, with who made them. Open one to see exactly what was decided.</p>
+        <p className="wb-sla">The most recent decisions, with who made them. Open one to see what was decided.</p>
       )}
 
       {error && !items ? (
-        <PanelError error={error} onRetry={onRetry} service="Scanning" />
+        <PanelError error={error} onRetry={onRetry} service="Answer-sheet scanning" />
       ) : !items ? (
         <div className="stack-sm" aria-hidden="true">
           {[0, 1, 2, 3, 4].map((i) => (
@@ -99,11 +99,13 @@ export function QueueList({
           ))}
         </div>
       ) : shown.length === 0 ? (
-        <Empty icon="check-circle" title={mode === 'RESOLVED' ? 'Nothing resolved yet' : kind === 'ALL' ? 'The review queue is empty' : `No ${KIND_META[kind].label.toLowerCase()} items`}>
-          {mode === 'RESOLVED' ? 'Decisions appear here as soon as they are made.' : 'New items appear here as sheets are read. This list refreshes by itself.'}
-        </Empty>
+        mode === 'RESOLVED' ? (
+          <p className="wb-sla">Nothing done yet. Decisions appear here as soon as they are made.</p>
+        ) : kind === 'ALL' ? null : (
+          <p className="wb-sla">Nothing under “{KIND_META[kind].label}”.</p>
+        )
       ) : (
-        <ul className="wb-list" role="listbox" aria-label={mode === 'RESOLVED' ? 'Resolved items' : 'Items to review'}>
+        <ul className="wb-list" role="listbox" aria-label={mode === 'RESOLVED' ? 'Items already dealt with' : 'Items to review'}>
           {shown.map((it) => {
             const sel = it.id === selectedId;
             const secs = age(now, it.createdAt);
@@ -116,20 +118,20 @@ export function QueueList({
                 <button type="button" className={`wb-item ${sel ? 'sel' : ''} ${live && !mine ? 'held' : ''}`} onClick={() => onSelect(it.id)}>
                   <span className="r1">
                     <code className="roll">{it.rollNo}</code>
-                    <span className={`wb-tag ${m.tone}`}>{m.tag}</span>
+                    <span className="muted small">{m.tag}</span>
                   </span>
                   <span className="r2">
                     {mode === 'RESOLVED' ? (
                       <>
-                        <Icon name="check-circle" size={13} /> Resolved {it.resolvedAt ? `${ageText(age(now, it.resolvedAt))} ago` : ''} {it.resolvedBy === me ? 'by you' : ''}
+                        Done {it.resolvedAt ? `${ageText(age(now, it.resolvedAt))} ago` : ''} {it.resolvedBy === me ? 'by you' : ''}
                       </>
                     ) : live ? (
                       <>
-                        <Icon name="user" size={13} /> In progress · {mine ? 'yours' : holderLabel(it, me)} · {left >= 60 ? `${Math.round(left / 60)} min left` : `${left} s left`}
+                        In progress · {holderLabel(it, me)} · {left >= 60 ? `${Math.round(left / 60)} min left` : `${left} s left`}
                       </>
                     ) : (
                       <>
-                        <Icon name="hourglass" size={13} /> Waiting <span className={`age ${secs > SLA_HOURS * 3600 ? 'over' : ''}`}>{ageText(secs)}</span>
+                        Waiting <span className={`age ${secs > SLA_HOURS * 3600 ? 'over' : ''}`}>{ageText(secs)}</span>
                       </>
                     )}
                   </span>
@@ -139,18 +141,20 @@ export function QueueList({
           })}
         </ul>
       )}
-      {truncated ? <Alert tone="info">Showing the oldest {fmtCount(items?.length ?? 0)} items. Resolve some and the next ones appear.</Alert> : null}
+      {truncated ? <Note>Showing the oldest {fmtCount(items?.length ?? 0)} items. Deal with some and the next ones appear.</Note> : null}
       {error && items ? (
         <p className="wb-sla">
           Reconnecting; showing the last list we read.{' '}
-          <Btn size="sm" variant="ghost" icon="refresh" onClick={onRetry}>
+          <Btn size="sm" variant="ghost" onClick={onRetry}>
             Retry
           </Btn>
         </p>
       ) : null}
-      <p className="wb-legend">
-        <b>Waiting</b>: nobody holds it. <b>In progress</b>: claimed for 10 minutes on the exam clock; the claim lapses by itself, so a closed tab never strands a sheet. Ages turn amber after {SLA_HOURS} hours (a desk target, not enforced by the service).
-      </p>
+      <More summary="How the queue works">
+        <p className="wb-legend">
+          <b>Waiting</b>: nobody holds it. <b>In progress</b>: someone has opened it; it is held for 10 minutes on the exam clock and let go by itself, so a closed tab never strands a sheet. The age turns amber after {SLA_HOURS} hours: a target for this desk, not enforced by the system.
+        </p>
+      </More>
     </section>
   );
 }

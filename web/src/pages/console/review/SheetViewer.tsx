@@ -28,7 +28,7 @@ const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.m
  * double-click toggles fit / 100 %. When the image is the standard sheet, `focus` outlines the question being transcribed
  * and the view follows it, so the reviewer's eyes and the grid cursor stay on the same row.
  */
-export function SheetViewer({ title, path, filename, focus, follow = true, hint }: { title: string; path: string | null; filename: string; focus?: FocusRect | null; follow?: boolean; hint?: string }) {
+export function SheetViewer({ title, path, filename, focus, follow = true, hint, initialZoom }: { title: string; path: string | null; filename: string; focus?: FocusRect | null; follow?: boolean; hint?: string; initialZoom?: number }) {
   const { url, error, loading, type } = useBlobUrl(path);
   const toast = useToast();
   const stage = useRef<HTMLDivElement>(null);
@@ -227,7 +227,7 @@ export function SheetViewer({ title, path, filename, focus, follow = true, hint 
         <div className="wb-stage wb-empty">No image to show.</div>
       ) : error ? (
         <div className="wb-stage wb-empty">
-          <PanelError error={error} service="Scanning" missing="The service has no image for this sheet." />
+          <PanelError error={error} service="Sheet images" missing="There is no image for this sheet." />
         </div>
       ) : loading || !url ? (
         <div className="wb-stage wb-empty" role="status">
@@ -235,10 +235,9 @@ export function SheetViewer({ title, path, filename, focus, follow = true, hint 
         </div>
       ) : notImage || broken ? (
         <div className="wb-stage wb-empty wb-damaged">
-          <Icon name="file-warning" size={34} stroke={1.5} />
           <b>This file cannot be shown as an image</b>
           <p>The bytes are not a readable image ({type || 'unknown type'}). That is what a damaged upload looks like; nothing here can be transcribed.</p>
-          <Btn size="sm" variant="outline" icon="download" onClick={() => void download()}>
+          <Btn size="sm" variant="outline" onClick={() => void download()}>
             Download the raw file
           </Btn>
         </div>
@@ -262,7 +261,14 @@ export function SheetViewer({ title, path, filename, focus, follow = true, hint 
               src={url}
               alt={`Scanned answer sheet: ${title}`}
               draggable={false}
-              onLoad={(e) => setNat({ w: e.currentTarget.naturalWidth || 600, h: e.currentTarget.naturalHeight || 1100 })}
+              onLoad={(e) => {
+                setNat({ w: e.currentTarget.naturalWidth || 600, h: e.currentTarget.naturalHeight || 1100 });
+                // a sheet that is being copied is shown at the size it is read at, and the view then follows the question in hand
+                if (initialZoom) {
+                  setFitted(false);
+                  setView({ k: initialZoom, x: 8, y: 8 });
+                }
+              }}
               onError={() => setBroken(true)}
             />
             {focus && nat && nat.w === 600 && nat.h === 1100 ? <i className="wb-focus" style={{ left: focus.x, top: focus.y, width: focus.w, height: focus.h }} /> : null}

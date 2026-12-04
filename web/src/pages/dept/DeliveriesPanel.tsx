@@ -2,53 +2,78 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from '../../lib/api';
 import { useExam } from '../../lib/exam';
+import { saveBlob } from '../../lib/download';
 import { fmtDur } from '../../lib/format';
-import { useAction, useNow } from '../../lib/hooks';
+import { useAction, useNow, useStored } from '../../lib/hooks';
 import type { Query } from '../../lib/hooks';
+import { useTechnicalNames } from '../../lib/labels';
 import { useToast } from '../../lib/toast';
-import { Badge, Btn, Empty, ErrorNote, Field, Panel, Skeleton } from '../../ui/comp';
-import { fmtWhen } from '../public/infokit';
-import { deliveryTag } from './FeedPanel';
-import type { Catchup, DeliveryRow } from './types';
+import { Badge, Btn, CopyButton, Empty, ErrorNote, Field, Skeleton } from '../../ui/comp';
+import { deliveryTag, explainDeliveryError, fmtWhen, plainError } from './types';
+import type { Catchup, DeliveryRow, FeedEntry } from './types';
 
-const reasonOf = (e: string | null): string => (e === 'NO_WEBHOOK_URL' ? 'No endpoint address is set for your department' : (e ?? '—'));
-
-export function DeliveriesPanel({ rows, catchup, deptId, onChanged }: { rows: Query<DeliveryRow[]>; catchup: Catchup | null; deptId: string; onChanged: () => void }) {
+/** How the Board delivers to the department's server, where it stands now, and how to catch up. */
+export function DeliveriesPanel({ rows, catchup, entries, deptId, onChanged }: { rows: Query<DeliveryRow[]>; catchup: Catchup | null; entries: readonly FeedEntry[]; deptId: string; onChanged: () => void }) {
   const now = useNow(15_000);
+  const [tech] = useTechnicalNames();
+  const { examId } = useExam();
   const list = rows.data;
+  const behind = !!catchup && (catchup.waiting.length > 0 || catchup.dead.length > 0);
+  const retryIn = catchup?.nextRetryAt ? (Date.parse(catchup.nextRetryAt) - now) / 1000 : null;
+
+  const downloadMissed = () => {
+    if (!catchup) return;
+    const missed = entries.filter((e) => e.seq > catchup.ackSeq).map(({ seq, eventId, kind, revision, reason, createdAt, timestamp, signature, rawBody }) => ({ seq, eventId, kind, revision, reason, createdAt, timestamp, signature, rawBody }));
+    saveBlob(new Blob([JSON.stringify({ afterSeq: catchup.ackSeq, entries: missed }, null, 2)], { type: 'application/json' }), `notifications-after-${catchup.ackSeq}.json`);
+  };
+
   return (
     <div className="stack">
-      <div className="deliver-rules">
-        <p>
-          Each notification is POSTed to your endpoint. A 2xx answer acknowledges it; any other answer, or none in time, is a failed attempt and is retried on the platform’s clock after <b>5 s, 30 s, 2 min, 10 min, 1 h</b>, then <b>every 6 h</b> for up to 72 hours. After that the delivery is marked stopped, but the notification stays in your feed.
+      <section className="stack-sm">
+        <h3 className="sec">Delivery to your server</h3>
+        <p role="status" style={{ margin: 0 }}>
+          {!catchup ? (
+            rows.error ? 'We cannot tell just now what your server has acknowledged.' : 'Checking what your server has acknowledged…'
+          ) : catchup.headSeq === 0 ? (
+            'Nothing has been sent yet. Delivery starts when the first revision is published.'
+          ) : !behind ? (
+            <>
+              Your server has acknowledged {catchup.headSeq === 1 ? 'the notification' : `all ${catchup.headSeq} notifications`}.
+            </>
+          ) : (
+            <>
+              Your server has acknowledged notification {catchup.ackSeq} of {catchup.headSeq}.{' '}
+              {catchup.waiting.length ? `${catchup.waiting.length === 1 ? 'One notification is' : `${catchup.waiting.length} notifications are`} waiting.` : null}
+              {retryIn !== null ? ` The next automatic try is ${retryIn > 1 ? `in ${fmtDur(retryIn)}` : 'due now'}.` : null}
+              {catchup.dead.length ? ` ${catchup.dead.length === 1 ? 'One notification has' : `${catchup.dead.length} notifications have`} stopped retrying after 72 hours.` : null}
+            </>
+          )}
         </p>
-        <p className="muted">Notifications are delivered in sequence: seq N + 1 is not attempted while seq N is still waiting. Your side should still de-duplicate on the event id and order by seq.</p>
-      </div>
+      </section>
 
       {!list ? (
         rows.error ? (
-          <ErrorNote error={rows.error} onRetry={() => void rows.reload()} title="We could not load your deliveries" />
+          <ErrorNote error={plainError(rows.error)} onRetry={() => void rows.reload()} title="We could not load your deliveries" />
         ) : (
           <Skeleton lines={5} h={22} />
         )
       ) : list.length === 0 ? (
         <Empty title="Nothing has been sent yet" icon="send">
-          Deliveries start when the first revision is published. Each notification in your feed has exactly one delivery row, listed here.
+          Each notification has one delivery line here, with its attempts and the reason for any failure.
         </Empty>
       ) : (
         <div className="table-wrap">
           <table className="dt dense">
-            <caption className="sr-only">Delivery of each notification to the department endpoint</caption>
+            <caption className="sr-only">Delivery of each notification to your server</caption>
             <thead>
               <tr>
-                <th className="r">Seq</th>
+                <th className="r">No.</th>
                 <th className="r">Revision</th>
                 <th>State</th>
                 <th className="r">Attempts</th>
                 <th>First due</th>
-                <th>Next retry</th>
-                <th>Last answer</th>
-                <th>Last error</th>
+                <th>Next try</th>
+                <th>What went wrong</th>
                 <th>Acknowledged</th>
               </tr>
             </thead>
@@ -56,17 +81,22 @@ export function DeliveriesPanel({ rows, catchup, deptId, onChanged }: { rows: Qu
               {list.map((r) => {
                 const tag = deliveryTag(r);
                 const left = r.nextAttemptAt ? (Date.parse(r.nextAttemptAt) - now) / 1000 : null;
+                const before = list.find((x) => x.seq < r.seq && x.state === 'PENDING');
                 return (
-                  <tr key={r.seq} className={r.state === 'PENDING' && r.attempts > 0 ? 'hl' : r.state === 'DEAD' ? 'bad' : ''}>
+                  <tr key={r.seq}>
                     <td className="num">{r.seq}</td>
                     <td className="num">{r.revision}</td>
                     <td>
                       <Badge tone={tag.tone}>{tag.text}</Badge>
                     </td>
                     <td className="num">{r.attempts}</td>
-                    <td className="small">{fmtWhen(r.firstDueAt)}</td>
+                    <td className="small">{r.firstDueAt ? fmtWhen(r.firstDueAt) : '—'}</td>
                     <td className="small">
-                      {r.state === 'PENDING' && r.nextAttemptAt ? (
+                      {r.state !== 'PENDING' ? (
+                        '—'
+                      ) : before && r.attempts === 0 ? (
+                        <span className="muted">After notification {before.seq} is delivered</span>
+                      ) : r.nextAttemptAt ? (
                         <>
                           {fmtWhen(r.nextAttemptAt)}
                           <br />
@@ -76,8 +106,21 @@ export function DeliveriesPanel({ rows, catchup, deptId, onChanged }: { rows: Qu
                         '—'
                       )}
                     </td>
-                    <td className="mono">{r.lastStatus ?? '—'}</td>
-                    <td className="small">{r.state === 'DELIVERED' ? '—' : reasonOf(r.lastError)}</td>
+                    <td className="small">
+                      {r.state === 'DELIVERED' || !r.lastError ? (
+                        '—'
+                      ) : (
+                        <>
+                          {explainDeliveryError(r.lastError, r.lastStatus)}
+                          {tech ? (
+                            <>
+                              <br />
+                              <span className="mono muted">{r.lastError}</span>
+                            </>
+                          ) : null}
+                        </>
+                      )}
+                    </td>
                     <td className="small">{r.deliveredAt ? fmtWhen(r.deliveredAt) : '—'}</td>
                   </tr>
                 );
@@ -87,13 +130,44 @@ export function DeliveriesPanel({ rows, catchup, deptId, onChanged }: { rows: Qu
         </div>
       )}
       {list && list.some((r) => r.state === 'DELIVERED' && r.attempts > 1) ? (
-        <p className="muted small">A delivery that shows several attempts but is now acknowledged failed first and then caught up: your endpoint was unreachable for a while, and nothing was lost.</p>
-      ) : null}
-      {catchup && catchup.dead.length ? (
-        <p className="muted small">A stopped delivery is not lost: pull it from the feed and apply it. The Board’s administrator can revive stopped deliveries once your endpoint is repaired.</p>
+        <p className="muted small" style={{ margin: 0 }}>
+          A notification with several attempts that is now delivered failed first and then caught up: your server was unreachable for a while, and nothing was lost.
+        </p>
       ) : null}
 
-      <EndpointForm deptId={deptId} onSaved={onChanged} />
+      <div className="two-col">
+        <section className="stack-sm">
+          <h3 className="sec">How retries and catching up work</h3>
+          <p style={{ margin: 0 }}>
+            Your server acknowledges a notification by answering with a success code. Any other answer, or none in time, is a failed attempt. The Board tries again after <b>5 seconds, 30 seconds, 2 minutes, 10 minutes and 1 hour</b>, then <b>every 6 hours</b> for up to 72 hours.
+            After that it stops retrying, but the notification stays in your list of notifications.
+          </p>
+          <p style={{ margin: 0 }}>
+            Notifications are sent in order: a waiting notification holds back the next one. Your side should still ignore a notification it has already applied and apply them in numbered order.
+          </p>
+          <p style={{ margin: 0 }}>
+            <b>Catching up.</b> A server that was down can ask for everything after the last notification it applied. Each one carries its own signature, so it is checked in the same way as one that was sent to you.
+          </p>
+          {behind && catchup && entries.some((e) => e.seq > catchup.ackSeq) ? (
+            <div className="row">
+              <Btn size="sm" variant="outline" icon="download" onClick={downloadMissed}>
+                Download notifications after {catchup.ackSeq === 0 ? 'the start' : `notification ${catchup.ackSeq}`}
+              </Btn>
+            </div>
+          ) : null}
+          {tech && catchup ? (
+            <div className="catch">
+              <p className="small muted" style={{ margin: '0 0 4px' }}>
+                Request that returns every notification after the last one applied:
+              </p>
+              <code className="mono">{`GET /api/v1/exams/${examId ?? ''}/departments/${deptId}/feed?afterSeq=${catchup.ackSeq}`}</code>
+              <CopyButton text={`/api/v1/exams/${examId ?? ''}/departments/${deptId}/feed?afterSeq=${catchup.ackSeq}`} label="Copy path" />
+            </div>
+          ) : null}
+        </section>
+
+        <EndpointForm deptId={deptId} onSaved={onChanged} />
+      </div>
     </div>
   );
 }
@@ -103,8 +177,10 @@ function EndpointForm({ deptId, onSaved }: { deptId: string; onSaved: () => void
   const toast = useToast();
   const [url, setUrl] = useState('');
   const [saved, setSaved] = useState(false);
+  const [last, setLast] = useStored<{ url: string; at: number } | null>(`ph.dept.endpoint.${examId ?? ''}.${deptId}`, null);
   const save = useAction(async () => {
-    await api('/api/v1/departments/me/webhook', { method: 'PUT', body: { examId, url: url.trim() } });
+    const out = await api<{ webhookUrl?: string }>('/api/v1/departments/me/webhook', { method: 'PUT', body: { examId, url: url.trim() } });
+    setLast({ url: out?.webhookUrl ?? url.trim(), at: Date.now() });
     return true as const;
   });
   const submit = async (e: FormEvent) => {
@@ -112,38 +188,52 @@ function EndpointForm({ deptId, onSaved }: { deptId: string; onSaved: () => void
     setSaved(false);
     if (await save.run()) {
       setSaved(true);
-      toast.ok('Endpoint saved');
+      setUrl('');
+      toast.ok('Address saved');
       onSaved();
+      // the platform tries waiting notifications at its next tick, a second or two later
+      window.setTimeout(onSaved, 2500);
     }
   };
-  const failed = save.error ? (save.error instanceof Error ? save.error.message : String(save.error)) : null;
   return (
-    <Panel title="Delivery endpoint" icon="link" dense>
-      <form className="form" onSubmit={(e) => void submit(e)}>
-        <Field label={`Address that receives notifications for ${deptId}`} hint="https:// in production. Saving replaces the address on file, and notifications waiting out a retry delay are tried again at once. The portal does not show the current address back." error={failed}>
+    <section className="stack-sm">
+      <h3 className="sec">Where we send notifications</h3>
+      <form className="stack-sm" onSubmit={(e) => void submit(e)}>
+        <Field label="Address of your server" hint="An https address that the Board can reach. Saving replaces the address on file; notifications waiting out a retry delay are tried again at once." required>
           <input
             type="url"
             inputMode="url"
-            placeholder="https://your-department.example/hooks/parikshahub"
+            placeholder="https://your-department.example/notifications"
             value={url}
             onChange={(e) => {
               setUrl(e.target.value);
               setSaved(false);
+              save.clear();
             }}
             required
           />
         </Field>
+        {save.error ? <ErrorNote error={plainError(save.error)} title="The address was not saved" /> : null}
         <div className="row">
           <Btn type="submit" busy={save.busy} disabled={!url.trim()}>
-            Save endpoint
+            Save address
           </Btn>
           {saved ? (
-            <span className="small" role="status" style={{ color: 'var(--green-700)', fontWeight: 600 }}>
-              Saved. Waiting notifications are being retried now.
+            <span className="small" role="status">
+              Saved. Waiting notifications are being tried again now.
             </span>
           ) : null}
         </div>
+        <p className="muted small" style={{ margin: 0 }}>
+          {last ? (
+            <>
+              Last address saved from this browser: <span className="mono">{last.url}</span> ({fmtWhen(last.at)}). The portal cannot read back the address on file.
+            </>
+          ) : (
+            'The portal cannot read back the address on file, so this box starts empty.'
+          )}
+        </p>
       </form>
-    </Panel>
+    </section>
   );
 }

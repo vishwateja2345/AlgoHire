@@ -15,13 +15,13 @@ export interface StageDef {
 export const STAGES: StageDef[] = [
   { id: 'applications', label: 'Applications', components: ['applications', 'identity'], invariants: [1] },
   { id: 'fees', label: 'Fees', components: ['payments', 'payments-worker', 'payment-gateway'], invariants: [1] },
-  { id: 'allocation', label: 'Allocation', components: ['allocation', 'allocation-worker'], invariants: [2, 3] },
+  { id: 'allocation', label: 'Seat allocation', components: ['allocation', 'allocation-worker'], invariants: [2, 3] },
   { id: 'cards', label: 'Admit cards', components: ['admitcards', 'cards-worker', 'lookup'], invariants: [8] },
-  { id: 'exam', label: 'Exam', components: ['scanning', 'scan-hub'], invariants: [4] },
+  { id: 'exam', label: 'Examination', components: ['scanning', 'scan-hub'], invariants: [4] },
   { id: 'scanning', label: 'Scanning', components: ['scanning', 'scan-worker', 'scan-hub'], invariants: [4] },
   { id: 'scoring', label: 'Scoring', components: ['keys', 'scoring', 'scoring-worker'], invariants: [4, 5, 6] },
   { id: 'results', label: 'Results', components: ['results', 'results-worker', 'lookup'], invariants: [6, 7, 8] },
-  { id: 'notifications', label: 'Notifications', components: ['notifications', 'notify-worker', 'sms-vendor', 'whatsapp-vendor'], invariants: [9] },
+  { id: 'notifications', label: 'Messages', components: ['notifications', 'notify-worker', 'sms-vendor', 'whatsapp-vendor'], invariants: [9] },
   { id: 'departments', label: 'Departments', components: ['departments', 'dispatch-worker', 'department-endpoint'], invariants: [7] },
 ];
 

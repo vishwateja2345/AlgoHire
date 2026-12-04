@@ -7,35 +7,14 @@ import { saveBlob } from '../../lib/download';
 import { useResultsGate } from '../../lib/gate';
 import { useApi, useBlobUrl, useDocTitle } from '../../lib/hooks';
 import { useMyApplication } from '../../lib/portal';
-import { Alert, Badge, Btn, Skeleton, Spinner } from '../../ui/comp';
+import { Alert, Btn, Skeleton, Spinner } from '../../ui/comp';
 import { Dialog } from '../../ui/dialog';
 import { HELPLINE, PageHead } from '../../ui/shell';
-import { DeskArt, DeskStat, declaredAt } from '../results/Desk';
+import { DeskStat, Note } from '../results/Desk';
 import { ResultStage } from '../results/Stage';
-import type { Trace } from '../results/Scorecard';
-import { ledgerOf, normaliseDoc } from '../results/model';
+import { normaliseDoc } from '../results/model';
 import type { ResultDoc } from '../results/model';
 import '../results/results.css';
-
-/* ------------------------------------------------------------------ what the scoring service says about my sheet */
-function traceFrom(raw: unknown, doc: ResultDoc): Trace | null {
-  const r = raw as { sheet?: { sheetId?: string; imageKey?: string | null; imageSha256?: string | null } } | null;
-  const marks = asArray<any>(raw, 'marks');
-  const m = marks.find((x) => x.keyVersion === doc.keyVersion && x.specVersion === doc.specVersion);
-  const hist = asArray<any>(raw, 'rawHistory').find((x) => x.keyVersion === doc.keyVersion);
-  const t = m?.trace ?? hist?.trace;
-  if (!t && !r?.sheet) return null;
-  const bonus = typeof m?.bonus === 'number' ? m.bonus : typeof hist?.bonus === 'number' ? hist.bonus : null;
-  return {
-    sheetId: t?.sheetId ?? r?.sheet?.sheetId ?? null,
-    imageKey: t?.imageKey ?? r?.sheet?.imageKey ?? null,
-    imageSha256: t?.imageSha256 ?? r?.sheet?.imageSha256 ?? null,
-    keyVersion: doc.keyVersion,
-    specVersion: doc.specVersion,
-    normRunId: t?.normRunId ?? m?.normRunId ?? null,
-    bonus: bonus !== null && ledgerOf(doc.marks, bonus).bonus === bonus ? bonus : null,
-  };
-}
 
 /* ------------------------------------------------------------------ my answer sheet (own sheet only: the server refuses anyone else) */
 function SheetButton({ path, rollNo }: { path: string; rollNo: string }) {
@@ -48,7 +27,7 @@ function SheetButton({ path, rollNo }: { path: string; rollNo: string }) {
   };
   return (
     <>
-      <Btn variant="outline" icon="image" onClick={() => setOpen(true)}>
+      <Btn size="sm" variant="outline" onClick={() => setOpen(true)}>
         View my answer sheet
       </Btn>
       <Dialog
@@ -61,7 +40,7 @@ function SheetButton({ path, rollNo }: { path: string; rollNo: string }) {
             <Btn variant="ghost" onClick={() => setOpen(false)}>
               Close
             </Btn>
-            <Btn icon="download" disabled={!img.url} onClick={() => void download()}>
+            <Btn disabled={!img.url} onClick={() => void download()}>
               Download
             </Btn>
           </>
@@ -102,9 +81,7 @@ export default function PortalResult() {
   }, [latest, doc]);
   const newer = !!latest && !!doc && latest.revision > doc.revision;
 
-  const trace = useApi<unknown>(ex('/scoring/marks/me'), { enabled: !!doc });
   const keys = useApi<unknown>(ex('/keys/versions'), { enabled: !!doc });
-  const traceDoc = useMemo(() => (doc && trace.data ? traceFrom(trace.data, doc) : null), [doc, trace.data]);
   const objectionOpen = useMemo(() => {
     const vs = asArray<any>(keys.data, 'versions');
     const last = vs[vs.length - 1];
@@ -120,7 +97,7 @@ export default function PortalResult() {
     body = gateQ.error ? (
       <Alert tone="warn" title="The result service is not reachable right now">
         <p>Nothing has been lost. Try again in a minute; if it keeps failing, call the helpline on {HELPLINE}.</p>
-        <Btn size="sm" variant="outline" icon="refresh" onClick={() => void gateQ.reload()}>
+        <Btn size="sm" variant="outline" onClick={() => void gateQ.reload()}>
           Try again
         </Btn>
       </Alert>
@@ -133,33 +110,18 @@ export default function PortalResult() {
       <section className="card desk" data-state={gate.state} aria-labelledby="pr-desk">
         <header className="desk-head">
           <h2 id="pr-desk">Your result</h2>
-          {announced ? (
-            <Badge tone="warn" icon="lock">
-              Sealed
-            </Badge>
-          ) : (
-            <Badge>Not announced</Badge>
-          )}
         </header>
         <div className="desk-body">
-          <DeskArt state={gate.state} publishMs={publishMs} now={now} />
-          <div className="desk-main">
-            <DeskStat state={gate.state} publishMs={publishMs} now={now} />
-            {announced ? (
+          <DeskStat state={gate.state} publishMs={publishMs} now={now} />
+          <p>{announced ? 'Your report will appear here automatically once the Board publishes the results.' : 'The publication date will appear here and on the notice board.'}</p>
+          <p className="muted small">
+            {announced ? null : (
               <>
-                <h3>Your result opens here at {declaredAt(publishMs!)}</h3>
-                <p>You are signed in, so there is nothing to enter: no roll number, no date of birth. Keep this page open and it opens by itself at the minute. Until then the result is sealed; nobody, the Board included, can see any result before it.</p>
-              </>
-            ) : (
-              <>
-                <h3>The result date has not been announced</h3>
-                <p>When the Board announces the minute, it appears here and on the notice board. Your result will then open on this page without any date of birth, because you are signed in.</p>
+                <Link to="/notices">Notice board</Link>.{' '}
               </>
             )}
-            <p className="muted small">
-              Anyone else can look a result up with a roll number and date of birth on the <Link to="/results">public results page</Link>.
-            </p>
-          </div>
+            Anyone else can look a result up with a roll number and date of birth on the <Link to="/results">public results page</Link>.
+          </p>
         </div>
       </section>
     );
@@ -167,31 +129,28 @@ export default function PortalResult() {
     body = (
       <ResultStage
         doc={doc}
-        via="session"
-        authenticated
-        trace={traceDoc}
         prefs={prefs}
         objectionOpen={objectionOpen}
         extraActions={doc.sheet.available && sheetPath ? <SheetButton path={sheetPath} rollNo={doc.rollNo} /> : null}
         banner={
           newer ? (
-            <Alert tone="info" title={`Revision ${latest!.revision} has been published`}>
-              <span>The Board has published a correction since you opened this page.</span>
+            <Note title={`Revision ${latest!.revision} has been published`} live>
+              The Board has published a correction since you opened this page.
               <div style={{ marginTop: 8 }}>
                 <Btn size="sm" onClick={() => setDoc(latest)}>
                   Show my updated result
                 </Btn>
               </div>
-            </Alert>
+            </Note>
           ) : null
         }
       />
     );
   } else if (missing) {
     body = (
-      <Alert tone="info" title="Your record is here, but no result is published for it">
-        The published revision has no row for you. That happens when an answer sheet is held for review or attendance has not been recorded. The helpdesk can see the reason on your timeline: call {HELPLINE} with your roll number.
-      </Alert>
+      <Note title="Your record is here, but no result is published for it">
+        No result has been published for your roll number in the latest revision. That happens when an answer sheet is held for review or attendance has not been recorded. The helpdesk can see the reason: call {HELPLINE} with your roll number.
+      </Note>
     );
   } else if (me.error && !me.data) {
     body = (
@@ -204,7 +163,7 @@ export default function PortalResult() {
     body = (
       <div className="card">
         <div className="card-body">
-          <Spinner label="Opening your result…" />
+          <Spinner label="Loading your report…" />
         </div>
       </div>
     );
@@ -215,7 +174,7 @@ export default function PortalResult() {
       <PageHead
         title="My result"
         crumbs={[{ label: 'My portal', to: '/portal' }, { label: 'My result' }]}
-        lede={`${exam?.name ?? 'The examination'}: your marks, rank and selection, and the sheet they were computed from.`}
+        lede={exam?.name ?? 'Recruitment examination'}
       />
       <div className="results-page portal-result">{body}</div>
     </>

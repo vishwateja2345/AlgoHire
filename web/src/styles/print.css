@@ -22,7 +22,6 @@
   .mockpanel,
   .toast-host,
   .crumbs,
-  .confetti,
   .cside,
   .ctop,
   .skip-link {
@@ -32,7 +31,6 @@
     background: #fff;
     border-bottom: 2px solid #000;
   }
-  .masthead .contours,
   .pagehead::before {
     display: none;
   }
@@ -65,11 +63,27 @@
     transform: none !important;
     opacity: 1 !important;
   }
-  .stamp {
-    animation: none !important;
-    opacity: 1 !important;
-  }
 }
 .print-only {
   display: none;
+}
+
+/* The admit card prints its own copy (a second sheet appended to <body>, see admit-sheet.tsx) and nothing else: no shell, no page
+   chrome. A browser that knows named pages gets a margin-free A4 page, as the PDF is; one that does not keeps the 12 mm margin
+   above and admit.css shrinks the sheet to fit inside it. */
+.ph-print-root {
+  display: none;
+}
+@media print {
+  @page admit {
+    size: A4 portrait;
+    margin: 0;
+  }
+  body:has(> .ph-print-root) > :not(.ph-print-root) {
+    display: none !important;
+  }
+  .ph-print-root {
+    display: block;
+    page: admit;
+  }
 }

@@ -1,13 +1,4 @@
-/* Portal shell: utility bar · masthead · primary nav · ticker · page header · footer · officials' console */
-
-/* contour map pattern (hills) reused as texture */
-:root {
-  --contours: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='760' height='200' viewBox='0 0 760 200' fill='none' stroke='%232455ad' stroke-opacity='.2' stroke-width='1.1'><path d='M0 24c70-22 130 20 200 0s140-22 210 2 130 20 200-4 100-16 150 0'/><path d='M0 44c70-20 130 22 200 2s140-20 210 4 130 18 200-6 100-14 150 2'/><path d='M0 64c70-16 130 24 200 4s140-18 210 6 130 16 200-8 100-12 150 4'/><path d='M0 84c70-14 130 26 200 6s140-16 210 8 130 14 200-10 100-10 150 6'/><path d='M0 104c70-10 130 28 200 8s140-14 210 10 130 12 200-12 100-8 150 8'/><path d='M0 124c70-8 130 30 200 10s140-12 210 12 130 10 200-14 100-6 150 10'/><path d='M0 144c70-6 130 30 200 12s140-10 210 12 130 8 200-14 100-4 150 10'/><path d='M0 164c70-4 130 28 200 12s140-8 210 10 130 6 200-12 100-2 150 8'/><path d='M0 184c70-2 130 26 200 12s140-6 210 8 130 4 200-10 100 0 150 6'/></svg>");
-  --contours-light: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='760' height='200' viewBox='0 0 760 200' fill='none' stroke='%23ffffff' stroke-opacity='.10' stroke-width='1.1'><path d='M0 24c70-22 130 20 200 0s140-22 210 2 130 20 200-4 100-16 150 0'/><path d='M0 44c70-20 130 22 200 2s140-20 210 4 130 18 200-6 100-14 150 2'/><path d='M0 64c70-16 130 24 200 4s140-18 210 6 130 16 200-8 100-12 150 4'/><path d='M0 84c70-14 130 26 200 6s140-16 210 8 130 14 200-10 100-10 150 6'/><path d='M0 104c70-10 130 28 200 8s140-14 210 10 130 12 200-12 100-8 150 8'/><path d='M0 124c70-8 130 30 200 10s140-12 210 12 130 10 200-14 100-6 150 10'/><path d='M0 144c70-6 130 30 200 12s140-10 210 12 130 8 200-14 100-4 150 10'/><path d='M0 164c70-4 130 28 200 12s140-8 210 10 130 6 200-12 100-2 150 8'/><path d='M0 184c70-2 130 26 200 12s140-6 210 8 130 4 200-10 100 0 150 6'/></svg>");
-}
-.contours {
-  background: var(--contours) repeat-x right center / auto 100%;
-}
+/* Portal shell: utility bar, masthead, primary navigation, announcement, page header and footer. */
 
 /* ------------------------------------------------------------ utility bar */
 .util {
@@ -35,7 +26,7 @@
 }
 .util a:hover,
 .util button:hover {
-  color: var(--navy-700);
+  color: var(--link-hover);
   text-decoration: underline;
 }
 .util .tools {
@@ -70,7 +61,7 @@
 .util .seg button:hover {
   text-decoration: none;
   background: var(--blue-100);
-  color: var(--navy-900);
+  color: var(--heading);
 }
 .util .seg button[aria-pressed='true']:hover {
   background: var(--navy-700);
@@ -84,7 +75,7 @@
 /* ------------------------------------------------------------ masthead */
 .masthead {
   position: relative;
-  background: #fff;
+  background: var(--paper);
   border-bottom: 1px solid var(--line);
   overflow: hidden;
 }
@@ -110,7 +101,7 @@
 .masthead .titles .name {
   font-size: clamp(1.5rem, 3.2vw, 2.15rem);
   font-weight: 800;
-  color: var(--navy-900);
+  color: var(--heading);
   line-height: 1.05;
   letter-spacing: -0.015em;
 }
@@ -132,10 +123,8 @@
 .exam-chip {
   background: var(--paper);
   border: 1px solid var(--line);
-  border-left: 4px solid var(--sun-500);
   border-radius: var(--r-1);
   padding: 7px 12px;
-  box-shadow: var(--shadow-1);
   min-width: 190px;
 }
 .exam-chip .k {
@@ -147,14 +136,14 @@
 }
 .exam-chip .v {
   font-weight: 700;
-  color: var(--navy-900);
+  color: var(--heading);
   font-size: 0.92rem;
   line-height: 1.25;
 }
 .exam-chip select {
   font: inherit;
   font-weight: 700;
-  color: var(--navy-900);
+  color: var(--heading);
   border: 0;
   background: transparent;
   padding: 0;
@@ -290,6 +279,12 @@
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
 }
+.pnav :is(.cta, .ghost) {
+  white-space: nowrap;
+}
+.pnav :is(.cta, .ghost) svg {
+  flex: none;
+}
 .pnav .who {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -312,7 +307,6 @@
   overflow-y: auto;
   background: var(--paper);
   border: 1px solid var(--line);
-  border-top: 3px solid var(--sun-500);
   box-shadow: var(--shadow-3);
   border-radius: 0 0 var(--r-2) var(--r-2);
   padding: 8px;
@@ -438,13 +432,25 @@
     margin-left: auto;
   }
 }
+@media (max-width: 400px) {
+  .pnav .end {
+    gap: 6px;
+    padding-left: 8px;
+  }
+  .pnav :is(.cta, .ghost) {
+    min-height: 44px;
+    padding-inline: 9px;
+  }
+  .pnav .end a.ghost svg {
+    display: none;
+  }
+}
 
 /* Board announcement */
 .notice-bar {
   background: var(--maroon-800);
   color: #fff;
   font-size: 0.9rem;
-  border-bottom: 3px solid var(--maroon-900);
 }
 .notice-bar .wrap {
   display: flex;
@@ -494,7 +500,7 @@
   margin-bottom: 10px;
 }
 .crumbs a {
-  color: var(--navy-600);
+  color: var(--link);
   text-decoration: none;
 }
 .crumbs a:hover {
@@ -522,6 +528,11 @@
   height: 4px;
   background: var(--sun-500);
   border-radius: 2px;
+}
+@media (max-width: 480px) {
+  .pagehead h1::after {
+    display: none;
+  }
 }
 .pagehead .lede {
   margin: 10px 0 0;
@@ -686,8 +697,16 @@
   font-size: 0.88rem;
 }
 .ctop .btn.ghost {
-  color: #fff;
-  border-color: rgba(255, 255, 255, 0.3);
+  --b-fg: #fff;
+  --b-bd: rgba(255, 255, 255, 0.3);
+}
+/* on the dark bar a hovered or open button gets a faint light wash, never a pale fill under white text */
+.ctop .btn.ghost:hover,
+.ctop .btn.ghost:focus-visible,
+.ctop .btn.ghost[aria-expanded='true'] {
+  --b-bg: rgba(255, 255, 255, 0.12);
+  --b-fg: #fff;
+  --b-bd: rgba(255, 255, 255, 0.55);
 }
 .ctop .cdesk-toggle {
   display: none;
@@ -802,6 +821,9 @@
   --ink-2: #b4c0dc;
   --ink-3: #8393b8;
   --ink-4: #66779f;
+  --heading: var(--ink);
+  --link: var(--blue-300);
+  --link-hover: var(--ink);
   --line: #233153;
   --line-2: #1a2745;
   --bg-strip: #0f182c;

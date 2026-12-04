@@ -15,11 +15,11 @@ type Bag = Record<string, any>;
 /** the message of an `{ error }` placeholder the overview uses for a service that did not answer */
 export function errorOf(x: unknown): string | null {
   if (x === undefined || x === null) return 'no answer';
-  if (!isObj(x)) return null;
+  if (!isObj(x)) return 'invalid response';
   const e = (x as Bag).error;
   if (e === undefined || e === null) return null;
   if (typeof e === 'string') return e;
-  if (isObj(e)) return String(e.message ?? e.code ?? 'error');
+  if (isObj(e)) return e.code ? `${e.code}: ${e.message ?? ''}`.trim() : String(e.message ?? 'error');
   return 'error';
 }
 const n0 = (x: unknown): number => num(x) ?? 0;
@@ -55,8 +55,12 @@ export interface StageView {
 
 const STAGE_LABEL = Object.fromEntries(STAGES.map((s) => [s.id, s.label])) as Record<StageId, string>;
 const mk = (id: StageId, tone: Tone, tag: string, value: string, unit: string, lines: StageLine[]): StageView => ({ id, label: STAGE_LABEL[id], tone, tag, value, unit, lines });
-const unreachable = (id: StageId, why: string): StageView => ({ ...mk(id, 'bad', 'UNREACHABLE', '\u2014', 'no answer', []), unreachable: why });
-const loading = (id: StageId): StageView => mk(id, 'idle', '\u2026', '\u2014', 'loading', []);
+const unreachable = (id: StageId, why: string): StageView => {
+  if (/^(EXAM_NOT_FOUND|NOT_FOUND)\b/.test(why)) return mk(id, 'idle', 'NOT STARTED', 'Not set up yet', '', []);
+  if (/^(FORBIDDEN|UNAUTHORIZED)\b/.test(why)) return mk(id, 'idle', 'RESTRICTED', 'Not shown', 'for your role', []);
+  return { ...mk(id, 'bad', 'UNREACHABLE', 'Not available', '', []), unreachable: why };
+};
+const loading = (id: StageId): StageView => mk(id, 'idle', '\u2026', 'Reading\u2026', '', []);
 
 function applications(a: Bag | undefined): StageView {
   const e = errorOf(a);
@@ -96,8 +100,8 @@ function allocation(a: Bag | undefined): StageView {
   const centres = n0(t.centres);
   const unallocated = n0(ap.unallocated);
   const unseated = n0(ap.unseated);
-  const tone: Tone = centres === 0 ? 'idle' : unallocated > 0 ? 'warn' : unseated > 0 ? 'work' : 'ok';
-  const tag = centres === 0 ? 'NOT STARTED' : unallocated > 0 ? 'DEGRADED' : unseated > 0 ? 'WORKING' : 'HEALTHY';
+  const tone: Tone = unallocated > 0 ? 'bad' : centres === 0 ? 'idle' : unseated > 0 ? 'work' : 'ok';
+  const tag = unallocated > 0 ? 'BLOCKED' : centres === 0 ? 'NOT STARTED' : unseated > 0 ? 'WORKING' : 'HEALTHY';
   return mk('allocation', tone, tag, fmtCount(n0(ap.seated)), 'seated', [
     { label: 'Seats used', value: fmtPct(n0(t.utilisation), 1) },
     { label: 'Not seated', value: fmtCount(unseated) },
@@ -125,18 +129,18 @@ const shiftMs = (date: string, hhmm: string): number => Date.parse(`${date}T${hh
 
 function exam(scan: Bag | undefined, ex: Exam | null, nowMs: number): StageView {
   const att = errorOf(scan) ? null : ((scan!.attendance ?? {}) as Bag);
-  const shifts = (ex?.shifts ?? []).map((s) => ({ s, start: shiftMs(s.date, s.startTime), end: shiftMs(s.date, s.endTime) })).filter((x) => Number.isFinite(x.start) && Number.isFinite(x.end));
+  const shifts = (ex?.shifts ?? []).map((s) => ({ s, start: shiftMs(s.date, s.startTime), end: shiftMs(s.date, s.endTime) })).filter((x) => Number.isFinite(x.start) && Number.isFinite(x.end)).sort((a, b) => a.start - b.start);
   const lines: StageLine[] = [
-    { label: 'Present', value: att ? fmtCount(n0(att.present)) : '\u2014' },
-    { label: 'Absent', value: att ? fmtCount(n0(att.absent)) : '\u2014' },
+    { label: 'Present', value: att ? fmtCount(n0(att.present)) : 'Not available' },
+    { label: 'Absent', value: att ? fmtCount(n0(att.absent)) : 'Not available' },
   ];
-  if (!shifts.length) return mk('exam', 'idle', 'NO SCHEDULE', '\u2014', 'shifts', lines);
+  if (!shifts.length) return mk('exam', 'idle', 'NO SCHEDULE', 'No shifts set', '', lines);
   const first = shifts[0]!;
   const last = shifts[shifts.length - 1]!;
   const now = shifts.find((x) => nowMs >= x.start && nowMs < x.end);
   if (now) return mk('exam', 'work', 'IN PROGRESS', now.s.label, 'under way', [{ label: 'Ends in', value: fmtDur((now.end - nowMs) / 1000) }, ...lines]);
   if (nowMs < first.start) return mk('exam', 'idle', 'NOT STARTED', fmtDur((first.start - nowMs) / 1000), 'to the first shift', lines);
-  if (nowMs >= last.end) return mk('exam', 'ok', 'COMPLETE', `${shifts.length}`, shifts.length === 1 ? 'shift held' : 'shifts held', lines);
+  if (nowMs >= last.end) return mk('exam', 'ok', 'COMPLETE', `${shifts.length}`, shifts.length === 1 ? 'scheduled shift ended' : 'scheduled shifts ended', lines);
   const next = shifts.find((x) => x.start > nowMs)!;
   return mk('exam', 'work', 'BETWEEN SHIFTS', next.s.label, 'next', [{ label: 'Starts in', value: fmtDur((next.start - nowMs) / 1000) }, ...lines]);
 }
@@ -148,13 +152,14 @@ function scanning(a: Bag | undefined): StageView {
   const total = n0(a!.sheets?.total);
   const review = sumValues(a!.review?.openByKind);
   const pending = n0(cov.readPending);
-  const corrupt = n0(cov.corruptOpen);
+  const rescans = n0(cov.presentAwaitingRescan);
   const done = cov.complete === true;
-  const tone: Tone = total === 0 && n0(a!.attendance?.present) === 0 ? 'idle' : corrupt > 0 ? 'warn' : review > 0 || pending > 0 ? 'work' : done ? 'ok' : 'work';
-  const tag = tone === 'idle' ? 'NOT STARTED' : corrupt > 0 ? 'DEGRADED' : review > 0 || pending > 0 ? 'WORKING' : done ? 'COMPLETE' : 'WORKING';
+  const tone: Tone = review > 0 || rescans > 0 ? 'warn' : total === 0 && n0(a!.attendance?.present) === 0 ? 'idle' : done ? 'ok' : 'work';
+  const tag = tone === 'warn' ? 'REVIEW' : tone === 'idle' ? 'NOT STARTED' : done ? 'COMPLETE' : 'WORKING';
   return mk('scanning', tone, tag, fmtCount(total), 'sheets stored', [
     { label: 'To read', value: fmtCount(pending) },
-    { label: 'In review', value: fmtCount(review), tone: review > 0 ? 'warn' : undefined },
+    { label: review === 1 ? 'Open review item' : 'Open review items', value: fmtCount(review), tone: review > 0 ? 'warn' : undefined },
+    { label: rescans === 1 ? 'Rescan outstanding' : 'Rescans outstanding', value: fmtCount(rescans), tone: rescans > 0 ? 'warn' : undefined },
     { label: 'All accounted', value: done ? 'yes' : 'no' },
   ]);
 }
@@ -170,7 +175,7 @@ function scoring(a: Bag | undefined): StageView {
   const tag = eligible === 0 ? 'NOT STARTED' : pending > 0 ? 'WORKING' : final !== undefined && final === latest ? 'COMPLETE' : 'HEALTHY';
   return mk('scoring', tone, tag, fmtCount(Math.max(0, eligible - pending)), 'scored', [
     { label: 'To score', value: fmtCount(pending) },
-    { label: 'Key', value: latest === undefined ? 'none' : `v${latest}${final !== undefined && final === latest ? ' final' : ''}` },
+    { label: 'Answer key', value: latest === undefined ? 'None yet' : `Version ${latest}${final !== undefined && final === latest ? ' (final)' : ''}` },
     { label: 'Eligible', value: fmtCount(eligible) },
   ]);
 }
@@ -185,13 +190,13 @@ function results(r: Bag | undefined, look: Bag | undefined): StageView {
   const nothing = n0(r?.inputs?.marks) === 0 && revisions === 0;
   const lines: StageLine[] = [
     { label: 'Revisions', value: fmtCount(revisions) },
-    { label: gate?.publishAt ? 'At' : 'Blockers', value: gate?.publishAt ? `${fmtDayShort(gate.publishAt)} ${fmtHm(gate.publishAt)}` : fmtCount(blockers), tone: !gate?.publishAt && blockers > 0 && !nothing ? 'warn' : undefined },
+    { label: gate?.publishAt ? (live !== undefined ? 'Published at' : 'Announced for') : 'Blocking publication', value: gate?.publishAt ? `${fmtDayShort(gate.publishAt)} ${fmtHm(gate.publishAt)}` : fmtCount(blockers), tone: !gate?.publishAt && blockers > 0 && !nothing ? 'warn' : undefined },
   ];
-  if (e) lines.push({ label: 'Pipeline detail', value: 'unreachable', tone: 'bad' });
-  if (live !== undefined) return mk('results', 'ok', 'LIVE', `r${live}`, 'live revision', lines);
-  if (gate?.state === 'ANNOUNCED') return mk('results', 'work', 'SEALED', 'sealed', 'until the minute', lines);
-  if (nothing) return mk('results', 'idle', 'NOT STARTED', '\u2014', 'no revision', lines);
-  return mk('results', blockers > 0 ? 'warn' : 'work', blockers > 0 ? 'BLOCKED' : 'WORKING', '\u2014', 'not announced', lines);
+  if (e) lines.push({ label: 'Preparation details', value: 'not available', tone: 'bad' });
+  if (live !== undefined) return mk('results', 'ok', 'LIVE', `Revision ${live}`, 'published', lines);
+  if (gate?.state === 'ANNOUNCED') return mk('results', 'work', 'SCHEDULED', 'Scheduled', 'for publication', lines);
+  if (nothing) return mk('results', 'idle', 'NOT STARTED', 'No result yet', '', lines);
+  return mk('results', blockers > 0 ? 'warn' : 'work', blockers > 0 ? 'BLOCKED' : 'WORKING', 'Not announced', '', lines);
 }
 
 function notifications(a: Bag | undefined): StageView {
@@ -203,8 +208,8 @@ function notifications(a: Bag | undefined): StageView {
   const active = campaigns.find((c) => c.state === 'ACTIVE');
   const critical = n0(a!.alerts?.openCritical);
   const pending = n0(by.PENDING);
-  const tone: Tone = total === 0 ? 'idle' : critical > 0 ? 'bad' : active ? 'work' : pending > 0 ? 'warn' : 'ok';
-  const tag = total === 0 ? 'NOT STARTED' : critical > 0 ? 'FAILING' : active ? 'SENDING' : pending > 0 ? 'DEGRADED' : 'COMPLETE';
+  const tone: Tone = critical > 0 ? 'bad' : total === 0 ? 'idle' : active ? 'work' : pending > 0 ? 'warn' : 'ok';
+  const tag = critical > 0 ? 'FAILING' : total === 0 ? 'NOT STARTED' : active ? 'SENDING' : pending > 0 ? 'DEGRADED' : 'COMPLETE';
   return mk('notifications', tone, tag, fmtCount(n0(by.REACHED)), 'candidates reached', [
     { label: 'Waiting', value: fmtCount(pending), tone: pending > 0 && !active ? 'warn' : undefined },
     { label: 'Campaign', value: active ? 'sending' : campaigns[0] ? String(campaigns[0].state).toLowerCase() : 'none' },
@@ -224,7 +229,7 @@ function departments(d: Bag | undefined): StageView {
   const tag = list.length === 0 ? 'NOT STARTED' : dead > 0 ? 'FAILING' : pending > 0 ? 'WORKING' : delivered > 0 ? 'COMPLETE' : 'NOT STARTED';
   return mk('departments', tone, tag, fmtCount(delivered), 'notifications delivered', [
     { label: 'Waiting', value: fmtCount(pending) },
-    { label: 'Dead', value: fmtCount(dead), tone: dead > 0 ? 'bad' : undefined },
+    { label: 'Failed deliveries', value: fmtCount(dead), tone: dead > 0 ? 'bad' : undefined },
     { label: 'Departments', value: fmtCount(list.length) },
   ]);
 }
@@ -289,7 +294,7 @@ export function evaluateInvariants(r: InvResp | null): InvEval {
     if (!r) state = 'unknown';
     else if (failed.length) state = 'violated';
     else if (blockedBy.length) state = 'unreachable';
-    else if (!checks.length) state = 'unknown';
+    else if (def.ids.some((id) => !checks.some((c) => c.id === id))) state = 'unknown';
     else state = 'holding';
     return { def, state, checks, failed, blockedBy };
   });
@@ -299,7 +304,8 @@ export function evaluateInvariants(r: InvResp | null): InvEval {
   const supporting = { checks: supportingChecks, failed: supportingFailed, state: (!r ? 'unknown' : supportingFailed.length ? 'violated' : supportingChecks.length ? 'holding' : 'unknown') as InvState };
 
   const failed = all.filter((c) => !c.ok).length;
-  const couldNotRun = unreachable.reduce((s, svc) => s + (EXPECTED_CHECKS[svc]?.length ?? 0), 0);
+  const reported = new Set(all.map((c) => c.id));
+  const couldNotRun = r ? Object.values(EXPECTED_CHECKS).flat().filter((id) => !reported.has(id)).length : 0;
   return {
     rows,
     supporting,
@@ -315,6 +321,26 @@ export function evaluateInvariants(r: InvResp | null): InvEval {
       unconfirmed: rows.filter((x) => x.state === 'unreachable' || x.state === 'unknown').length,
     },
   };
+}
+
+/* ------------------------------------------------------------------ throughput history */
+export interface Point {
+  t: number;
+  v: number;
+}
+type Sample = { t: number; waiting: number; sentPerMin: number; handledPerMin: number };
+
+/** the backlog over time, for the one chart */
+export const waitingSeries = (samples: Sample[] | undefined): Point[] => (samples ?? []).map((x) => ({ t: x.t, v: x.waiting }));
+
+/**
+ * How fast messages arrive and are handled, per minute (null when there is no reading). The broker reports the two counters on
+ * different ticks, so a single row often carries a fresh value for only one of them; the last two readings together hold one of each.
+ */
+export function latestRate(samples: Sample[] | undefined): { sent: number; handled: number } | null {
+  const tail = (samples ?? []).slice(-2);
+  if (!tail.length) return null;
+  return { sent: Math.max(...tail.map((x) => x.sentPerMin)), handled: Math.max(...tail.map((x) => x.handledPerMin)) };
 }
 
 export { serviceOfCheck };

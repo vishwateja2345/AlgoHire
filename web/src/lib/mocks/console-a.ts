@@ -2,7 +2,8 @@
    The world is stateful (runs progress with the clock, a cancelled centre really empties, a resolved dispute leaves the queue) and
    internally consistent (the finance summary is derived from the same ledger the table pages through), so every desk can be
    reviewed offline. Everything is derived from `world.ts` (450 centres, 30 districts) so the numbers agree with the rest of the app. */
-import { DISTRICTS } from '../reference';
+import { DISTRICTS, districtName } from '../reference';
+import { searchCentres } from '../search';
 import { ANY, DAY, HOUR, MIN, accepted, bad, between, conflict, created, err, hex, notFound, pickFrom, reg, rng, scn, uuidFrom } from './core';
 import type { Ctx } from './core';
 import { mySeat } from './portal';
@@ -425,7 +426,7 @@ function summaryOf(withCentres: boolean) {
   const oneCentre = (c: ACentre) => {
     const shifts = [0, 1, 2].map((s) => ({ shift: s + 1, ...view(capOf(c, s), c.assigned[s]!, c.status === 'ACTIVE' ? c.groundSeats : 0, c.groundAssigned[s]!, c.status === 'ACTIVE' ? c.scribeSlots : 0, c.scribeAssigned[s]!) }));
     const t = view(sum(shifts.map((x) => x.capacity)), sum(shifts.map((x) => x.assigned)), sum(shifts.map((x) => x.ground.capacity)), sum(shifts.map((x) => x.ground.assigned)), sum(shifts.map((x) => x.scribe.capacity)), sum(shifts.map((x) => x.scribe.assigned)));
-    return { centreId: c.centreId, name: c.name, district: c.district, status: c.status, ...t, shifts };
+    return { centreId: c.centreId, name: c.name, district: c.district, address: c.address, status: c.status, ...t, shifts };
   };
   const cs = A.centres.map(oneCentre);
   const tot = view(sum(cs.map((c) => c.capacity)), sum(cs.map((c) => c.assigned)), sum(cs.map((c) => c.ground.capacity)), sum(cs.map((c) => c.ground.assigned)), sum(cs.map((c) => c.scribe.capacity)), sum(cs.map((c) => c.scribe.assigned)));
@@ -470,8 +471,8 @@ reg('GET', '/api/v1/exams/:examId/allocation/centres', ['controller', 'helpdesk'
   const district = c.query.get('district');
   const status = c.query.get('status');
   const limit = Number(c.query.get('limit') ?? 1000);
-  const items = A.centres
-    .filter((x) => (!district || x.district === district) && (!status || x.status === status))
+  const filtered = A.centres.filter((x) => (!district || x.district === district) && (!status || x.status === status));
+  const items = searchCentres(filtered, c.query.get('q') ?? '', districtName)
     .slice(0, limit)
     .map((x) => ({
       centreId: x.centreId, name: x.name, district: x.district, address: x.address, status: x.status, seatsPerShift: x.seatsPerShift, groundSeats: x.groundSeats, scribeSlots: x.scribeSlots, cancelReason: x.cancelReason, cancelledAt: x.cancelledAt,
@@ -1423,10 +1424,10 @@ reg('POST', '/api/v1/exams/:examId/notifications/campaigns/:id/reconcile', ['res
 
 interface MAlert { id: string; kind: string; severity: 'info' | 'warning' | 'critical'; service: string; subject: string; message: string; ref: Record<string, unknown>; createdAt: string; ackedBy: string | null; ackedAt: string | null; smsNotificationId: string | null }
 const ALERTS: MAlert[] = [
-  { id: uuidFrom('alert:1'), kind: 'PAYMENT_DISPUTED', severity: 'warning', service: 'payments', subject: 'Payment needs a decision', message: 'The callback and the status query disagree for 3 payments; finance reviews them.', ref: { disputes: 3 }, createdAt: isoAt(T0 - 3 * HOUR), ackedBy: null, ackedAt: null, smsNotificationId: null },
-  { id: uuidFrom('alert:2'), kind: 'CARD_RENDER_PARKED', severity: 'warning', service: 'admitcards', subject: '3 admit cards could not be generated', message: 'Three cards failed 5 times and are parked; "Heal run" re-queues them.', ref: { parked: 3 }, createdAt: isoAt(T0 - 50 * MIN), ackedBy: null, ackedAt: null, smsNotificationId: null },
+  { id: uuidFrom('alert:1'), kind: 'payment.disputed', severity: 'warning', service: 'payments', subject: 'Payment needs a decision', message: 'The payment provider’s confirmation and our own check disagree for 3 payments; finance reviews them.', ref: { disputes: 3 }, createdAt: isoAt(T0 - 3 * HOUR), ackedBy: null, ackedAt: null, smsNotificationId: null },
+  { id: uuidFrom('alert:2'), kind: 'CARD_RENDER_FAILED', severity: 'warning', service: 'admitcards', subject: '3 admit cards could not be generated', message: 'Three admit cards failed five times and are set aside; a repair run puts them back in line.', ref: { parked: 3 }, createdAt: isoAt(T0 - 50 * MIN), ackedBy: null, ackedAt: null, smsNotificationId: null },
   { id: uuidFrom('alert:3'), kind: 'CAPACITY_SHORTFALL', severity: 'critical', service: 'allocation', subject: 'Applicants without a seat', message: '14 applicants need a ground-floor seat and none is free in their preferred districts.', ref: { unallocated: 14 }, createdAt: isoAt(T0 - 26 * HOUR), ackedBy: ACCOUNTS.find((a) => a.role === 'controller')!.sub, ackedAt: isoAt(T0 - 25 * HOUR), smsNotificationId: uuidFrom('sms:alert3') },
-  { id: uuidFrom('alert:4'), kind: 'SMS_VENDOR_DROPS', severity: 'info', service: 'notifications', subject: 'SMS vendor dropped messages silently', message: '2.0% of SMS had no delivery receipt; they were sent again on WhatsApp.', ref: { rate: 0.02 }, createdAt: isoAt(T0 - 25 * HOUR), ackedBy: ACCOUNTS.find((a) => a.role === 'results_officer')!.sub, ackedAt: isoAt(T0 - 24 * HOUR), smsNotificationId: null },
+  { id: uuidFrom('alert:4'), kind: 'NOTIFY_WITHDRAWAL_AFTER_PUBLISH', severity: 'warning', service: 'notifications', subject: 'revision 1', message: 'result.revision_withdrawn arrived for a revision that was already published; notifications continue', ref: { reason: 'staging error' }, createdAt: isoAt(T0 - 25 * HOUR), ackedBy: ACCOUNTS.find((a) => a.role === 'results_officer')!.sub, ackedAt: isoAt(T0 - 24 * HOUR), smsNotificationId: null },
 ];
 reg('GET', '/api/v1/exams/:examId/notifications/alerts', STAFF, (c) => {
   if (empty(c)) return { examId: EXAM, alerts: [] };
