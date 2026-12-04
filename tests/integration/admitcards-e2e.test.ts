@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { build } from 'esbuild';
 import { Client } from 'minio';
@@ -22,15 +22,17 @@ import type { Harness } from './admitcards-helpers';
  */
 
 const ROOT = path.resolve(__dirname, '../..');
-const MGMT = process.env.RABBIT_MGMT_URL ?? 'http://localhost:15672/api';
-const MGMT_AUTH = `Basic ${Buffer.from(process.env.RABBIT_MGMT_AUTH ?? 'ph:ph').toString('base64')}`;
-const AMQP_BASE = (process.env.AMQP_URL ?? 'amqp://ph:ph@localhost:5672').replace(/\/+$/, '');
+const brokerUrl = new URL(process.env.AMQP_URL ?? 'amqp://ph:ph@localhost:5672');
+const managementBase = (process.env.RABBITMQ_MGMT_URL ?? `http://${brokerUrl.hostname}:15672`).replace(/\/$/, '');
+const MGMT = process.env.RABBIT_MGMT_URL ?? `${managementBase}/api`;
+const brokerUser = decodeURIComponent(brokerUrl.username);
+const credentials = `${brokerUser}:${decodeURIComponent(brokerUrl.password)}`;
+const MGMT_AUTH = `Basic ${Buffer.from(process.env.RABBIT_MGMT_AUTH ?? credentials).toString('base64')}`;
 const cfg = loadConfig('admitcards', 0, { database: false });
-const BUNDLE_DIR = path.join(__dirname, 'admitcards-bundle-tmp');
 
 async function mgmt(method: 'PUT' | 'DELETE', p: string, body?: unknown): Promise<void> {
-  const r = await fetch(`${MGMT}${p}`, { method, headers: { authorization: MGMT_AUTH, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
-  if (!r.ok && r.status !== 404) throw new Error(`RabbitMQ management ${method} ${p} -> ${r.status}`);
+  const r = await fetch(`${MGMT}${p}`, { method, headers: { authorization: MGMT_AUTH, 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15_000) });
+  if (!r.ok && !(method === 'DELETE' && r.status === 404)) throw new Error(`RabbitMQ management ${method} ${p} -> ${r.status}`);
 }
 
 interface Proc {
@@ -55,8 +57,11 @@ function defineE2E(label: string, o: { bundle: boolean; apiPort: number; workerP
     const N = o.n;
     const examId = `e2e-${randomUUID().slice(0, 8)}`;
     const vhost = `e2e-admitcards-${randomUUID().slice(0, 8)}`;
-    const amqp = `${AMQP_BASE}/${encodeURIComponent(vhost)}`; // a private vhost: other services consume the same event types on the default one
-    const bundlePath = path.join(BUNDLE_DIR, `${label.replace(/\W+/g, '-')}.cjs`);
+    const testBroker = new URL(brokerUrl);
+    testBroker.pathname = `/${encodeURIComponent(vhost)}`;
+    const amqp = testBroker.toString();
+    let bundleDir: string | undefined;
+    let bundlePath: string;
 
     let db: TestDb;
     let broker: Broker;
@@ -72,7 +77,7 @@ function defineE2E(label: string, o: { bundle: boolean; apiPort: number; workerP
       const args = o.bundle ? [bundlePath] : ['--import', 'tsx', 'services/admitcards/main.ts'];
       const child = spawn(process.execPath, args, {
         cwd: ROOT,
-        env: { ...process.env, ROLE: role, PORT: String(port), DATABASE_URL: db.url, AMQP_URL: amqp, LOG_LEVEL: 'warn', CARDS_CHUNK_SIZE: '20', CARDS_PLAN_BATCH: '50', CARDS_RENDER_CONCURRENCY: '4', CARDS_SWEEP_AGE_MS: '4000', CARDS_ATTEMPT_RECENT_MS: '4000' },
+        env: { ...process.env, ROLE: role, PORT: String(port), DATABASE_URL: db.url, AMQP_URL: amqp, LOG_LEVEL: 'warn', CHAOS_ENABLED: 'true', CARDS_CHUNK_SIZE: '20', CARDS_PLAN_BATCH: '50', CARDS_RENDER_CONCURRENCY: '4', CARDS_SWEEP_AGE_MS: '4000', CARDS_ATTEMPT_RECENT_MS: '4000' },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       const out: string[] = [];
@@ -101,6 +106,10 @@ function defineE2E(label: string, o: { bundle: boolean; apiPort: number; workerP
 
     beforeAll(async () => {
       if (o.bundle) {
+        const tmp = path.join(ROOT, 'tmp');
+        mkdirSync(tmp, { recursive: true });
+        bundleDir = mkdtempSync(path.join(tmp, 'admitcards-e2e-'));
+        bundlePath = path.join(bundleDir, 'admitcards.cjs');
         await build({
           entryPoints: [path.join(ROOT, 'services/admitcards/main.ts')],
           outfile: bundlePath,
@@ -114,7 +123,7 @@ function defineE2E(label: string, o: { bundle: boolean; apiPort: number; workerP
         });
       }
       await mgmt('PUT', `/vhosts/${encodeURIComponent(vhost)}`);
-      await mgmt('PUT', `/permissions/${encodeURIComponent(vhost)}/ph`, { configure: '.*', write: '.*', read: '.*' });
+      await mgmt('PUT', `/permissions/${encodeURIComponent(vhost)}/${encodeURIComponent(brokerUser)}`, { configure: '.*', write: '.*', read: '.*' });
       db = await createTestDb('admitcards');
       broker = new Broker(amqp, createLogger('e2e', 'e2e', 'silent'));
       await broker.start();
@@ -161,7 +170,7 @@ function defineE2E(label: string, o: { bundle: boolean; apiPort: number; workerP
           /* best effort */
         }
       }
-      if (o.bundle) rmSync(BUNDLE_DIR, { recursive: true, force: true });
+      if (bundleDir) rmSync(bundleDir, { recursive: true, force: true });
     }, 60_000);
 
     it('release -> the worker is SIGKILLed after committing its 2nd message (before the ack) -> a replacement finishes: no gap, no duplicate', async () => {

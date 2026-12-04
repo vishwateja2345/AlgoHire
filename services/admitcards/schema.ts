@@ -53,6 +53,8 @@ export const candidates = pgTable(
     rollNo: text('roll_no').notNull(),
     name: text('name').notNull().default(''),
     dob: text('dob').notNull().default(''),
+    /** reservation category code (GEN, OBC, SC, ST, EWS) printed on the card; null for candidates stored before the column existed (the card then omits the cell) */
+    category: text('category'),
     photoKey: text('photo_key'),
     photoSha256: text('photo_sha256'),
     photoVersion: integer('photo_version').notNull().default(0),

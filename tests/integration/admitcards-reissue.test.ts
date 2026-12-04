@@ -388,6 +388,31 @@ describe('seat.released', () => {
       await h.close();
     }
   });
+
+  it('a release names the assignment version it freed: a late one for version 1 leaves the same seat, re-assigned as version 2, alone', async () => {
+    const { h } = await issuedWorld(6);
+    try {
+      const cur = (await liveCard(h, 4))!;
+      const seat = { candidateId: cid(4), rollNo: roll(4), centreId: cur.centre_id, shift: cur.shift, seatNo: cur.seat_no, reason: 'REALLOCATION_NO_SEAT' };
+      await deliver(h, 'seat.released', { items: [{ ...seat, assignmentVersion: 1 }] });
+      expect((await cardsOf(h, 4)).map((c) => [c.status, c.reason])).toEqual([['SUPERSEDED', 'SEAT_CHANGED']]);
+
+      // re-seated in the very same seat as version 2; then the release of version 1 arrives AGAIN, late (another message)
+      await assignSeats(h, [{ n: 4, centreId: cur.centre_id, shift: cur.shift, seatNo: cur.seat_no, version: 2 }], 'TOPUP');
+      await deliver(h, 'seat.released', { items: [{ ...seat, assignmentVersion: 1 }] });
+      expect(await one(h, `select released, assignment_version from seats where exam_id = $1 and candidate_id = $2`, [h.examId, cid(4)])).toEqual({ released: false, assignment_version: 2 });
+      expect((await cardsOf(h, 4)).map((c) => [c.version, c.status])).toEqual([[1, 'SUPERSEDED'], [2, 'QUEUED']]);
+      await runJobs(h);
+      expect(await liveCard(h, 4)).toMatchObject({ version: 2, status: 'ISSUED' });
+      await expectInvariants(h);
+
+      // the release of the CURRENT version does free it
+      await deliver(h, 'seat.released', { items: [{ ...seat, reason: 'WITHDRAWN', assignmentVersion: 2 }] });
+      expect((await cardsOf(h, 4)).map((c) => [c.version, c.status])).toEqual([[1, 'SUPERSEDED'], [2, 'WITHDRAWN']]);
+    } finally {
+      await h.close();
+    }
+  });
 });
 
 describe('scenario 3: a centre cancels', () => {

@@ -11,8 +11,10 @@ import type { Loaded } from './reissue';
  * Event consumers (queue q.admitcards.inputs). Every handler runs inside the kernel's inbox transaction, so a
  * redelivered message is a no-op, and is ALSO safe for events that arrive late or out of order:
  *   - candidates:  WITHDRAWN is sticky; a photo only moves forward (higher photo.version); rows made by an
- *                  out-of-order event stay `completed = false` until application.completed arrives
- *   - seats:       only a higher assignmentVersion overwrites; a release only applies to the seat it names
+ *                  out-of-order event stay `completed = false` until application.completed arrives; the category printed
+ *                  on the card comes with application.completed (a later non-empty value wins, an empty one never erases)
+ *   - seats:       only a higher assignmentVersion overwrites; a release only applies to the seat it names, and (when it
+ *                  says which assignment version it freed) never to a NEWER assignment of that same seat
  *   - centres:     last writer wins by the event's own timestamp, not by arrival
  * Each handler takes the locks of locks.ts FIRST (the shared centre-facts lock, then the candidates' advisory locks),
  * changes the facts, then lets the card state machine (reissue.ts) decide what happens to their cards.
@@ -67,11 +69,12 @@ export async function onApplicationCompleted(tx: Tx, deps: Deps, env: Env<'appli
   const old = new Map<string, { name: string; dob: string; photo_version: number }>(before.rows.map((r) => [r.candidate_id, r]));
 
   await tx.query(
-    `insert into candidates (exam_id, candidate_id, roll_no, name, dob, photo_key, photo_sha256, photo_version, status, completed)
-     select $1, v.candidate_id, v.roll_no, v.name, v.dob, v.photo_key, v.photo_sha, v.photo_version, 'ACTIVE', true
-       from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::int[]) as v(candidate_id, roll_no, name, dob, photo_key, photo_sha, photo_version)
+    `insert into candidates (exam_id, candidate_id, roll_no, name, dob, photo_key, photo_sha256, photo_version, category, status, completed)
+     select $1, v.candidate_id, v.roll_no, v.name, v.dob, v.photo_key, v.photo_sha, v.photo_version, v.category, 'ACTIVE', true
+       from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::text[], $8::int[], $9::text[]) as v(candidate_id, roll_no, name, dob, photo_key, photo_sha, photo_version, category)
      on conflict (exam_id, candidate_id) do update set
         roll_no = excluded.roll_no, name = excluded.name, dob = excluded.dob, completed = true,
+        category = coalesce(excluded.category, candidates.category),
         photo_key = case when excluded.photo_version > candidates.photo_version then excluded.photo_key else candidates.photo_key end,
         photo_sha256 = case when excluded.photo_version > candidates.photo_version then excluded.photo_sha256 else candidates.photo_sha256 end,
         photo_version = greatest(candidates.photo_version, excluded.photo_version),
@@ -85,10 +88,13 @@ export async function onApplicationCompleted(tx: Tx, deps: Deps, env: Env<'appli
       items.map((i) => i.photo.key),
       items.map((i) => i.photo.sha256),
       items.map((i) => i.photo.version),
+      items.map((i) => i.category.trim() || null), // an empty category is "not given": it never overwrites a known one
     ],
   );
 
-  // candidates we already knew whose photo moved forward or whose printed details changed: their live cards need a verdict
+  // candidates we already knew whose photo moved forward or whose printed details changed: their live cards need a verdict.
+  // (category is deliberately not compared: the application locks it at submission, and storing it for a candidate whose card
+  // was issued before the column existed must not reissue that card)
   const changedDetails = new Set<string>();
   const touched: string[] = [];
   for (const it of items) {
@@ -175,13 +181,15 @@ export async function onSeatReleased(tx: Tx, deps: Deps, env: Env<'seat.released
   if (items.length === 0) return;
   await lockForDecision(tx, env.examId, items.map((i) => i.candidateId));
 
-  // a release only frees the seat it names: a late release of an old seat must not touch the candidate's newer seat
+  // a release only frees the seat it names: a late release of an old seat must not touch the candidate's newer seat, and (the
+  // release carries the version of the assignment it freed) a late release of version N must not free the same seat re-assigned as N+1
   const freed = await tx.query(
     `update seats s set released = true, updated_at = now()
-       from unnest($2::text[], $3::text[], $4::int[], $5::int[]) as v(candidate_id, centre_id, shift, seat_no)
+       from unnest($2::text[], $3::text[], $4::int[], $5::int[], $6::int[]) as v(candidate_id, centre_id, shift, seat_no, assignment_version)
       where s.exam_id = $1 and s.candidate_id = v.candidate_id and s.centre_id = v.centre_id and s.shift = v.shift and s.seat_no = v.seat_no and not s.released
+        and (v.assignment_version is null or s.assignment_version <= v.assignment_version)
       returning s.candidate_id`,
-    [env.examId, items.map((i) => i.candidateId), items.map((i) => i.centreId), items.map((i) => i.shift), items.map((i) => i.seatNo)],
+    [env.examId, items.map((i) => i.candidateId), items.map((i) => i.centreId), items.map((i) => i.shift), items.map((i) => i.seatNo), items.map((i) => i.assignmentVersion ?? null)],
   );
   const text = new Map(items.map((i) => [i.candidateId, i.reason]));
   const changed = freed.rows.map((r) => r.candidate_id as string);

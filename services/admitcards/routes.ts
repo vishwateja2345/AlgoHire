@@ -352,7 +352,8 @@ export function routes(ctx: ServiceContext): RouteDef[] {
             ordinal: card.ordinal ?? null,
             runDone,
             runTotal,
-            ahead: card.ordinal != null && runDone != null ? Math.max(0, card.ordinal - runDone - 1) : null,
+            // same definition as the lookup status page (aheadOfYou), so the two never show a candidate different numbers
+            ahead: card.ordinal != null && runDone != null ? Math.max(0, card.ordinal - runDone) : null,
             urgent: card.run_id === null,
           });
         }

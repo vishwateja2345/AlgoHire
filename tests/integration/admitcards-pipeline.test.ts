@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { QUEUES } from '@ph/contracts';
+import { QUEUES, registry } from '@ph/contracts';
 import { sleep } from '@ph/kernel';
 import { startRun, planRun, planBatch } from '../../services/admitcards/planner';
 import { renderChunk, SimulatedCrash } from '../../services/admitcards/render';
@@ -204,6 +204,20 @@ describe('render: exactly-once issue, replays, crashes, duplicates', () => {
       expect(it.shift).toMatchObject({ id: expect.any(Number), label: expect.stringContaining('Shift'), date: expect.any(String), startTime: expect.any(String), endTime: expect.any(String) });
       expect(it.accommodations).toEqual({ groundFloor: false, scribe: false });
       expect(parseCardToken(h.deps.qrSecret, it.token)).toEqual({ candidateId: it.candidateId, version: 1 });
+    }
+  });
+
+  it('scenario 17: the v2 payloads it emitted down-cast (the relay\'s dual-publish copy) to valid v1 events with exactly the v1 fields, token and key intact', async () => {
+    const batches = await events<{ items: any[] }>(h, 'card.issued');
+    expect(batches.length).toBeGreaterThan(0);
+    for (const e of batches) {
+      expect(e.version).toBe(2);
+      const v1 = registry.get('card.issued').schemas[1]!.parse(registry.toVersion('card.issued', 1, e.payload)) as { items: any[] };
+      expect(v1.items).toHaveLength(e.payload.items.length);
+      v1.items.forEach((old, i) => {
+        const cur = e.payload.items[i];
+        expect(old).toEqual({ candidateId: cur.candidateId, rollNo: cur.rollNo, version: cur.version, token: cur.token, objectKey: cur.objectKey, centre: cur.centre.name, shift: cur.shift.id, seatNo: cur.seatNo, issuedAt: cur.issuedAt });
+      });
     }
   });
 });

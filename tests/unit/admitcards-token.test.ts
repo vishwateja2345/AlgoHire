@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
 import { cardUrl, isUuid, parseCardToken, signCardToken } from '../../services/admitcards/token';
+import { mintToken, verifyToken } from '../../services/lookup/tokens';
 
 const SECRET = 'dev-only-qr-secret';
 const CAND = '5b2f6a10-aaaa-4bbb-8ccc-1234567890ab';
@@ -77,6 +78,32 @@ describe('admit card QR token', () => {
         if (pos === t.indexOf('.') || c === t[pos]) return;
         const mutated = `${t.slice(0, pos)}${c}${t.slice(pos + 1)}`;
         expect(parseCardToken(SECRET, mutated)).toBeNull();
+      }),
+      { numRuns: 400 },
+    );
+  });
+});
+
+describe('the lookup service verifies QR tokens with its own implementation: both sides must agree', () => {
+  it('lookup accepts what admitcards signs, and mints byte-identical tokens', () => {
+    for (const version of [1, 2, 255, 256, 65535]) {
+      const t = signCardToken(SECRET, CAND, version);
+      expect(mintToken(SECRET, CAND, version)).toBe(t);
+      expect(verifyToken(SECRET, t)).toEqual({ candidateId: CAND, version });
+    }
+  });
+
+  it('property: any token, genuine or edited by one character, gets the same verdict from both implementations', () => {
+    const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+    fc.assert(
+      fc.property(fc.uuid(), fc.integer({ min: 1, max: 65535 }), fc.nat(38), fc.nat(63), fc.string({ maxLength: 60 }), (uuid, version, pos, pick, junk) => {
+        const id = uuid.toLowerCase();
+        const t = signCardToken(SECRET, id, version);
+        const edited = `${t.slice(0, pos)}${alphabet[pick]}${t.slice(pos + 1)}`;
+        for (const candidate of [t, edited, junk, `${t}.`, t.toUpperCase()]) {
+          expect(verifyToken(SECRET, candidate)).toEqual(parseCardToken(SECRET, candidate));
+        }
+        expect(verifyToken('another-secret', t)).toBeNull();
       }),
       { numRuns: 400 },
     );

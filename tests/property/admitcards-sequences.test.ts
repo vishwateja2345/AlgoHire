@@ -301,7 +301,7 @@ function defineProperty(label: string, o: { k: number; maxBurst: number; maxActi
     beforeAll(async () => {
       base = await makeHarness(o.tuning);
     });
-    afterAll(async () => base.close());
+    afterAll(async () => base?.close());
 
     let run = 0;
     it(

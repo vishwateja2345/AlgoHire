@@ -76,7 +76,7 @@ interface CentreRow {
 export interface RenderContext {
   exam: { name: string; short_name: string; year: number } | undefined;
   centres: Map<string, CentreRow>;
-  cands: Map<string, { name: string; dob: string }>;
+  cands: Map<string, { name: string; dob: string; category: string | null }>;
   shifts: Map<number, ShiftRow>;
 }
 
@@ -84,11 +84,11 @@ export interface RenderContext {
 export async function loadRenderContext(db: Queryable, examId: string, cards: Array<Pick<RenderableCard, 'candidate_id' | 'centre_id'>>): Promise<RenderContext> {
   const exam = (await db.query(`select name, short_name, year, shifts from exam_config where exam_id = $1`, [examId])).rows[0];
   const centreRows = (await db.query(`select centre_id, name, district, address from centres where exam_id = $1 and centre_id = any($2::text[])`, [examId, [...new Set(cards.map((c) => c.centre_id))]])).rows;
-  const candRows = (await db.query(`select candidate_id, name, dob from candidates where exam_id = $1 and candidate_id = any($2::text[])`, [examId, cards.map((c) => c.candidate_id)])).rows;
+  const candRows = (await db.query(`select candidate_id, name, dob, category from candidates where exam_id = $1 and candidate_id = any($2::text[])`, [examId, cards.map((c) => c.candidate_id)])).rows;
   return {
     exam,
     centres: new Map(centreRows.map((r) => [r.centre_id as string, { id: r.centre_id, name: r.name, district: r.district, address: r.address }])),
-    cands: new Map(candRows.map((r) => [r.candidate_id as string, { name: r.name, dob: r.dob }])),
+    cands: new Map(candRows.map((r) => [r.candidate_id as string, { name: r.name, dob: r.dob, category: (r.category as string | null) ?? null }])),
     shifts: new Map(((exam?.shifts ?? []) as ShiftRow[]).map((s) => [s.id, s])),
   };
 }
@@ -121,7 +121,8 @@ export async function buildCardPdf(deps: Deps, ctx: RenderContext, card: Rendera
     examName: ctx.exam.name,
     examShortName: ctx.exam.short_name,
     year: ctx.exam.year,
-    candidate: { rollNo: card.roll_no, name: cand.name, dob: cand.dob },
+    // a candidate stored before the category column existed has none: the card then leaves the cell out
+    candidate: { rollNo: card.roll_no, name: cand.name, dob: cand.dob, ...(cand.category ? { category: cand.category } : {}) },
     photo,
     centre,
     shift,

@@ -105,7 +105,7 @@ describe('admit card HTTP API (real kernel HTTP stack, real Postgres, in-memory 
       await renderChunk(h.deps, h.examId, jobs.sort((a, b) => a.seq - b.seq)[0]!.env.payload);
 
       const waiting = (await (await download(9)).json()) as any;
-      expect(waiting.error.details).toMatchObject({ state: 'QUEUED', ordinal: 9, runDone: 5, runTotal: 12, ahead: 3, urgent: false });
+      expect(waiting.error.details).toMatchObject({ state: 'QUEUED', ordinal: 9, runDone: 5, runTotal: 12, ahead: 4, urgent: false }); // ahead = max(0, ordinal - done), as on the lookup status page
       const first = await download(2);
       expect(first.status).toBe(200); // generated already: downloadable while the run is still going
       // everyone else is rendered next
