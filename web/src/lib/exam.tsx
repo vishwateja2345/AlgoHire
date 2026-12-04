@@ -82,7 +82,7 @@ function remembered(): string | null {
 }
 
 export function ExamProvider({ children }: { children: ReactNode }) {
-  const q = useQuery<Exam[]>(async (signal) => asArray<unknown>(await api('/api/v1/exams', { signal }), 'exams').map(normaliseExam).filter((e): e is Exam => !!e), []);
+  const q = useQuery<Exam[]>(async (signal) => asArray<unknown>(await api('/api/v1/exams?limit=100', { signal }), 'exams').map(normaliseExam).filter((e): e is Exam => !!e), []);
   const [chosen, setChosen] = useState<string | null>(remembered);
   const location = useLocation();
   const navigate = useNavigate();

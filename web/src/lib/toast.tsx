@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState } fro
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError } from './api';
+import { describeError } from './errors';
 import { isStaff } from './reference';
 import { useSession } from './session';
 
@@ -22,10 +23,9 @@ interface ToastApi {
 
 const Ctx = createContext<ToastApi | null>(null);
 
+/** What to tell a person about a failure: a plain sentence, never the server's or the driver's own wording. */
 export function messageOf(e: unknown): string {
-  if (e instanceof ApiError) return e.message;
-  if (e instanceof Error) return e.message;
-  return String(e);
+  return describeError(e).text;
 }
 
 export function ToastProvider({ children }: { children: ReactNode }) {

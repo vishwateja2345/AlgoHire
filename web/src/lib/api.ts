@@ -1,4 +1,7 @@
 import { MOCK } from './mockflag';
+import { ApiError } from './errors';
+
+export { ApiError } from './errors';
 
 export const TOKEN_KEY = 'ph.token';
 export const EXAM_KEY = 'ph.exam';
@@ -12,19 +15,6 @@ export interface Session {
   hubId?: string;
   centreId?: string;
   exp: number;
-}
-
-export class ApiError extends Error {
-  constructor(
-    public status: number,
-    public code: string,
-    message: string,
-    public details?: unknown,
-    public traceId?: string,
-  ) {
-    super(message);
-    this.name = 'ApiError';
-  }
 }
 
 export const getToken = (): string | null => localStorage.getItem(TOKEN_KEY);

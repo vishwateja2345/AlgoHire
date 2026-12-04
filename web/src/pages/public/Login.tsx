@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { FormEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError } from '../../lib/api';
+import { describeError } from '../../lib/errors';
 import { asArray } from '../../lib/extract';
 import { useApi, useDocTitle } from '../../lib/hooks';
 import { ROLE_LABEL, homeFor, landingFor } from '../../lib/reference';
@@ -16,13 +17,8 @@ import { useMediaQuery } from './infokit';
 import './auth.css';
 
 function errorText(e: unknown): string {
-  if (e instanceof ApiError) {
-    if (e.status === 429) return 'Too many attempts. Please wait a minute and try again.';
-    if (e.status === 401) return 'That email and password do not match.';
-    if (e.status === 0) return e.message;
-    return e.message;
-  }
-  return e instanceof Error ? e.message : 'Sign-in failed.';
+  if (e instanceof ApiError && e.status === 401) return 'That email and password do not match.';
+  return describeError(e).text;
 }
 
 const GROUPS: Array<{ title: string; match: (a: DemoAccount) => boolean }> = [

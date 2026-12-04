@@ -2,7 +2,7 @@ import { cloneElement, isValidElement, useId, useState } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import type { LinkProps } from 'react-router-dom';
-import { ApiError } from '../lib/api';
+import { describeError } from '../lib/errors';
 import type { Query } from '../lib/hooks';
 import { Icon } from './Icon';
 import type { IconName } from './Icon';
@@ -115,13 +115,12 @@ export function Empty({ icon = 'inbox', title, children }: { icon?: IconName; ti
 
 /** What went wrong, in words, plus the trace id a helpdesk can look up. */
 export function ErrorNote({ error, onRetry, title = 'We could not load this' }: { error: unknown; onRetry?: () => void; title?: string }) {
-  const e = error instanceof ApiError ? error : null;
-  const msg = e ? e.message : error instanceof Error ? error.message : String(error ?? '');
+  const v = describeError(error);
   return (
-    <Alert tone="bad" title={title}>
-      <span>{msg || 'Something went wrong.'}</span>
-      {e?.traceId ? <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem', marginTop: 2 }}>Reference {e.traceId}</span> : null}
-      {onRetry ? (
+    <Alert tone={v.kind === 'busy' || v.kind === 'offline' || v.kind === 'limited' ? 'warn' : 'bad'} title={title}>
+      <span>{v.text}</span>
+      {v.reference ? <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem', marginTop: 2 }}>Reference {v.reference}</span> : null}
+      {onRetry && v.kind !== 'session' && v.kind !== 'denied' ? (
         <div style={{ marginTop: 8 }}>
           <Btn size="sm" variant="outline" icon="refresh" onClick={onRetry}>
             Try again

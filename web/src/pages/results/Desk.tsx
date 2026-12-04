@@ -1,6 +1,7 @@
 import { useId, useMemo, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { serverNow } from '../../lib/api';
+import { describeError } from '../../lib/errors';
 import { fmtDay, fmtDur, fmtHm } from '../../lib/format';
 import { Alert, Btn, Field } from '../../ui/comp';
 import { HELPLINE } from '../../ui/shell';
@@ -250,7 +251,7 @@ function OutcomeNote({ outcome, cooldown, onRetry }: { outcome: Outcome; cooldow
     case 'error':
       return (
         <Alert tone="warn" title="The result service did not answer">
-          <span>{outcome.error instanceof Error ? outcome.error.message : 'Something went wrong.'}</span>
+          <span>{describeError(outcome.error).text}</span>
           {(outcome.error as { traceId?: string })?.traceId ? (
             <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem' }}>
               Reference {(outcome.error as { traceId?: string }).traceId}

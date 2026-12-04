@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { ApiError, fmtInr } from '../../lib/api';
+import { describeError } from '../../lib/errors';
 import { useExam, useExamPath } from '../../lib/exam';
 import type { Exam, ShiftInfo } from '../../lib/exam';
 import { fmtDay, fmtHm, splitMs } from '../../lib/format';
@@ -177,7 +178,7 @@ function detailLines(d: unknown): string[] {
 /** The server's own words, untouched, and the reference a helpdesk can look up. Codes and status numbers stay out of sight. */
 export function ServerError({ error, title = 'The request did not go through', onRetry, children }: { error: unknown; title?: string; onRetry?: () => void; children?: ReactNode }) {
   const e = error instanceof ApiError ? error : null;
-  const message = e ? e.message : error instanceof Error ? error.message : String(error ?? '');
+  const message = describeError(error).text;
   const lines = e ? detailLines(e.details) : [];
   return (
     <Alert tone="bad" title={title}>

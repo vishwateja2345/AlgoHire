@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import type { FormEvent, MouseEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { ApiError, fmtInr } from '../../lib/api';
+import { describeError } from '../../lib/errors';
 import { useExam } from '../../lib/exam';
 import { useDocTitle } from '../../lib/hooks';
 import { humanise } from '../../lib/labels';
@@ -143,7 +144,7 @@ export default function Register() {
                 </Alert>
               ) : problem ? (
                 <Alert tone="bad" title="Registration did not go through">
-                  {problem instanceof Error ? problem.message : 'Something went wrong.'}
+                  {describeError(problem).text}
                   {problem instanceof ApiError && problem.traceId ? <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem' }}>Reference {problem.traceId}</span> : null}
                 </Alert>
               ) : null}

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CopyButton } from '../../../ui/comp';
+import { describeError } from '../../../lib/errors';
 import { labelOf, useTechnicalNames } from '../../../lib/labels';
 import type { Level } from './attention';
 
@@ -35,7 +36,7 @@ export function Problem({ error, what, onRetry }: { error: unknown; what: string
   return (
     <Note level="bad" title={`${what} could not be read.`}>
       <p>
-        {e?.message || 'The request failed.'}
+        {describeError(error).text}
         {e?.traceId ? <span className="muted"> Reference {e.traceId}</span> : null}
       </p>
       {onRetry ? (

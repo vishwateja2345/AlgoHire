@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ApiError, serverNow } from '../../lib/api';
+import { describeError } from '../../lib/errors';
 import { useExam, useExamPath } from '../../lib/exam';
 import { asArray } from '../../lib/extract';
 import { saveBlob } from '../../lib/download';
@@ -50,7 +51,7 @@ function SheetButton({ path, rollNo }: { path: string; rollNo: string }) {
           <Spinner label="Fetching your sheet…" />
         ) : img.error ? (
           <Alert tone="warn" title="Your sheet could not be shown">
-            {img.error instanceof ApiError ? img.error.message : 'Please try again in a moment.'}
+            {describeError(img.error).text}
           </Alert>
         ) : img.url ? (
           <img src={img.url} alt={`Scan of the answer sheet of roll number ${rollNo}`} style={{ display: 'block', maxWidth: '100%', margin: '0 auto', border: '1px solid var(--line)' }} />
@@ -155,7 +156,7 @@ export default function PortalResult() {
   } else if (me.error && !me.data) {
     body = (
       <Alert tone="warn" title="Your result could not be read just now">
-        <span>{me.error instanceof Error ? me.error.message : 'The result service did not answer.'} This page tries again every couple of seconds.</span>
+        <span>{describeError(me.error).text} This page tries again every couple of seconds.</span>
         {me.error instanceof ApiError && me.error.traceId ? <span className="mono muted" style={{ display: 'block', fontSize: '0.78rem' }}>Reference {me.error.traceId}</span> : null}
       </Alert>
     );

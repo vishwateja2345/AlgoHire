@@ -15,6 +15,7 @@
 import { Component, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { ApiError, fmtInr, serverNow } from '../../lib/api';
+import { describeError } from '../../lib/errors';
 import { saveBlob } from '../../lib/download';
 import { useExam } from '../../lib/exam';
 import { fmtCount, fmtDay, fmtDur, fmtHm, fmtHms, fmtStamp } from '../../lib/format';
@@ -291,9 +292,9 @@ export function errorInfo(e: unknown): ErrInfo {
   if (e instanceof ApiError) {
     const kind: ErrInfo['kind'] =
       e.status === 0 || e.status === 502 || e.status === 503 || e.status === 504 ? 'unavailable' : e.status === 401 || e.status === 403 ? 'forbidden' : e.status === 404 ? 'missing' : e.status === 409 ? 'conflict' : 'other';
-    return { kind, status: e.status, code: e.code, message: e.message, traceId: e.traceId, details: e.details };
+    return { kind, status: e.status, code: e.code, message: describeError(e).text, traceId: e.traceId, details: e.details };
   }
-  return { kind: 'other', status: -1, message: e instanceof Error ? e.message : String(e ?? 'Something went wrong') };
+  return { kind: 'other', status: -1, message: describeError(e).text };
 }
 
 /** A reference an operator can quote when something failed: short, muted, copyable. Shown on error notes only. */
