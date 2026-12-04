@@ -7,6 +7,7 @@ export * from './clock';
 export * from './redis';
 export * from './db';
 export * from './auth';
+export * from './drain';
 export * from './http';
 export * from './httpclient';
 export * from './s3';

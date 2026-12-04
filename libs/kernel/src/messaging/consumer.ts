@@ -9,7 +9,7 @@ import { withTx } from '../db';
 import { PermanentError, errMsg } from '../errors';
 import type { Logger } from '../log';
 import { messageSeconds, messagesTotal } from '../metrics';
-import { recordSpan } from '../spans';
+import { recordSpan, traceSampled } from '../spans';
 import type { Redis } from '../redis';
 import type { Broker } from './broker';
 import { DOWNCAST_HEADER, announceConsumer } from './eventconfig';
@@ -158,7 +158,7 @@ export class ConsumerHost {
       });
       ch.ack(msg);
       messagesTotal.inc({ queue, outcome: dup ? 'duplicate' : 'ok' });
-      if (Math.random() < (spec.spanSample ?? 1)) this.span(spec, env, attempt, t0, dup ? 'duplicate' : 'ok');
+      if (traceSampled(env.traceId, spec.spanSample ?? 1)) this.span(spec, env, attempt, t0, dup ? 'duplicate' : 'ok');
     } catch (err) {
       await this.fail(spec, msg, ch, err, env, attempt, t0);
     } finally {

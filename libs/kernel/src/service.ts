@@ -9,6 +9,7 @@ import { loadConfig } from './config';
 import type { KernelConfig } from './config';
 import { createPool, runMigrations, waitForPg } from './db';
 import type { Pool } from './db';
+import { drainServer } from './drain';
 import { createHttpApp } from './http';
 import type { RouteDef } from './http';
 import { safeEqual } from './ids';
@@ -104,6 +105,7 @@ export async function runService(def: ServiceDef): Promise<ServiceContext> {
   }
   relay?.start();
 
+  let stopping = false;
   const app = createHttpApp({
     cfg,
     routes: typeof def.routes === 'function' ? def.routes(ctx) : (def.routes ?? []),
@@ -119,7 +121,16 @@ export async function runService(def: ServiceDef): Promise<ServiceContext> {
       return { ...out, ...(def.ready ? await def.ready(ctx) : {}) };
     },
     mountInfra: (a) => mountChaos(a, ctx),
-    extend: (a) => def.beforeRoutes?.(a, ctx),
+    extend: (a) => {
+      // once a stop was requested nothing new is started: callers are told to retry (the next instance or the restarted one answers)
+      a.use((_req, res, next) => {
+        if (!stopping) return next();
+        res.setHeader('connection', 'close');
+        res.setHeader('retry-after', '2');
+        res.status(503).json({ error: { code: 'BUSY', message: 'this instance is restarting, retry in a moment', retryable: true } });
+      });
+      def.beforeRoutes?.(a, ctx);
+    },
   });
 
   let server: Server | undefined;
@@ -134,12 +145,11 @@ export async function runService(def: ServiceDef): Promise<ServiceContext> {
 
   await def.start?.(ctx);
 
-  let stopping = false;
   const shutdown = async (sig: string) => {
     if (stopping) process.exit(1);
     stopping = true;
     log.info({ sig }, 'shutting down');
-    server?.close();
+    if (server) await drainServer(server, 5_000);
     await broker.pauseConsuming().catch(() => undefined);
     await consumers.drain(10_000);
     await def.stop?.(ctx);

@@ -168,6 +168,7 @@ export const refundRequests = pgTable(
   (t) => [
     index('refund_requests_due_idx').on(t.examId, t.nextAttemptAt).where(sql`${t.status} = 'PENDING'`),
     index('refund_requests_candidate_idx').on(t.examId, t.candidateId),
+    index('refund_requests_intent_idx').on(t.intentId),
     check('refund_amount_ck', sql`${t.amountPaise} > 0`),
     check('refund_status_ck', sql`${t.status} in ('PENDING','PROCESSED','REJECTED')`),
     check('refund_reason_ck', sql`${t.reason} in ('OBJECTION_UPHELD','DUPLICATE_CHARGE')`),

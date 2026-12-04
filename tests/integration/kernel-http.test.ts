@@ -1,14 +1,16 @@
+import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { Reply, created, createHttpApp, createTestDb, chaos, loadConfig, route, signToken } from '@ph/kernel';
+import { Reply, callJson, created, createHttpApp, createTestDb, chaos, loadConfig, route, signToken } from '@ph/kernel';
 import type { TestDb } from '@ph/kernel';
 
 /** Exercises the HTTP layer every service is built on: auth, validation, idempotency, trace ids, pause. */
 describe('kernel http layer', () => {
   let db: TestDb;
   let server: Server;
+  let callee: Server;
   let base: string;
   let executions = 0;
   const cfg = loadConfig('http-test', 0, { database: false });
@@ -16,6 +18,15 @@ describe('kernel http layer', () => {
 
   beforeAll(async () => {
     db = await createTestDb('ledger');
+    // a component this service calls: paused (503), or failing on its own (500)
+    callee = http.createServer((req, res) => {
+      const paused = req.url === '/paused';
+      res.writeHead(paused ? 503 : 500, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { code: paused ? 'SERVICE_PAUSED' : 'INTERNAL', message: 'secret internal detail' } }));
+    });
+    callee.listen(0);
+    await new Promise((r) => callee.once('listening', r));
+    const calleeBase = `http://127.0.0.1:${(callee.address() as AddressInfo).port}`;
     const routes = [
       route({ method: 'get', path: '/t/public', summary: 'p', auth: 'public', handler: () => ({ ok: true }) }),
       route({ method: 'get', path: '/t/cacheable', summary: 'c', auth: 'public', handler: () => new Reply(200, { ok: true }, { 'cache-control': 'public, max-age=5' }) }),
@@ -23,6 +34,9 @@ describe('kernel http layer', () => {
       route({ method: 'get', path: '/t/db-refused', summary: 'postgres not listening', auth: 'public', handler: () => { throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED', syscall: 'connect' }); } }),
       route({ method: 'get', path: '/t/db-starting', summary: 'postgres starting', auth: 'public', handler: () => { throw Object.assign(new Error('the database system is starting up'), { code: '57P03' }); } }),
       route({ method: 'get', path: '/t/db-real-bug', summary: 'bug', auth: 'public', handler: () => { throw new TypeError("Cannot read properties of undefined (reading 'x')"); } }),
+      route({ method: 'get', path: '/t/up-refused', summary: 'callee gone', auth: 'public', handler: async () => (await callJson('http://127.0.0.1:1', '/x', { timeoutMs: 2000 })).body }),
+      route({ method: 'get', path: '/t/up-paused', summary: 'callee paused', auth: 'public', handler: async () => (await callJson(calleeBase, '/paused')).body }),
+      route({ method: 'get', path: '/t/up-broken', summary: 'callee fails on its own', auth: 'public', handler: async () => (await callJson(calleeBase, '/broken')).body }),
       route({ method: 'get', path: '/t/finance', summary: 'f', auth: ['finance'], handler: (c) => ({ who: c.principal?.role }) }),
       route({ method: 'get', path: '/t/internal', summary: 'i', auth: 'service', handler: () => ({ internal: true }) }),
       route({
@@ -47,6 +61,7 @@ describe('kernel http layer', () => {
   });
   afterAll(async () => {
     server.close();
+    callee.close();
     await db.drop();
   });
 
@@ -136,5 +151,17 @@ describe('kernel http layer', () => {
       expect(text).not.toMatch(/postgres|127\.0\.0\.1|5432|timeout|ECONN/i);
     }
     expect((await call('/t/db-real-bug')).status).toBe(500); // a genuine bug in a handler is still an internal error
+  });
+
+  it('a component this one calls that is gone or paused is 503 UPSTREAM_UNAVAILABLE with Retry-After, never a 500; a callee that fails on its own stays an error', async () => {
+    for (const path of ['/t/up-refused', '/t/up-paused']) {
+      const res = await call(path, { headers: { 'x-trace-id': 'trace-up' } });
+      expect(res.status, path).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('2');
+      const text = await res.text();
+      expect(JSON.parse(text)).toMatchObject({ error: { code: 'UPSTREAM_UNAVAILABLE', retryable: true }, traceId: 'trace-up' });
+      expect(text).not.toMatch(/127\.0\.0\.1|ECONN|fetch failed|SERVICE_PAUSED|secret internal detail/i);
+    }
+    expect((await call('/t/up-broken')).status).toBe(500);
   });
 });

@@ -14,7 +14,7 @@ import { AppError, conflict, forbidden, unauthorized, unprocessable } from './er
 import { safeEqual } from './ids';
 import { log } from './log';
 import { httpRequests, metricsRegistry } from './metrics';
-import { recordSpan } from './spans';
+import { recordSpan, traceSampled } from './spans';
 
 export type RouteAuth = 'public' | 'any' | 'service' | Role[];
 
@@ -124,8 +124,10 @@ export function createHttpApp(o: HttpOptions): Express {
       const route = (req.route?.path as string | undefined) ?? 'unmatched';
       const secs = Number(process.hrtime.bigint() - t0) / 1e9;
       httpRequests.observe({ method: req.method, route, status: String(res.statusCode) }, secs);
-      // mutations and failures are always traced; reads are sampled
-      if (route !== 'unmatched' && (req.method !== 'GET' || res.statusCode >= 400 || Math.random() < 0.02)) {
+      // faults and signed-in changes are always traced; reads, public lookups and the client's own mistakes (a wrong date of
+      // birth, a rate-limit answer) are sampled by trace id: on result day those are millions of requests
+      const readLike = req.method === 'GET' || res.locals.publicRoute === true;
+      if (route !== 'unmatched' && (res.statusCode >= 500 || (!readLike && res.statusCode < 400) || traceSampled(traceId, 0.02))) {
         recordSpan({
           traceId,
           spanId: `${traceId}:${req.method}:${route}:${Date.now()}`,
@@ -180,6 +182,7 @@ export function createHttpApp(o: HttpOptions): Express {
     for (const r of o.routes) {
       const parser = r.rawBody ? express.raw({ type: () => true, limit: r.maxBodyBytes ?? 5 * 1024 * 1024 }) : express.json({ limit: r.maxBodyBytes ?? 2 * 1024 * 1024 });
       app[r.method](r.path, parser, async (req: Request, res: Response) => {
+        res.locals.publicRoute = r.auth === 'public';
         const traceId = (res.getHeader(HEADERS.traceId) as string) ?? newTraceId();
         let principal: Principal | null = null;
         if (r.auth === 'service' || req.header(HEADERS.serviceToken)) {
@@ -287,6 +290,14 @@ function handleError(err: unknown, req: Request, res: Response): void {
     res.status(503).json({ error: { code: 'BUSY', message: 'the service is busy, retry in a moment', retryable: true }, traceId });
     return;
   }
+  // a component this one calls over HTTP that is gone, restarting, paused or too slow (the operator API and the staging of a result
+  // call others): the caller can come back in a moment, and nothing about the callee's address or error is in the body
+  if (isUpstreamUnavailable(err)) {
+    log().warn({ err: (err as Error)?.message, path: req.path }, 'upstream unavailable');
+    res.setHeader('retry-after', '2');
+    res.status(503).json({ error: { code: 'UPSTREAM_UNAVAILABLE', message: 'a component this request depends on did not answer, retry in a moment', retryable: true }, traceId });
+    return;
+  }
   log().error({ err: (err as Error)?.stack ?? String(err), path: req.path }, 'unhandled request error');
   res.status(500).json({ error: { code: 'INTERNAL', message: 'internal error' }, traceId });
 }
@@ -299,6 +310,19 @@ export function isDatabaseUnavailable(err: unknown): boolean {
   if (/^(57P0[123]|53300|08[0-9A-Z]{3})$/.test(code)) return true;
   if ((code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'ETIMEDOUT') && e.syscall === 'connect') return true;
   return typeof e.message === 'string' && /^(Connection terminated (due to connection timeout|unexpectedly)|timeout exceeded when trying to connect|Client has encountered a connection error and is not queryable)/.test(e.message);
+}
+
+/**
+ * A call to another component that got no answer (refused, reset, timed out: undici's "fetch failed", a TimeoutError, the client's open
+ * circuit breaker) or was told "unavailable" (502 / 503 / 504: a paused or restarting component). Matched by name so that this file
+ * does not import the HTTP client.
+ */
+export function isUpstreamUnavailable(err: unknown): boolean {
+  const e = err as { name?: unknown; message?: unknown; status?: unknown } | null;
+  if (!e) return false;
+  if (e.name === 'TransientError' || e.name === 'TimeoutError') return true;
+  if (e.name === 'HttpError') return e.status === 502 || e.status === 503 || e.status === 504;
+  return e.name === 'TypeError' && e.message === 'fetch failed';
 }
 
 export { conflict };

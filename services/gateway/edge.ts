@@ -32,6 +32,17 @@ export function mountEdge(app: Express, ctx: ServiceContext): void {
     next();
   });
 
+  // baseline browser protections on every response (the web app and the API): no framing by other sites, no referrer leaking
+  // paths to other origins, and only this site may use the camera (the admit-card verifier scans a QR code with it)
+  app.use((_req: Request, res: Response, next) => {
+    res.setHeader('x-frame-options', 'DENY');
+    res.setHeader('content-security-policy', "frame-ancestors 'none'");
+    res.setHeader('referrer-policy', 'strict-origin-when-cross-origin');
+    res.setHeader('permissions-policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
+    res.setHeader('cross-origin-opener-policy', 'same-origin');
+    next();
+  });
+
   const proxyFor = (service: ServiceName): RequestHandler => {
     let p = proxies.get(service);
     if (!p) {

@@ -1,0 +1,1 @@
+CREATE INDEX "refund_requests_intent_idx" ON "refund_requests" USING btree ("intent_id");

@@ -24,6 +24,8 @@ import type { RouteDef, ServiceContext } from '@ph/kernel';
 import { sharedReading } from './shared-reading';
 
 const OPS_ROLES = ['admin', 'controller', 'finance', 'scanning_ops', 'results_officer', 'key_expert', 'helpdesk'] as const;
+/** Reading the exam time is harmless and every desk shows it, so every staff role may ask (the sheet reviewers' desk included). */
+const CLOCK_READERS = [...OPS_ROLES, 'reviewer'] as const;
 
 /** Worker deployments (compose service name -> the service whose code they run and its port). */
 export const WORKERS: Record<string, { service: ServiceName; port: number }> = {
@@ -239,7 +241,7 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
       path: '/api/v1/ops/clock',
       summary: 'The virtual clock of an exam',
       tags: ['Ops'],
-      auth: [...OPS_ROLES],
+      auth: [...CLOCK_READERS],
       query: z.object({ examId: z.string() }),
       handler: async (c) => getExamClock(ctx.redis, (c.query as { examId: string }).examId),
     }),
@@ -526,13 +528,17 @@ export function mountSimProxy(app: Express, ctx: ServiceContext): void {
       return;
     }
     const m = /^\/([^/?]+)(\/[^?]*)?(\?.*)?$/.exec(req.url);
-    const sim = m?.[1] as SimulatorName | undefined;
-    if (!sim || !(SIMULATORS as readonly string[]).includes(sim)) {
+    const sim = m?.[1];
+    const pathname = m?.[2] ?? '/';
+    const legacyState = sim === 'legacy-consumer' && req.method === 'GET' && pathname === '/state';
+    const knownSimulator = sim && (SIMULATORS as readonly string[]).includes(sim);
+    if (!legacyState && !knownSimulator) {
       res.status(404).json({ error: { code: 'NOT_FOUND', message: `unknown simulator; one of ${SIMULATORS.join(', ')}` } });
       return;
     }
     try {
-      const url = `${serviceUrl(sim)}${m![2] ?? '/'}${m![3] ?? ''}`;
+      const base = legacyState ? `http://${hostOf('legacy-consumer')}:8206` : serviceUrl(sim as SimulatorName);
+      const url = `${base}${pathname}${m?.[3] ?? ''}`;
       const hasBody = !['GET', 'HEAD'].includes(req.method);
       const r = await fetch(url, {
         method: req.method,
