@@ -19,6 +19,6 @@
       "@ph/domain": ["./libs/domain/src/index.ts"]
     }
   },
-  "include": ["libs", "services", "simulators", "scenarios", "tests", "scripts", "loadtest", "vitest.config.ts"],
+  "include": ["libs", "services", "simulators", "scenarios", "tests", "scripts", "loadtest", "vitest.config.mts"],
   "exclude": ["node_modules", "dist", "web"]
 }

@@ -53,7 +53,7 @@ export function loadConfig(service: string, defaultPort: number, opts: { databas
     instance: `${service}@${hostname}:${process.pid}`,
     role: env('ROLE', 'all') as RuntimeRole,
     port: envInt('PORT', defaultPort),
-    databaseUrl: opts.database === false ? null : env('DATABASE_URL', `postgres://ph:ph@localhost:5432/${service}`),
+    databaseUrl: opts.database === false ? null : env('DATABASE_URL', `postgres://svc_${service}:svc_${service}@localhost:5432/${service}`),
     redisUrl: env('REDIS_URL', 'redis://localhost:6379'),
     amqpUrl: env('AMQP_URL', 'amqp://ph:ph@localhost:5672'),
     s3: {

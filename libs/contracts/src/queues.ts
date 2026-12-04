@@ -66,9 +66,9 @@ export const QUEUES = {
     name: 'q.keys.inputs',
     owner: 'keys',
     kind: 'events',
-    bindings: ['exam.created', 'payment.captured'],
+    bindings: ['exam.created', 'payment.captured', 'seat.assigned'],
     prefetch: 20,
-    description: 'Objection fee confirmations.',
+    description: 'Objection fee confirmations and the roll number -> shift map objections need.',
   }),
   scoringKeys: q({
     name: 'q.scoring.keys',

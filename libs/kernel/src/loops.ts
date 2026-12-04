@@ -1,4 +1,5 @@
-import { errMsg, sleep } from './ids';
+import { errMsg } from './errors';
+import { sleep } from './ids';
 import { withLock } from './redis';
 import type { ServiceContext } from './service';
 

@@ -1,10 +1,13 @@
 import { defineConfig } from 'vitest/config';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 const alias = {
-  '@ph/contracts': path.resolve(__dirname, 'libs/contracts/src/index.ts'),
-  '@ph/kernel': path.resolve(__dirname, 'libs/kernel/src/index.ts'),
-  '@ph/domain': path.resolve(__dirname, 'libs/domain/src/index.ts'),
+  '@ph/contracts': path.resolve(here, 'libs/contracts/src/index.ts'),
+  '@ph/kernel': path.resolve(here, 'libs/kernel/src/index.ts'),
+  '@ph/domain': path.resolve(here, 'libs/domain/src/index.ts'),
 };
 
 // Four projects so that fast pure tests never wait on infrastructure:
