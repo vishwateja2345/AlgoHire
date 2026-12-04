@@ -226,6 +226,44 @@ describe('scoring: final normalisation, staleness, spec corrections and what a c
     expect(await coverage(examId)).toMatchObject({ eligibleSheets: 5, ineligible: 1, pendingScoring: 0 });
   });
 
+  it('a flagged sheet is not scored as far as anybody can tell: no raw marks for the desk or its owner, whichever of the score and the flag came first; clearing it brings them back, voiding removes them for good', async () => {
+    const examId = 'fin-flagged';
+    const w = await world(examId, 12);
+    const http = await h.startHttp(peersOk(1, 1));
+    try {
+      const s = w.sheets[4]!;
+      const ids = { sheetId: s.sheetId, candidateId: s.candidateId, rollNo: s.rollNo };
+      const deskView = async () => (await http.call('GET', `${P(examId)}/marks/${s.rollNo}`, officer)).body;
+      const ownView = () => http.call('GET', `${P(examId)}/marks/me`, candidate(s.candidateId));
+      const scoreRows = async () => (await h.pool.query(`select count(*)::int as n from scores where exam_id = $1 and sheet_id = $2`, [examId, s.sheetId])).rows[0].n as number;
+
+      expect((await deskView()).rawHistory).toHaveLength(1); // scored while it was eligible
+      expect((await ownView()).status).toBe(200);
+
+      // the flag arrives AFTER the scoring (as when sheet.read is handled before sheet.flagged): the row stays (scores are append-only), nobody is shown it
+      await h.deliver('sheet.flagged', examId, { ...ids, reason: 'ABSENT_CONFLICT', detail: 'marked absent' }, { occurredAt: '2026-12-05T10:00:00.000Z' });
+      expect(await scoreRows()).toBe(1);
+      const flagged = await deskView();
+      expect(flagged.sheet).toMatchObject({ eligible: false, flagReason: 'ABSENT_CONFLICT' });
+      expect(flagged.rawHistory).toEqual([]);
+      const own = await ownView();
+      expect(own.status).toBe(404);
+      expect(own.body.error.code).toBe('NO_MARKS');
+
+      // clearing it brings the history back
+      await h.deliver('sheet.cleared', examId, ids, { occurredAt: '2026-12-05T11:00:00.000Z' });
+      expect((await deskView()).rawHistory).toHaveLength(1);
+      expect((await ownView()).status).toBe(200);
+
+      // voiding is for good
+      await h.deliver('sheet.voided', examId, { ...ids, reason: 'rejected by reviewer' });
+      expect((await deskView()).rawHistory).toEqual([]);
+      expect((await ownView()).status).toBe(404);
+    } finally {
+      http.close();
+    }
+  });
+
   it('scenario 14: after publication one shift\'s normalisation is found wrong => corrected spec => new marks, explained (parameters, not the key)', async () => {
     const examId = 'fin-f';
     const w = await world(examId, 120);

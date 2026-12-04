@@ -126,14 +126,15 @@ export function buildRoutes(ctx: ServiceContext, peers: Peers): RouteDef[] {
       description:
         'Only the caller\'s own marks. rawHistory: raw marks per key version and, for each later version, which key changes moved them. marks: normalised marks per (key version, spec version) with the trace ' +
         '{sheetId, imageKey, imageSha256, keyVersion, specVersion, normRunId} and `explain` (key-change reasons that sum to the raw delta + how the normalisation parameters moved). ' +
-        'The normalised marks of a FINAL run are withheld until results has published them.',
+        'The normalised marks of a FINAL run are withheld until results has published them. A sheet that is flagged (absent candidate, conflicting upload, no seat) or voided is not scored: its owner gets 404 NO_MARKS until the flag is cleared.',
       tags: ['Marks'],
       auth: ['candidate'],
       params: examParams,
       handler: async (c) => {
         const { examId } = c.params as { examId: string };
         const sheet = await findSheetByCandidate(pool, examId, c.principal!.sub);
-        if (!sheet || sheet.voided) throw notFound('no marks for you yet', 'NO_MARKS');
+        // a voided or flagged sheet is not scored: its owner has no marks to see (until the flag is cleared)
+        if (!sheet || sheet.voided || !sheet.eligible) throw notFound('no marks for you yet', 'NO_MARKS');
         return buildMarksView(pool, examId, sheet, 'candidate');
       },
     }),
@@ -142,7 +143,7 @@ export function buildRoutes(ctx: ServiceContext, peers: Peers): RouteDef[] {
       method: 'get',
       path: `${P}/marks/:rollNo`,
       summary: "One candidate's marks with full trace and explanations (results desk)",
-      description: 'Everything scoring knows about the roll number, including runs that are not published yet (results desk). The helpdesk sees published runs only.',
+      description: 'Everything scoring knows about the roll number, including runs that are not published yet (results desk). The helpdesk sees published runs only. The raw history of a flagged or voided sheet is not shown (it is not scored; `sheet.eligible` says so).',
       tags: ['Marks'],
       auth: ['results_officer', 'helpdesk'],
       params: z.object({ examId: z.string().min(1), rollNo: z.string().min(1) }),

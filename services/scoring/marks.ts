@@ -64,9 +64,14 @@ export async function buildMarksView(db: Queryable, examId: string, sheet: Sheet
   }
   const keyAt = (v: number) => (sheet.shift === null ? undefined : keys.get(v)?.get(sheet.shift));
 
+  // A sheet that is flagged (absent candidate, conflicting upload, no seat) or voided is NOT scored, as far as anybody can tell. Scores computed before the
+  // flag reached us (sheet.read and sheet.flagged are consumed concurrently, and a flag can also arrive after the scoring) stay in the append-only table
+  // but are not shown; the history comes back with the sheet when the flag is cleared.
+  const scored = sheet.eligible && !sheet.voided;
+
   // raw marks per key version and why they changed
-  const rawHistory = scoreRows.rows.map((r, i) => {
-    const before = i > 0 ? scoreRows.rows[i - 1] : null;
+  const rawHistory = (scored ? scoreRows.rows : []).map((r, i, all) => {
+    const before = i > 0 ? all[i - 1] : null;
     let change: { fromKeyVersion: number; rawDeltaX100: number; reasons: ReturnType<typeof explainChange> } | null = null;
     const rev = revisions.get(r.sheet_rev);
     const pk = before ? keyAt(before.key_version) : undefined;
