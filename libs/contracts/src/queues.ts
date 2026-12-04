@@ -86,6 +86,15 @@ export const QUEUES = {
     prefetch: 20,
     description: 'Sheets to score; scoring workers scale on this queue.',
   }),
+  /** Added by the scoring service (optional addition): which normalisation runs results staged / published. */
+  scoringResults: q({
+    name: 'q.scoring.results',
+    owner: 'scoring',
+    kind: 'events',
+    bindings: ['result.revision_staged', 'result.published'],
+    prefetch: 5,
+    description: 'Which normalisation runs results published: a candidate sees the normalised marks of a FINAL run only once it is published.',
+  }),
   resultsInputs: q({
     name: 'q.results.inputs',
     owner: 'results',

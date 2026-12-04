@@ -1,4 +1,4 @@
-import { crc32 } from 'node:zlib';
+import { crc32, deflateSync, inflateSync } from 'node:zlib';
 import { PNG } from 'pngjs';
 
 /**
@@ -42,11 +42,6 @@ export interface EncodeSheetInput {
 export type DecodeResult =
   | { ok: true; rollNo: string; shift: number; responses: string; confidence: number }
   | { ok: false; kind: 'UNREADABLE' | 'CORRUPT'; reason: string };
-
-export interface DecodeOptions {
-  /** rows with ambiguous bubble darkness tolerated before the sheet is UNREADABLE (default 1: no guessing) */
-  maxAmbiguousRows?: number;
-}
 
 /* ------------------------------------------------------------------ geometry */
 const FID = 24;
@@ -158,9 +153,10 @@ class Canvas {
   rect(x: number, y: number, w: number, h: number, v: number): void {
     for (let yy = Math.max(0, y); yy < Math.min(this.h, y + h); yy++) this.data.fill(v, yy * this.w + Math.max(0, x), yy * this.w + Math.min(this.w, x + w));
   }
-  disc(cx: number, cy: number, r: number, v: number, rInner = -1): void {
+  /** Filled disc of radius r; with rInner it is a ring (pixels strictly inside rInner stay untouched). */
+  disc(cx: number, cy: number, r: number, v: number, rInner?: number): void {
     const r2 = r * r;
-    const ri2 = rInner * rInner;
+    const ri2 = rInner === undefined ? -1 : rInner * rInner;
     for (let y = Math.floor(cy - r); y <= Math.ceil(cy + r); y++) {
       for (let x = Math.floor(cx - r); x <= Math.ceil(cx + r); x++) {
         const d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
@@ -223,12 +219,12 @@ export function encodeSheet(input: EncodeSheetInput): Buffer {
 
   const cols = Math.ceil(nq / ROWS_PER_COL);
   for (let col = 0; col < cols; col++) {
-    OPTIONS.forEach((o, k) => c.text(o, COL_X0 + col * COL_W + BUBBLE_DX[k]! - 3, GRID_TOP - 16, 2, 90));
+    OPTIONS.forEach((o, k) => c.text(o, COL_X0 + col * COL_W + BUBBLE_DX[k]! - 3, GRID_TOP - 16, 2, 0));
   }
   for (let q = 0; q < nq; q++) {
     const label = String(q + 1);
     const { y } = bubbleCenter(q, 0);
-    c.text(label, COL_X0 + Math.floor(q / ROWS_PER_COL) * COL_W + 22 - label.length * 8, y - 5, 2, 90);
+    c.text(label, COL_X0 + Math.floor(q / ROWS_PER_COL) * COL_W + 22 - label.length * 8, y - 5, 2, 0);
     const ch = responses[q]!;
     const filled = ch === '*' ? multiMarkPair(rollNo, q) : ch === '-' ? [] : [OPTIONS.indexOf(ch as 'A')];
     for (let k = 0; k < 4; k++) {
@@ -239,15 +235,42 @@ export function encodeSheet(input: EncodeSheetInput): Buffer {
   }
 
   const degrade = input.degrade ?? 'none';
+  if (degrade === 'none') return writeBilevelPng(c.data, SHEET_WIDTH, SHEET_HEIGHT);
   let pixels = c.data;
   if (degrade === 'faint') pixels = faint(pixels);
   else if (degrade === 'blur') pixels = blur(blur(pixels, SHEET_WIDTH, SHEET_HEIGHT, 4), SHEET_WIDTH, SHEET_HEIGHT, 4);
   else if (degrade === 'noise') pixels = noise(pixels, fnv(`${rollNo}|${shift}|${responses}`));
   else if (degrade === 'skew') pixels = skew(pixels, SHEET_WIDTH, SHEET_HEIGHT, 3.5);
 
+  // degraded sheets carry grey tones, so they need the 8-bit encoder
   const png = new PNG({ width: SHEET_WIDTH, height: SHEET_HEIGHT, colorType: 0, inputColorType: 0, inputHasAlpha: false, bitDepth: 8 });
   png.data = Buffer.from(pixels.buffer, pixels.byteOffset, pixels.byteLength);
   return PNG.sync.write(png, { colorType: 0, inputColorType: 0, inputHasAlpha: false, bitDepth: 8, deflateLevel: 9 });
+}
+
+function pngChunk(type: string, data: Buffer): Buffer {
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(data.length, 0);
+  head.write(type, 4, 'latin1');
+  const crc = Buffer.alloc(4);
+  crc.writeUInt32BE(crc32(Buffer.concat([head.subarray(4), data])) >>> 0, 0);
+  return Buffer.concat([head, data, crc]);
+}
+
+/** A clean sheet is pure black and white: a 1-bit PNG is ~5x smaller than 8-bit grey (pngjs cannot write 1-bit). */
+function writeBilevelPng(pixels: Uint8Array, w: number, h: number): Buffer {
+  const rowBytes = Math.ceil(w / 8);
+  const raw = Buffer.alloc((rowBytes + 1) * h); // filter type 0 per row
+  for (let y = 0; y < h; y++) {
+    const o = y * (rowBytes + 1) + 1;
+    for (let x = 0; x < w; x++) if (pixels[y * w + x]! >= 128) raw[o + (x >> 3)]! |= 0x80 >> (x & 7);
+  }
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr[8] = 1; // bit depth
+  ihdr[9] = 0; // grey
+  return Buffer.concat([PNG_SIG, pngChunk('IHDR', ihdr), pngChunk('IDAT', deflateSync(raw, { level: 9 })), pngChunk('IEND', Buffer.alloc(0))]);
 }
 
 function faint(src: Uint8Array): Uint8Array {
@@ -306,20 +329,26 @@ function skew(src: Uint8Array, w: number, h: number, degrees: number): Uint8Arra
 /* ------------------------------------------------------------------ PNG structure (corruption detection) */
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
+interface PngShape {
+  width: number;
+  height: number;
+  bitDepth: number;
+  colorType: number;
+  interlace: number;
+  idat: Buffer[];
+}
+
 /**
  * Walks every chunk and checks signature, lengths, CRCs and that the file ends exactly after IEND.
- * Returns the IHDR facts, or the reason the bytes are corrupt. Done before the (expensive and
- * allocation-hungry) inflate so a hostile or truncated upload is rejected in microseconds.
+ * Returns the IHDR facts and the IDAT payloads, or the reason the bytes are corrupt. Done before the
+ * (expensive and allocation-hungry) inflate so a hostile or truncated upload is rejected in microseconds.
  */
-function inspectPng(buf: Buffer): { ok: true; width: number; height: number; colorType: number } | { ok: false; reason: string } {
+function inspectPng(buf: Buffer): ({ ok: true } & PngShape) | { ok: false; reason: string } {
   if (buf.length === 0) return { ok: false, reason: 'EMPTY' };
   if (buf.length < 8 || !buf.subarray(0, 8).equals(PNG_SIG)) return { ok: false, reason: 'BAD_SIGNATURE' };
   let pos = 8;
-  let width = 0;
-  let height = 0;
-  let colorType = 0;
-  let sawIhdr = false;
-  let sawIdat = false;
+  let shape: PngShape | null = null;
+  const idat: Buffer[] = [];
   for (;;) {
     if (pos + 12 > buf.length) return { ok: false, reason: 'TRUNCATED' };
     const len = buf.readUInt32BE(pos);
@@ -327,34 +356,92 @@ function inspectPng(buf: Buffer): { ok: true; width: number; height: number; col
     if (pos + 12 + len > buf.length) return { ok: false, reason: 'TRUNCATED' };
     const expected = buf.readUInt32BE(pos + 8 + len);
     if (crc32(buf.subarray(pos + 4, pos + 8 + len)) >>> 0 !== expected) return { ok: false, reason: 'BAD_CHUNK_CRC' };
-    if (!sawIhdr) {
+    if (!shape) {
       if (type !== 'IHDR' || len !== 13) return { ok: false, reason: 'BAD_STRUCTURE' };
-      width = buf.readUInt32BE(pos + 8);
-      height = buf.readUInt32BE(pos + 12);
-      colorType = buf[pos + 17]!;
-      sawIhdr = true;
-    } else if (type === 'IDAT') sawIdat = true;
+      shape = {
+        width: buf.readUInt32BE(pos + 8),
+        height: buf.readUInt32BE(pos + 12),
+        bitDepth: buf[pos + 16]!,
+        colorType: buf[pos + 17]!,
+        interlace: buf[pos + 20]!,
+        idat,
+      };
+    } else if (type === 'IDAT') idat.push(buf.subarray(pos + 8, pos + 8 + len));
     pos += 12 + len;
     if (type === 'IEND') {
-      if (!sawIdat) return { ok: false, reason: 'BAD_STRUCTURE' };
-      return pos === buf.length ? { ok: true, width, height, colorType } : { ok: false, reason: 'TRAILING_BYTES' };
+      if (idat.length === 0) return { ok: false, reason: 'BAD_STRUCTURE' };
+      return pos === buf.length ? { ok: true, ...shape } : { ok: false, reason: 'TRAILING_BYTES' };
     }
   }
 }
 
-/* ------------------------------------------------------------------ decode */
-class Raster {
-  constructor(
-    private readonly rgba: Buffer,
-    private readonly w: number,
-    private readonly grey: boolean,
-  ) {}
-  /** 0 = white .. 255 = black */
-  ink(x: number, y: number): number {
-    const i = (y * this.w + x) * 4;
-    const v = this.grey ? this.rgba[i]! : (this.rgba[i]! + this.rgba[i + 1]! + this.rgba[i + 2]!) / 3;
-    return 255 - v;
+/**
+ * Non-interlaced greyscale (1 or 8 bit) and 8-bit grey+alpha / RGB / RGBA are decoded natively; palette, 16-bit and
+ * interlaced images (rare from scanners) go through the generic pngjs path.
+ */
+const CHANNELS: Record<number, number> = { 0: 1, 2: 3, 4: 2, 6: 4 };
+
+function nativeLayout(shape: PngShape): { channels: number; bpp: number; rowBytes: number } | null {
+  const channels = CHANNELS[shape.colorType];
+  if (shape.interlace !== 0 || channels === undefined) return null;
+  if (shape.colorType === 0 && shape.bitDepth === 1) return { channels, bpp: 1, rowBytes: Math.ceil(shape.width / 8) };
+  if (shape.bitDepth === 8) return { channels, bpp: channels, rowBytes: shape.width * channels };
+  return null;
+}
+
+/** Inflates the image data and undoes the per-row PNG filters; `bpp` is the filter stride (bytes per pixel, at least 1). */
+function unfilter(shape: PngShape, rowBytes: number, bpp: number): Buffer {
+  const expected = (rowBytes + 1) * shape.height;
+  const raw = inflateSync(Buffer.concat(shape.idat), { maxOutputLength: expected + 1 }); // cap: a tiny file must not inflate to gigabytes
+  if (raw.length !== expected) throw new Error('image data has the wrong length');
+  const out = Buffer.alloc(rowBytes * shape.height);
+  for (let y = 0; y < shape.height; y++) {
+    const filter = raw[y * (rowBytes + 1)]!;
+    const src = y * (rowBytes + 1) + 1;
+    const dst = y * rowBytes;
+    const up = dst - rowBytes; // previous row (only read when y > 0)
+    // one tight loop per filter type: the choice is made once per row, not once per byte
+    switch (filter) {
+      case 0:
+        raw.copy(out, dst, src, src + rowBytes);
+        break;
+      case 1:
+        for (let i = 0; i < rowBytes; i++) out[dst + i] = (raw[src + i]! + (i >= bpp ? out[dst + i - bpp]! : 0)) & 0xff;
+        break;
+      case 2:
+        if (y === 0) raw.copy(out, dst, src, src + rowBytes);
+        else for (let i = 0; i < rowBytes; i++) out[dst + i] = (raw[src + i]! + out[up + i]!) & 0xff;
+        break;
+      case 3:
+        for (let i = 0; i < rowBytes; i++) {
+          const a = i >= bpp ? out[dst + i - bpp]! : 0;
+          const b = y > 0 ? out[up + i]! : 0;
+          out[dst + i] = (raw[src + i]! + ((a + b) >> 1)) & 0xff;
+        }
+        break;
+      case 4:
+        for (let i = 0; i < rowBytes; i++) {
+          const a = i >= bpp ? out[dst + i - bpp]! : 0;
+          const b = y > 0 ? out[up + i]! : 0;
+          const c = y > 0 && i >= bpp ? out[up + i - bpp]! : 0;
+          const p = a + b - c;
+          const pa = Math.abs(p - a);
+          const pb = Math.abs(p - b);
+          const pc = Math.abs(p - c);
+          out[dst + i] = (raw[src + i]! + (pa <= pb && pa <= pc ? a : pb <= pc ? b : c)) & 0xff;
+        }
+        break;
+      default:
+        throw new Error(`bad filter type ${filter}`);
+    }
   }
+  return out;
+}
+
+/* ------------------------------------------------------------------ decode */
+abstract class Raster {
+  /** 0 = white .. 255 = black */
+  abstract ink(x: number, y: number): number;
   /** mean darkness (0..1) of a rectangle */
   rectDarkness(x: number, y: number, w: number, h: number): number {
     let sum = 0;
@@ -376,25 +463,64 @@ class Raster {
   }
 }
 
+/** Unfiltered rows of a natively decoded image (what our own encoder writes, and what most scanners produce). */
+class NativeRaster extends Raster {
+  constructor(
+    private readonly rows: Buffer,
+    private readonly rowBytes: number,
+    private readonly bitDepth: number,
+    private readonly channels: number,
+  ) {
+    super();
+  }
+  ink(x: number, y: number): number {
+    if (this.bitDepth === 1) return (this.rows[y * this.rowBytes + (x >> 3)]! >> (7 - (x & 7))) & 1 ? 0 : 255;
+    const i = y * this.rowBytes + x * this.channels;
+    if (this.channels < 3) return 255 - this.rows[i]!; // grey (+ alpha: ignored)
+    return 255 - (this.rows[i]! + this.rows[i + 1]! + this.rows[i + 2]!) / 3; // colour scans are averaged (alpha ignored)
+  }
+}
+
+/** pngjs output (always RGBA, 8 bit) for everything else a real scanner might produce. */
+class RgbaRaster extends Raster {
+  constructor(
+    private readonly rgba: Buffer,
+    private readonly w: number,
+    private readonly grey: boolean,
+  ) {
+    super();
+  }
+  ink(x: number, y: number): number {
+    const i = (y * this.w + x) * 4;
+    return 255 - (this.grey ? this.rgba[i]! : (this.rgba[i]! + this.rgba[i + 1]! + this.rgba[i + 2]!) / 3);
+  }
+}
+
 const unreadable = (reason: string): DecodeResult => ({ ok: false, kind: 'UNREADABLE', reason });
 const corrupt = (reason: string): DecodeResult => ({ ok: false, kind: 'CORRUPT', reason });
 const margin = (d: number): number => Math.abs(d - 0.5) * 2;
 
-export function decodeSheet(png: Buffer, opts: DecodeOptions = {}): DecodeResult {
+function rasterOf(png: Buffer, shape: PngShape): Raster {
+  const layout = nativeLayout(shape);
+  if (layout) return new NativeRaster(unfilter(shape, layout.rowBytes, layout.bpp), layout.rowBytes, shape.bitDepth, layout.channels);
+  const decoded = PNG.sync.read(png, { checkCRC: false });
+  if (decoded.width !== SHEET_WIDTH || decoded.height !== SHEET_HEIGHT || decoded.data.length !== SHEET_WIDTH * SHEET_HEIGHT * 4) throw new Error('wrong dimensions after decode');
+  // colour type 4 = grey + alpha: one channel is enough; colour scans are averaged
+  return new RgbaRaster(decoded.data, SHEET_WIDTH, shape.colorType === 0 || shape.colorType === 4);
+}
+
+export function decodeSheet(png: Buffer): DecodeResult {
   if (png.length > MAX_IMAGE_BYTES) return corrupt('TOO_LARGE');
   const shape = inspectPng(png);
   if (!shape.ok) return corrupt(shape.reason);
   if (shape.width !== SHEET_WIDTH || shape.height !== SHEET_HEIGHT) return corrupt(`WRONG_DIMENSIONS ${shape.width}x${shape.height}`);
 
-  let decoded: PNG;
+  let img: Raster;
   try {
-    decoded = PNG.sync.read(png, { checkCRC: false });
+    img = rasterOf(png, shape);
   } catch (e) {
     return corrupt(`DECODE_ERROR ${(e as Error).message.slice(0, 120)}`);
   }
-  if (decoded.width !== SHEET_WIDTH || decoded.height !== SHEET_HEIGHT || decoded.data.length !== SHEET_WIDTH * SHEET_HEIGHT * 4) return corrupt('WRONG_DIMENSIONS');
-  // IHDR colour type 0 = grey, 4 = grey+alpha: one channel is enough; colour scans are averaged
-  const img = new Raster(decoded.data, SHEET_WIDTH, shape.colorType === 0 || shape.colorType === 4);
 
   let minMargin = 1;
 
@@ -444,31 +570,22 @@ export function decodeSheet(png: Buffer, opts: DecodeOptions = {}): DecodeResult
   if (crc16(packBits(bits.slice(0, payloadBits))) !== crcRead) return unreadable('HEADER_CHECKSUM');
   if (bits.slice(payloadBits + 16).some((b) => b === 1)) return unreadable('HEADER_INVALID');
 
-  // 3. bubbles
-  const limit = opts.maxAmbiguousRows ?? 1;
-  let ambiguousRows = 0;
+  // 3. bubbles. One ambiguous row is enough to refuse the sheet: a human transcribes it rather than us guessing.
   const out: string[] = [];
   for (let q = 0; q < nq; q++) {
     let marked = 0;
     let last = -1;
-    let rowAmbiguous = false;
     for (let k = 0; k < 4; k++) {
       const p = bubbleCenter(q, k);
       const d = img.discDarkness(p.x, p.y, SAMPLE_R);
       if (d >= DARK_ON) {
         marked++;
         last = k;
-      } else if (d > DARK_OFF) rowAmbiguous = true;
+      } else if (d > DARK_OFF) return unreadable(`AMBIGUOUS_ROW ${q + 1}`);
       minMargin = Math.min(minMargin, margin(d));
-    }
-    if (rowAmbiguous) {
-      ambiguousRows++;
-      out.push('?');
-      continue;
     }
     out.push(marked === 0 ? '-' : marked === 1 ? OPTIONS[last]! : '*');
   }
-  if (ambiguousRows >= limit) return unreadable(`AMBIGUOUS_ROWS ${ambiguousRows}`);
   return { ok: true, rollNo, shift, responses: out.join(''), confidence: Math.round(minMargin * 1000) / 1000 };
 }
 
