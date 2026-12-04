@@ -63,6 +63,14 @@ describe('keys: objections', () => {
     const w = await world('o-http', 3);
     const http = await h.startHttp();
     try {
+      const path = `/api/v1/exams/${w.examId}/objections`;
+      const questions = [{ q: 7, claimed: 'B', reason: 'wrong key' }];
+      const staleSeat = await http.call('POST', path, candidate(w.cand(2)), { expectedShift: 1, questions });
+      expect(staleSeat.status).toBe(409);
+      expect(staleSeat.body.error.code).toBe('OBJECTION_SHIFT_CHANGED');
+      const staleKey = await http.call('POST', path, candidate(w.cand(2)), { expectedShift: 2, expectedKeyVersion: 2, questions });
+      expect(staleKey.status).toBe(409);
+      expect(staleKey.body.error).toMatchObject({ code: 'OBJECTION_KEY_CHANGED', details: { latestVersion: 1 } });
       const r = await http.call('POST', `/api/v1/exams/${w.examId}/objections`, candidate(w.cand(2)), { shift: 1, questions: [{ q: 7, claimed: 'B', reason: 'wrong key' }] });
       expect(r.status).toBe(201);
       expect(r.body).toMatchObject({ shift: 2, amountPaise: FEE, status: 'AWAITING_PAYMENT', replayed: false });

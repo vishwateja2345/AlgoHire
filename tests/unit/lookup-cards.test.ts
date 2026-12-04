@@ -125,17 +125,19 @@ describe('lookup: card run progress merge', () => {
 });
 
 describe('lookup: admit card status for candidates', () => {
-  const base: CardRowView = { state: 'ISSUED', version: 2, ordinal: null, runId: null, queuedAtMs: null, centre: { id: 'C-001', name: 'Govt College', district: 'Tirupati' }, shift: { label: 'Shift 1', date: '2026-12-12', startTime: '09:00' }, seatNo: 55, accommodations: { groundFloor: true, scribe: false }, issuedAtMs: T, invalidatedAtMs: null, reason: null };
+  const base: CardRowView = { state: 'ISSUED', version: 2, token: 'synthetic-card-token', ordinal: null, runId: null, queuedAtMs: null, centre: { id: 'C-001', name: 'Govt College', district: 'Tirupati' }, shift: { label: 'Shift 1', date: '2026-12-12', startTime: '09:00' }, seatNo: 55, accommodations: { groundFloor: true, scribe: false }, issuedAtMs: T, invalidatedAtMs: null, reason: null };
   const run: RunView = { total: 1000, done: 200, failed: 0, ratePerSec: 20, state: 'RUNNING' };
 
   it('no card yet -> NOT_RELEASED', () => {
     expect(buildCardStatus('e1', null, null, 'full').state).toBe('NOT_RELEASED');
   });
 
-  it('READY carries the download link, centre, shift, seat and accommodations for the candidate themself', () => {
-    const s = buildCardStatus('e1', base, null, 'full');
-    expect(s).toMatchObject({ state: 'READY', version: 2, downloadUrl: '/api/v1/exams/e1/cards/me/download', seatNo: 55, accommodations: { groundFloor: true } });
+  it('READY exposes the QR with the download link and seat details only to the signed-in owner', () => {
+    const s = buildCardStatus('e1', base, null, 'owner');
+    expect(s).toMatchObject({ state: 'READY', version: 2, token: base.token, downloadUrl: '/api/v1/exams/e1/cards/me/download', seatNo: 55, accommodations: { groundFloor: true } });
     expect(s.centre?.name).toBe('Govt College');
+    expect(buildCardStatus('e1', base, null, 'full')).not.toHaveProperty('token');
+    expect(buildCardStatus('e1', { ...base, state: 'REPLACED' }, null, 'owner')).not.toHaveProperty('token');
   });
 
   it('a roll number alone never reveals where the candidate sits', () => {

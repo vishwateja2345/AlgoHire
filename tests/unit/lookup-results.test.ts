@@ -161,7 +161,7 @@ describe('lookup: timeline', () => {
 });
 
 describe('lookup: plain-language admit card answers', () => {
-  const cur = { state: 'ISSUED' as const, version: 2, ordinal: null, runId: null, queuedAtMs: null, centre: { name: 'Govt College', district: 'Tirupati' }, shift: { label: 'Shift 2', date: '2026-12-12', startTime: '14:30' }, seatNo: 55, accommodations: null, issuedAtMs: T0, invalidatedAtMs: null, reason: null };
+  const cur = { state: 'ISSUED' as const, version: 2, token: 'synthetic-card-token', ordinal: null, runId: null, queuedAtMs: null, centre: { name: 'Govt College', district: 'Tirupati' }, shift: { label: 'Shift 2', date: '2026-12-12', startTime: '14:30' }, seatNo: 55, accommodations: null, issuedAtMs: T0, invalidatedAtMs: null, reason: null };
   it('summarises the valid card and the replaced one', () => {
     const text = explainCard(cur, [{ version: 1, status: 'SUPERSEDED', reason: 'SEAT_CHANGED', invalidatedAtMs: T0, centreName: 'Old College', seatNo: 12 }, { version: 2, status: 'VALID', reason: null, invalidatedAtMs: null, centreName: 'Govt College', seatNo: 55 }], null);
     expect(text).toContain('v2 is ready and valid');

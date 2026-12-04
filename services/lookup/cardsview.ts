@@ -2,7 +2,7 @@ import type { Pool } from '@ph/kernel';
 import type { CardRowView, RunView } from './cardstatus';
 import type { TimelineRow, VersionView } from './explain';
 
-const CARD_COLS = `cc.state, cc.version, cc.ordinal, cc.run_id, cc.queued_at, cc.centre, cc.shift, cc.seat_no, cc.accommodations, cc.issued_at, cc.invalidated_at, cc.reason,
+const CARD_COLS = `cc.state, cc.version, cc.token, cc.ordinal, cc.run_id, cc.queued_at, cc.centre, cc.shift, cc.seat_no, cc.accommodations, cc.issued_at, cc.invalidated_at, cc.reason,
        cr.total as run_total, cr.done as run_done, cr.failed as run_failed, cr.rate_per_sec as run_rate, cr.state as run_state`;
 
 const ms = (d: Date | null): number | null => (d ? d.getTime() : null);
@@ -12,6 +12,7 @@ function toViews(r: any): { view: CardRowView | null; run: RunView | null } {
   const view: CardRowView = {
     state: r.state,
     version: r.version,
+    token: r.token,
     ordinal: r.ordinal,
     runId: r.run_id,
     queuedAtMs: ms(r.queued_at),

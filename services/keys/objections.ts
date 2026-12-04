@@ -98,7 +98,13 @@ export interface BatchCreated {
  * the request. One objection per (candidate, question) is a unique constraint; a retried identical request
  * returns the batch it created instead of an error.
  */
-export async function createObjectionBatch(db: Tx, deps: Deps, a: { examId: string; candidateId: string; questions: NewQuestion[] }): Promise<BatchCreated> {
+export async function createObjectionBatch(db: Tx, deps: Deps, a: {
+  examId: string;
+  candidateId: string;
+  expectedKeyVersion?: number;
+  expectedShift?: number;
+  questions: NewQuestion[];
+}): Promise<BatchCreated> {
   const { examId, candidateId } = a;
   await lockExamShared(db, examId);
   await lockCandidate(db, examId, candidateId);
@@ -106,8 +112,12 @@ export async function createObjectionBatch(db: Tx, deps: Deps, a: { examId: stri
 
   const seat = (await db.query(`select roll_no, shift from roll_shift where exam_id = $1 and candidate_id = $2`, [examId, candidateId])).rows[0];
   if (!seat) throw unprocessable('no seat is on record for you, so your question paper (shift) is unknown', 'NO_SEAT_ASSIGNMENT');
+  if (a.expectedShift !== undefined && a.expectedShift !== seat.shift) throw conflict('Your assigned shift changed. Review the answer key for your current shift.', 'OBJECTION_SHIFT_CHANGED');
   const latest = await latestVersion(db, examId);
   if (!latest) throw conflict('no answer key has been published yet', 'NO_KEY_PUBLISHED');
+  if (a.expectedKeyVersion !== undefined && a.expectedKeyVersion !== latest.version) {
+    throw conflict('The answer key has changed. Review the current key before filing your objection.', 'OBJECTION_KEY_CHANGED', { latestVersion: latest.version });
+  }
   if (latest.finalisedAt) throw conflict(`answer key version ${latest.version} is final; objections are closed`, 'KEY_FINAL');
   if (latest.objectionDeadline && deps.clock.now(examId) >= latest.objectionDeadline) {
     throw conflict(`the objection window for key version ${latest.version} closed at ${latest.objectionDeadline.toISOString()}`, 'OBJECTION_WINDOW_CLOSED', {

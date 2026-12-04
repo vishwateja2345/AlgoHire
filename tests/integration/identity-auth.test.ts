@@ -26,10 +26,10 @@ interface Idn {
   close: () => Promise<void>;
 }
 
-async function start(demoMode: boolean): Promise<Idn> {
+async function start(demoMode: boolean, redisOverride?: Redis): Promise<Idn> {
   const db = await createTestDb('identity');
-  const redis = createRedis(REDIS);
-  redis.on('error', () => undefined);
+  const redis = redisOverride ?? createRedis(REDIS);
+  redis.on?.('error', () => undefined);
   const cfg: KernelConfig = { ...loadConfig('identity', 0), demoMode };
   const log = createLogger('identity-test', 'test', 'silent');
   const ctx = { cfg, pool: db.pool, redis, log } as unknown as ServiceContext;
@@ -186,6 +186,24 @@ describe('login', () => {
     await register(email);
     const results = await Promise.all(Array.from({ length: 30 }, (_, i) => login(email, 'correct horse battery', { 'x-forwarded-for': `10.6.6.${i + 1}` })));
     expect(results.every((r) => r.status === 200)).toBe(true);
+  });
+
+  it('keeps limiting (10 per window, per process) when Redis is too slow to answer, instead of failing open', async () => {
+    const stuck = { incr: () => new Promise<never>(() => undefined), expire: () => new Promise<never>(() => undefined), disconnect: () => undefined } as unknown as Redis;
+    const slow = await start(true, stuck);
+    try {
+      await withinOneWindow(15_000);
+      const email = newEmail('slowredis');
+      const call = (password: string) => slow.http('POST', '/api/v1/auth/login', { body: { email, password }, headers: { 'x-forwarded-for': '10.9.9.9' } });
+      for (let i = 0; i < 10; i++) expect((await call(`guess-${i}`)).status).toBe(401);
+      const blocked = await call('guess-10');
+      expect(blocked.status).toBe(429);
+      expect(blocked.body.error.code).toBe('RATE_LIMITED');
+      expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
+      expect((await slow.http('POST', '/api/v1/auth/login', { body: { email: newEmail('other'), password: 'guess' }, headers: { 'x-forwarded-for': '10.9.9.9' } })).status).toBe(401); // another e-mail is not affected
+    } finally {
+      await slow.close();
+    }
   });
 });
 

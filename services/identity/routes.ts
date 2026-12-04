@@ -81,20 +81,40 @@ const clientIp = (c: Ctx): string => c.req.ip ?? c.req.socket.remoteAddress ?? '
 const errorReply = (c: Ctx, status: number, code: string, message: string, headers: Record<string, string> = {}): Reply =>
   new Reply(status, { error: { code, message }, traceId: c.traceId }, headers);
 
-/** Fixed-window limiter in Redis. A Redis outage must not lock everybody out of the platform: it fails open (and logs). */
+/**
+ * Fixed-window limiter in Redis. A Redis outage must not lock everybody out of the platform, so it never refuses because Redis is
+ * unreachable; but it must not switch the limit OFF either (anybody who can make Redis slow would get unlimited password guesses):
+ * while Redis cannot be asked in time the same window is counted in this process, so the limit still holds per replica.
+ */
+const localWindows = new Map<string, { n: number; until: number }>();
+function localHit(key: string, windowSec: number): number {
+  const now = Date.now();
+  if (localWindows.size > 50_000) {
+    for (const [k, w] of localWindows) if (w.until <= now) localWindows.delete(k);
+    if (localWindows.size > 50_000) localWindows.clear();
+  }
+  const w = localWindows.get(key);
+  if (!w || w.until <= now) {
+    localWindows.set(key, { n: 1, until: now + windowSec * 1000 });
+    return 1;
+  }
+  return ++w.n;
+}
+
 async function overLimit(ctx: ServiceContext, scope: string, ip: string, email: string, limit: number): Promise<number | null> {
   const windowSec = intEnv('AUTH_RATE_WINDOW_SEC', 60);
+  let hits: number;
   try {
-    const hits = await Promise.race([
+    hits = await Promise.race([
       hitWindow(ctx.redis, `${scope}:${ip}:${email}`, windowSec),
       new Promise<never>((_, reject) => setTimeout(() => reject(new Error('rate limiter timeout')), 750).unref()),
     ]);
-    if (hits <= limit) return null;
-    return Math.max(1, windowSec - (Math.floor(Date.now() / 1000) % windowSec));
   } catch (e) {
-    ctx.log.warn({ err: (e as Error).message, scope }, 'rate limiter unavailable; failing open');
-    return null;
+    ctx.log.warn({ err: (e as Error).message, scope }, 'rate limiter unavailable; counting in this process');
+    hits = localHit(`${scope}:${ip}:${email}`, windowSec);
   }
+  if (hits <= limit) return null;
+  return Math.max(1, windowSec - (Math.floor(Date.now() / 1000) % windowSec));
 }
 
 function mintToken(ctx: ServiceContext, p: Principal, ttlSec?: number): string {

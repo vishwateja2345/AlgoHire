@@ -31,6 +31,8 @@ const PublishBody = z.object({
 });
 
 const ObjectionBody = z.object({
+  expectedKeyVersion: z.number().int().positive().optional().describe('The key version the candidate reviewed. A newer version returns 409.'),
+  expectedShift: z.number().int().positive().optional().describe('The shift shown on the form. The service checks it against the assigned seat.'),
   questions: z
     .array(z.object({ q: z.number().int().min(1), claimed: z.string().min(1).max(4), reason: z.string().trim().min(1).max(1000) }))
     .min(1)
@@ -194,7 +196,7 @@ export function routes(ctx: ServiceContext): RouteDef[] {
       handler: async (c) => {
         const { examId } = c.params as { examId: string };
         const b = c.body as z.infer<typeof ObjectionBody>;
-        const run = () => withTx(pool, (tx) => createObjectionBatch(tx, deps, { examId, candidateId: c.principal!.sub, questions: b.questions }));
+        const run = () => withTx(pool, (tx) => createObjectionBatch(tx, deps, { examId, candidateId: c.principal!.sub, ...b }));
         let r;
         try {
           r = await run();

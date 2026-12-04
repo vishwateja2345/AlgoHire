@@ -114,7 +114,7 @@ export function routes(ctx: LookupCtx): RouteDef[] {
       path: '/api/v1/exams/:examId/cards/me/status',
       summary: 'My admit card status (candidate)',
       description:
-        'Where is my admit card: NOT_RELEASED, QUEUED / GENERATING (with position, people ahead and ETA), READY (version, centre, shift, seat, download link) ' +
+        'Where is my admit card: NOT_RELEASED, QUEUED / GENERATING (with position, people ahead and ETA), READY (version, centre, shift, seat, verification token, download link) ' +
         'or REPLACED (the previous card was invalidated, a new one is coming). Served from this service\'s own read model; works while the admit card service is down.',
       tags: ['Lookup', 'Admit cards'],
       auth: ['candidate'],
@@ -123,7 +123,7 @@ export function routes(ctx: LookupCtx): RouteDef[] {
         const exam = (c.params as { examId: string }).examId;
         c.res.setHeader('cache-control', 'no-store');
         const { view, run } = await cardOfCandidate(pool, exam, c.principal!.sub);
-        return buildCardStatus(exam, view, run, 'full');
+        return buildCardStatus(exam, view, run, 'owner');
       },
     }),
     route({

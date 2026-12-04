@@ -41,6 +41,24 @@ async function call(method: string, path: string, o: { as?: Role | 'service' | '
 const A = (examId: string) => `/api/v1/exams/${examId}/allocation`;
 
 describe('allocation HTTP API', () => {
+  it('searches stored centre IDs, districts and addresses within the selected exam', async () => {
+    const examId = newExamId();
+    const anotherExam = newExamId();
+    await createExam(db.pool, examId);
+    await createExam(db.pool, anotherExam);
+    const [first, second] = centres(2, 2, 20);
+    const hall = { ...first!, centreId: 'C-014', name: 'Government Examination Centre', address: 'Lake Road' };
+    await putCentres(db.pool, examId, [hall, { ...second!, centreId: 'C-140' }]);
+    await putCentres(db.pool, anotherExam, [{ ...hall, centreId: 'C-015' }]);
+    const find = (q: string, extra = '') => call('GET', `${A(examId)}/centres?limit=1&q=${encodeURIComponent(q)}${extra}`, { as: 'scanning_ops' });
+    for (const q of ['c14', 'C-014', 'road Govt center tirupati']) {
+      expect(await find(q)).toMatchObject({ status: 200, body: { items: [{ centreId: 'C-014', address: 'Lake Road' }] } });
+    }
+    expect((await find('C-015')).body.items).toEqual([]);
+    expect((await find('lake road', '&district=D02')).body.items).toEqual([]);
+    expect((await find('c14', '&status=CANCELLED')).body.items).toEqual([]);
+  });
+
   it('authentication and roles: staff only, narrowest roles, masked view for the helpdesk', async () => {
     const examId = newExamId();
     await createExam(db.pool, examId);

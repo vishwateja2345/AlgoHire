@@ -17,6 +17,7 @@ const Exam = z.object({ examId: z.string().min(1).max(128).describe('Exam id') }
 const ExamCentre = Exam.extend({ centreId: z.string().min(1).max(64) });
 const ExamRun = Exam.extend({ runId: z.string().min(1).max(64) });
 const int = (min: number, max: number, def?: number) => (def === undefined ? z.coerce.number().int().min(min).max(max) : z.coerce.number().int().min(min).max(max).default(def));
+const districtNames = JSON.stringify(Object.fromEntries(DISTRICTS.map(({ code, name }) => [code, name])));
 
 const CentreIn = z.object({
   centreId: z.string().min(1).max(64).describe('Centre id, e.g. C-001'),
@@ -121,23 +122,37 @@ export function routes(ctx: ServiceContext): RouteDef[] {
       method: 'get',
       path: '/api/v1/exams/:examId/allocation/centres',
       summary: 'List centres with capacity and usage per shift',
-      description: 'Every centre of the exam with its declared capacity (seats per shift, ground-floor seats, scribe slots), status ACTIVE | CANCELLED and one entry per shift with the seats taken. Filter by district or status.',
+      description: 'Centres for this exam with declared capacity and seats taken per shift. Filter by district or status, or search by ID, name, district or address.',
       tags: [TAG],
       auth: ['controller', 'helpdesk', 'scanning_ops'],
       params: Exam,
-      query: z.object({ district: z.string().max(100).optional(), status: z.enum(['ACTIVE', 'CANCELLED']).optional(), limit: int(1, 5000, 1000) }),
+      query: z.object({ district: z.string().max(100).optional(), status: z.enum(['ACTIVE', 'CANCELLED']).optional(), q: z.string().trim().max(120).optional(), limit: int(1, 5000, 1000) }),
       handler: async (c) => {
         const { examId } = c.params as { examId: string };
-        const q = c.query as { district?: string; status?: string; limit: number };
+        const q = c.query as { district?: string; status?: string; q?: string; limit: number };
+        const search = (q.q ?? '').toLowerCase();
+        const code = /^c[\s-]*0*(\d+)$/.exec(search)?.[1];
+        const words = search.replace(/\bcenter(s?)\b/g, 'centre$1').replace(/\bgovt\b/g, 'government').match(/[\p{L}\p{N}]+/gu) ?? [];
         const { rows } = await pool.query(
-          `select c.centre_id, c.name, c.district, c.address, c.seats_per_shift, c.ground_seats, c.scribe_slots, c.status, c.cancel_reason, c.cancelled_at,
+          `with matched as (
+             select c.exam_id, c.centre_id, lower(c.centre_id) = $5 as exact_code
+             from centres c
+             where c.exam_id = $1 and ($2::text is null or c.district = $2) and ($3::text is null or c.status = $3)
+               and (lower(c.centre_id) = $5
+                 or case when $6::text is not null then lower(c.centre_id) ~ ('^c[[:space:]-]*0*' || $6 || '$')
+                    else not exists (select from unnest($7::text[]) as term(word)
+                      where strpos(regexp_replace(regexp_replace(lower(concat_ws(' ', c.centre_id, c.name, c.district, $8::jsonb ->> c.district, c.address, c.status)),
+                        '\\mcenters?\\M', 'centre', 'g'), '\\mgovt\\M', 'government', 'g'), term.word) = 0) end)
+             order by exact_code desc, c.centre_id limit $4
+           )
+           select c.centre_id, c.name, c.district, c.address, c.seats_per_shift, c.ground_seats, c.scribe_slots, c.status, c.cancel_reason, c.cancelled_at,
                   coalesce(json_agg(json_build_object('shift', s.shift, 'capacity', s.capacity, 'groundCapacity', s.ground_capacity, 'scribeCapacity', s.scribe_capacity,
                                                       'assigned', s.assigned, 'groundAssigned', s.ground_assigned, 'scribeAssigned', s.scribe_assigned) order by s.shift)
                            filter (where s.shift is not null), '[]'::json) as shifts
-             from centres c left join slots s on s.exam_id = c.exam_id and s.centre_id = c.centre_id
-            where c.exam_id = $1 and ($2::text is null or c.district = $2) and ($3::text is null or c.status = $3)
-            group by c.exam_id, c.centre_id order by c.centre_id limit $4`,
-          [examId, q.district ?? null, q.status ?? null, q.limit],
+             from matched m join centres c using (exam_id, centre_id)
+             left join slots s on s.exam_id = c.exam_id and s.centre_id = c.centre_id
+            group by c.exam_id, c.centre_id, m.exact_code order by m.exact_code desc, c.centre_id`,
+          [examId, q.district ?? null, q.status ?? null, q.limit, search, code ?? null, words, districtNames],
         );
         return {
           items: rows.map((r) => ({
@@ -170,7 +185,7 @@ export function routes(ctx: ServiceContext): RouteDef[] {
         const withCentres = (c.query as { centres: string }).centres === 'true';
         const [slotRows, counts, runRows, exam, unallocRows] = await Promise.all([
           pool.query(
-            `select c.centre_id, c.name, c.district, c.status, s.shift, s.capacity, s.ground_capacity, s.scribe_capacity, s.assigned, s.ground_assigned, s.scribe_assigned
+            `select c.centre_id, c.name, c.district, c.address, c.status, s.shift, s.capacity, s.ground_capacity, s.scribe_capacity, s.assigned, s.ground_assigned, s.scribe_assigned
                from centres c join slots s on s.exam_id = c.exam_id and s.centre_id = c.centre_id where c.exam_id = $1 order by c.district, c.centre_id, s.shift`,
             [examId],
           ),
@@ -227,7 +242,7 @@ export function routes(ctx: ServiceContext): RouteDef[] {
           totals: { centres: byCentre.size, activeCentres: [...byCentre.values()].filter((x) => x.meta.status === 'ACTIVE').length, cancelledCentres: [...byCentre.values()].filter((x) => x.meta.status === 'CANCELLED').length, ...view(total) },
           applicants: { active: k.active, withdrawn: k.withdrawn, seated: k.seated, unseated: k.active - k.seated, unallocated: k.unallocated, unallocatedNoAccessibleSeat: k.no_accessible_seat, pendingNextRun: Math.max(0, k.active - k.seated - k.unallocated) },
           districts: [...byDistrict.entries()].map(([code, d]) => ({ district: code, name: names.get(code) ?? code, centres: d.centres.size, ...view(d.agg), unallocated: unallocatedBy.get(code) ?? 0, shifts: [...d.shifts.entries()].map(([shift, a]) => ({ shift, ...view(a) })) })),
-          ...(withCentres ? { centres: [...byCentre.entries()].map(([id, x]) => ({ centreId: id, name: x.meta.name, district: x.meta.district, status: x.meta.status, ...view(x.agg), shifts: x.shifts })) } : {}),
+          ...(withCentres ? { centres: [...byCentre.entries()].map(([id, x]) => ({ centreId: id, name: x.meta.name, district: x.meta.district, address: x.meta.address, status: x.meta.status, ...view(x.agg), shifts: x.shifts })) } : {}),
           runs: { latestFull: runs.find((r) => r.kind === 'FULL' && r.outcome === 'APPLIED') ?? null, latest: runs.slice(0, 5) },
         };
       },

@@ -33,7 +33,7 @@ describe('admit card status (from the read model only)', () => {
 
     await h.deliver(C, cardIssued(x, [issuedItem(1, 1)]));
     const ready = await me(x, 1);
-    expect(ready.body).toMatchObject({ state: 'READY', version: 1, seatNo: 101, centre: { name: 'Govt College 1' }, shift: { label: 'Shift 1' }, downloadUrl: `/api/v1/exams/${x}/cards/me/download` });
+    expect(ready.body).toMatchObject({ state: 'READY', version: 1, token: tokenOf(1, 1), seatNo: 101, centre: { name: 'Govt College 1' }, shift: { label: 'Shift 1' }, downloadUrl: `/api/v1/exams/${x}/cards/me/download` });
     expect((await me(x, 2)).body.state).toBe('QUEUED'); // somebody else's state is not mine
 
     await h.deliver(C, cardInvalidated(x, [invalidatedItem(1, 1, 'SEAT_CHANGED')]));
@@ -43,7 +43,7 @@ describe('admit card status (from the read model only)', () => {
     expect(replaced.body).not.toHaveProperty('downloadUrl');
 
     await h.deliver(C, cardIssued(x, [issuedItem(1, 2)]));
-    expect((await me(x, 1)).body).toMatchObject({ state: 'READY', version: 2, seatNo: 102, centre: { name: 'Govt College 2' } });
+    expect((await me(x, 1)).body).toMatchObject({ state: 'READY', version: 2, token: tokenOf(1, 2), seatNo: 102, centre: { name: 'Govt College 2' } });
   });
 
   it('a late card.queued or a stale run snapshot never moves a candidate backwards', async () => {
@@ -68,9 +68,10 @@ describe('admit card status (from the read model only)', () => {
     const bare = await publicStatus(x, 1);
     expect(bare.status).toBe(200);
     expect(bare.body).toMatchObject({ state: 'READY', version: 1 });
-    for (const f of ['centre', 'shift', 'seatNo', 'downloadUrl']) expect(bare.body).not.toHaveProperty(f);
+    for (const f of ['centre', 'shift', 'seatNo', 'downloadUrl', 'token']) expect(bare.body).not.toHaveProperty(f);
     const full = await publicStatus(x, 1, dobOf(1));
     expect(full.body).toMatchObject({ state: 'READY', seatNo: 101, centre: { name: 'Govt College 1' } });
+    expect(full.body).not.toHaveProperty('token');
     const viaPost = await h.call('POST', `/api/v1/exams/${x}/cards/lookup`, { body: { rollNo: roll(1), dob: dobOf(1) }, ip: '10.0.0.2' });
     expect(viaPost.body).toEqual(full.body);
   });

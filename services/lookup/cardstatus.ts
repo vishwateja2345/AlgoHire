@@ -4,6 +4,7 @@ import type { CardReason, CardState } from './cardstate';
 export interface CardRowView {
   state: CardState;
   version: number;
+  token: string | null;
   ordinal: number | null;
   runId: string | null;
   queuedAtMs: number | null;
@@ -27,6 +28,7 @@ export type CardApiState = 'NOT_RELEASED' | 'QUEUED' | 'GENERATING' | 'READY' | 
 export interface CardStatusBody {
   state: CardApiState;
   version?: number;
+  token?: string;
   position?: { ordinal: number; aheadOfYou: number; runDone: number; runTotal: number; etaSeconds: number };
   downloadUrl?: string;
   centre?: CardRowView['centre'];
@@ -54,22 +56,22 @@ export function positionOf(ordinal: number, run: RunView | null): NonNullable<Ca
 }
 
 /**
- * level 'full' = the candidate themself (JWT) or roll number + valid DOB: it is their own data, so centre, shift and seat are
- * included. level 'public' (roll number only) never shows where the candidate will sit.
+ * Full and owner views include the seat. The signed-in owner also receives the issued card's verification token.
  */
-export function buildCardStatus(examId: string, row: CardRowView | null, run: RunView | null, level: 'full' | 'public'): CardStatusBody {
+export function buildCardStatus(examId: string, row: CardRowView | null, run: RunView | null, level: 'owner' | 'full' | 'public'): CardStatusBody {
   if (!row) return { state: 'NOT_RELEASED', message: 'Admit cards have not been released for this roll number yet.' };
   const issuedAt = row.issuedAtMs !== null ? new Date(row.issuedAtMs).toISOString() : undefined;
   switch (row.state) {
     case 'ISSUED': {
       const body: CardStatusBody = { state: 'READY', version: row.version, message: 'Your admit card is ready.' };
-      if (level === 'full') {
+      if (level !== 'public') {
         body.downloadUrl = `/api/v1/exams/${examId}/cards/me/download`;
         if (row.centre) body.centre = row.centre;
         if (row.shift) body.shift = row.shift;
         if (row.seatNo !== null) body.seatNo = row.seatNo;
         if (row.accommodations) body.accommodations = row.accommodations;
       }
+      if (level === 'owner' && row.token) body.token = row.token;
       if (issuedAt) body.issuedAt = issuedAt;
       return body;
     }
