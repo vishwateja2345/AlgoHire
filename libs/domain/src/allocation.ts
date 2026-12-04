@@ -174,9 +174,8 @@ interface Cand {
 const cmpCand = (x: Cand, y: Cand): number => x.ms - y.ms || cmpStr(x.a.rollNo, y.a.rollNo) || cmpStr(x.a.candidateId, y.a.candidateId);
 
 function toCand(a: AllocApplicant): Cand {
-  const prefs: string[] = [];
-  for (const p of a.prefs.slice(0, 3)) if (!prefs.includes(p)) prefs.push(p);
-  return { a, ms: toMs(a.submittedAt), cls: (a.groundFloor ? GROUND : 0) | (a.scribe ? SCRIBE : 0), prefs };
+  // preferences are positional: round r uses the r-th entry (a repeated district just wastes that round)
+  return { a, ms: toMs(a.submittedAt), cls: (a.groundFloor ? GROUND : 0) | (a.scribe ? SCRIBE : 0), prefs: a.prefs.slice(0, 3) };
 }
 
 /** Applicants in the canonical processing order (also used by the digests). */
