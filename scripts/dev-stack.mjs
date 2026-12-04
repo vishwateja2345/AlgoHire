@@ -1,21 +1,26 @@
-// Local runner for the bundled platform (no containers for the app itself): starts every service and simulator
-// from dist/ as a background process against the compose data stores (postgres, redis, rabbitmq, seaweedfs).
-// Faster than `docker compose up --build` while developing:  node scripts/build.mjs && node scripts/dev-stack.mjs up
-//   up [name...]      start everything (or just the named components); already-running ones are left alone
-//   down [name...]    SIGTERM, then SIGKILL after 5 s
-//   restart <name>    down + up
-//   status            pid, port health and last log line of each component
-// Logs: /tmp/ph-dev/<name>.log
+// Local runner for the bundled platform (no containers for the app itself): runs every service and simulator from dist/
+// as a supervised background process against the compose data stores (postgres, redis, rabbitmq, seaweedfs).
+// The supervisor mirrors compose's `restart: unless-stopped`: a component that dies (crash, chaos kill, OOM) is started again
+// after a second, a component you `down` stays down. That is what lets the fault-injection scenarios kill workers for real.
+//
+//   node scripts/dev-stack.mjs up [name...]      start everything (or just the named components)
+//   node scripts/dev-stack.mjs down [name...]    stop (SIGTERM, then SIGKILL after 5 s); no names = everything incl. the supervisor
+//   node scripts/dev-stack.mjs restart <name...> down + up
+//   node scripts/dev-stack.mjs status            pid, restarts, /healthz of each component
+// Rebuild first with `node scripts/build.mjs`. Logs: /tmp/ph-dev/<name>.log
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
 const dir = '/tmp/ph-dev';
-const pidFile = path.join(dir, 'pids.json');
+const desiredFile = path.join(dir, 'desired.json');
+const stateFile = path.join(dir, 'state.json');
+const legacyPids = path.join(dir, 'pids.json');
+const supervisorPid = path.join(dir, 'supervisor.pid');
 mkdirSync(dir, { recursive: true });
 
-const SERVICES = {
+const COMPONENTS = {
   ledger: ['services', 8113],
   identity: ['services', 8101],
   applications: ['services', 8102],
@@ -56,9 +61,20 @@ const baseEnv = {
   RABBITMQ_MGMT_URL: 'http://localhost:15672',
 };
 
-const load = () => (existsSync(pidFile) ? JSON.parse(readFileSync(pidFile, 'utf8')) : {});
-const save = (p) => writeFileSync(pidFile, JSON.stringify(p, null, 2));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const readJson = (f, d) => {
+  try {
+    return JSON.parse(readFileSync(f, 'utf8'));
+  } catch {
+    return d;
+  }
+};
+const writeJson = (f, v) => {
+  writeFileSync(`${f}.tmp`, JSON.stringify(v));
+  renameSync(`${f}.tmp`, f);
+};
 const alive = (pid) => {
+  if (!pid) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -66,70 +82,138 @@ const alive = (pid) => {
     return false;
   }
 };
-const names = (args) => (args.length ? args : Object.keys(SERVICES));
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const names = (args) => (args.length ? args : Object.keys(COMPONENTS));
+const supervisorAlive = () => alive(Number(existsSync(supervisorPid) ? readFileSync(supervisorPid, 'utf8') : 0));
 
-async function up(args) {
-  const pids = load();
-  for (const name of names(args)) {
-    const spec = SERVICES[name];
-    if (!spec) {
-      console.error(`unknown component ${name}`);
-      continue;
-    }
-    if (pids[name] && alive(pids[name])) {
-      console.log(`${name.padEnd(20)} already running (pid ${pids[name]})`);
-      continue;
-    }
+/* ---------------------------------------------------------------- supervisor */
+async function supervise() {
+  writeFileSync(supervisorPid, String(process.pid));
+  const running = new Map(); // name -> { pid, child?, restarts, since, backoff }
+  // adopt components a previous version of this script started
+  for (const [n, pid] of Object.entries(readJson(legacyPids, {}))) if (alive(pid)) running.set(n, { pid, restarts: 0, since: Date.now(), backoff: 1000 });
+
+  const start = (name, prior) => {
+    const spec = COMPONENTS[name];
     const main = path.join(root, 'dist', spec[0], name, 'main.js');
-    if (!existsSync(main)) {
-      console.error(`${name.padEnd(20)} not built (${path.relative(root, main)}); run node scripts/build.mjs`);
-      continue;
-    }
+    if (!existsSync(main)) return null;
     const log = openSync(path.join(dir, `${name}.log`), 'a');
-    const child = spawn('node', ['--enable-source-maps', main], { cwd: root, env: baseEnv, detached: true, stdio: ['ignore', log, log] });
-    child.unref();
+    const child = spawn('node', ['--enable-source-maps', main], { cwd: root, env: baseEnv, stdio: ['ignore', log, log] });
     closeSync(log);
-    pids[name] = child.pid;
-    console.log(`${name.padEnd(20)} started (pid ${child.pid}, port ${spec[1]})`);
+    const entry = { pid: child.pid, child, restarts: prior?.restarts ?? 0, since: Date.now(), backoff: prior?.backoff ?? 1000, lastExit: prior?.lastExit };
+    child.on('exit', (code, signal) => {
+      const cur = running.get(name);
+      if (cur && cur.child === child) running.set(name, { ...cur, pid: 0, child: undefined, lastExit: `${signal ?? code} at ${new Date().toISOString()}`, exitedAt: Date.now() });
+    });
+    return entry;
+  };
+
+  const stop = async (name) => {
+    const e = running.get(name);
+    if (!e || !alive(e.pid)) return;
+    process.kill(e.pid, 'SIGTERM');
+    for (let i = 0; i < 25 && alive(e.pid); i++) await sleep(200);
+    if (alive(e.pid)) process.kill(e.pid, 'SIGKILL');
+  };
+
+  let quietSince = 0;
+  for (;;) {
+    const desired = readJson(desiredFile, {});
+    for (const name of Object.keys(COMPONENTS)) {
+      const e = running.get(name);
+      const isUp = e && alive(e.pid);
+      if (desired[name] && !isUp) {
+        if (e?.exitedAt && Date.now() - e.exitedAt < e.backoff) continue; // brief back-off after a crash
+        const next = start(name, e && { restarts: e.restarts + (e.exitedAt ? 1 : 0), backoff: e.exitedAt && Date.now() - e.since < 5000 ? Math.min(e.backoff * 2, 8000) : 1000, lastExit: e.lastExit });
+        if (next) running.set(name, next);
+      } else if (!desired[name] && isUp) {
+        await stop(name);
+        running.delete(name);
+      }
+    }
+    writeJson(
+      stateFile,
+      Object.fromEntries([...running].map(([n, e]) => [n, { pid: alive(e.pid) ? e.pid : 0, restarts: e.restarts, since: e.since, lastExit: e.lastExit }])),
+    );
+    const anyDesired = Object.values(desired).some(Boolean);
+    const anyUp = [...running.values()].some((e) => alive(e.pid));
+    if (!anyDesired && !anyUp) {
+      quietSince ||= Date.now();
+      if (Date.now() - quietSince > 2000) break;
+    } else quietSince = 0;
+    await sleep(500);
   }
-  save(pids);
+  writeJson(stateFile, {});
+  try {
+    writeFileSync(supervisorPid, '0');
+  } catch {
+    /* ignore */
+  }
 }
 
-async function down(args) {
-  const pids = load();
-  const targets = names(args).filter((n) => pids[n] && alive(pids[n]));
-  for (const n of targets) process.kill(pids[n], 'SIGTERM');
-  for (let i = 0; i < 25 && targets.some((n) => alive(pids[n])); i++) await sleep(200);
-  for (const n of targets) {
-    if (alive(pids[n])) process.kill(pids[n], 'SIGKILL');
-    console.log(`${n.padEnd(20)} stopped`);
-    delete pids[n];
+/* ---------------------------------------------------------------- commands */
+function setDesired(list, value) {
+  const d = readJson(desiredFile, {});
+  for (const n of list) {
+    if (!COMPONENTS[n]) console.error(`unknown component ${n}`);
+    else d[n] = value;
   }
-  save(pids);
+  writeJson(desiredFile, d);
+}
+
+function ensureSupervisor() {
+  if (supervisorAlive()) return;
+  const log = openSync(path.join(dir, 'supervisor.log'), 'a');
+  const child = spawn('node', [path.join(root, 'scripts/dev-stack.mjs'), 'supervise'], { cwd: root, detached: true, stdio: ['ignore', log, log] });
+  child.unref();
+  closeSync(log);
+}
+
+async function waitFor(cond, ms = 15000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {
+    if (cond()) return true;
+    await sleep(250);
+  }
+  return false;
 }
 
 async function status() {
-  const pids = load();
-  for (const name of Object.keys(SERVICES)) {
-    const pid = pids[name];
+  const state = readJson(stateFile, {});
+  const desired = readJson(desiredFile, {});
+  console.log(`supervisor ${supervisorAlive() ? 'running' : 'not running'}`);
+  for (const name of Object.keys(COMPONENTS)) {
+    const s = state[name];
     let health = '-';
-    if (pid && alive(pid)) {
+    if (s?.pid && alive(s.pid)) {
       try {
-        const r = await fetch(`http://127.0.0.1:${SERVICES[name][1]}/healthz`, { signal: AbortSignal.timeout(1500) });
+        const r = await fetch(`http://127.0.0.1:${COMPONENTS[name][1]}/healthz`, { signal: AbortSignal.timeout(1500) });
         health = r.ok ? 'healthy' : `http ${r.status}`;
       } catch {
         health = 'no answer';
       }
     }
-    console.log(`${name.padEnd(20)} ${pid && alive(pid) ? `pid ${String(pid).padEnd(7)}` : 'stopped    '} ${health}`);
+    const up = s?.pid && alive(s.pid);
+    console.log(`${name.padEnd(20)} ${up ? `pid ${String(s.pid).padEnd(7)}` : desired[name] ? 'restarting ' : 'stopped    '} ${health.padEnd(10)} ${s?.restarts ? `restarts ${s.restarts}` : ''}${s?.lastExit ? `  last exit ${s.lastExit}` : ''}`);
   }
 }
 
 const [cmd = 'status', ...rest] = process.argv.slice(2);
-if (cmd === 'up') await up(rest);
-else if (cmd === 'down') await down(rest);
-else if (cmd === 'restart') {
-  await down(rest);
-  await up(rest);
+if (cmd === 'supervise') await supervise();
+else if (cmd === 'up') {
+  setDesired(names(rest), true);
+  ensureSupervisor();
+  const ok = await waitFor(() => names(rest).every((n) => readJson(stateFile, {})[n]?.pid), 20000);
+  console.log(ok ? `started ${names(rest).length} component(s); logs in ${dir}/<name>.log` : 'some components are not built yet (run node scripts/build.mjs); see status');
+} else if (cmd === 'down') {
+  setDesired(names(rest), false);
+  const ok = await waitFor(() => names(rest).every((n) => !readJson(stateFile, {})[n]?.pid), 30000);
+  console.log(ok ? 'stopped' : 'some components are still stopping');
+} else if (cmd === 'restart') {
+  if (!rest.length) throw new Error('usage: restart <name...>');
+  setDesired(rest, false);
+  await waitFor(() => rest.every((n) => !readJson(stateFile, {})[n]?.pid), 30000);
+  setDesired(rest, true);
+  ensureSupervisor();
+  await waitFor(() => rest.every((n) => readJson(stateFile, {})[n]?.pid), 20000);
+  console.log(`restarted ${rest.join(', ')}`);
 } else await status();

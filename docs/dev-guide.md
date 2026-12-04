@@ -117,3 +117,19 @@ Each DB-owning service exposes `GET /internal/exams/:examId/invariants` returnin
 ## Running one service locally
 
 `npx tsx services/<svc>/main.ts` (env defaults point at localhost infra; override `PORT`, `ROLE`, `DATABASE_URL`...). Bundle everything: `node scripts/build.mjs` -> `dist/`.
+
+## Running the whole platform without rebuilding images
+
+Faster than `docker compose up --build` while developing: keep only the data stores in containers and run the bundled services as local processes.
+
+```bash
+docker compose up -d postgres redis rabbitmq seaweedfs   # data stores + broker + object store
+node scripts/build.mjs                                   # esbuild: services, simulators, scenario runner, load test (~0.5 s)
+node scripts/dev-stack.mjs up                            # every service and simulator, logs in /tmp/ph-dev/<name>.log
+node scripts/dev-stack.mjs status                        # pid + /healthz of each component
+node scripts/dev-stack.mjs restart payments              # after rebuilding one component
+node scripts/dev-stack.mjs down                          # stop everything
+npm run dev -w web                                       # the SPA on :5173 (proxies /api to the gateway on :8080); add ?mock=1 for canned data
+```
+
+The scenario runner works the same against either way of running the stack: `node dist/scenarios/cli.js run 4 --seed 7 --scale small` (`--base` or `BASE_URL` to point elsewhere).
