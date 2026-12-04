@@ -1,0 +1,259 @@
+import { createHash } from 'node:crypto';
+import express from 'express';
+import type { Express, NextFunction, Request, Response } from 'express';
+import type { z } from 'zod';
+import { ZodError } from 'zod';
+import { HEADERS } from '@ph/contracts';
+import type { Principal, Role } from '@ph/contracts';
+import { principalFromHeader } from './auth';
+import { chaos } from './chaos';
+import type { KernelConfig } from './config';
+import { newTraceId, runWithContext } from './context';
+import type { Pool } from './db';
+import { AppError, conflict, forbidden, unauthorized, unprocessable } from './errors';
+import { safeEqual } from './ids';
+import { log } from './log';
+import { httpRequests, metricsRegistry } from './metrics';
+import { recordSpan } from './spans';
+
+export type RouteAuth = 'public' | 'any' | 'service' | Role[];
+
+export interface Ctx<P = any, Q = any, B = any> {
+  req: Request;
+  res: Response;
+  params: P;
+  query: Q;
+  body: B;
+  /** raw request bytes when the route is declared with rawBody */
+  raw: Buffer | undefined;
+  principal: Principal | null;
+  traceId: string;
+}
+
+/** Returned by handlers that want a non-200 status or custom headers. */
+export class Reply {
+  constructor(
+    public readonly status: number,
+    public readonly body?: unknown,
+    public readonly headers: Record<string, string> = {},
+  ) {}
+}
+export const created = (body: unknown, headers?: Record<string, string>) => new Reply(201, body, headers);
+export const accepted = (body: unknown) => new Reply(202, body);
+/** The handler already wrote the response (streaming downloads). */
+export const STREAMED = Symbol('streamed');
+
+export interface RouteDef {
+  method: 'get' | 'post' | 'put' | 'patch' | 'delete' | 'head';
+  /** public path exactly as clients call it, e.g. /api/v1/exams/:examId/payments/fee */
+  path: string;
+  summary: string;
+  tags?: string[];
+  auth: RouteAuth;
+  params?: z.ZodType;
+  query?: z.ZodType;
+  body?: z.ZodType;
+  /** documentation only: the success response */
+  response?: z.ZodType | string;
+  description?: string;
+  /** require the Idempotency-Key header and replay the stored response for a repeated key */
+  idempotent?: boolean;
+  rawBody?: boolean;
+  maxBodyBytes?: number;
+  handler: (c: Ctx) => Promise<unknown> | unknown;
+}
+
+export const route = (r: RouteDef): RouteDef => r;
+
+function checkRole(auth: RouteAuth, p: Principal | null): void {
+  if (auth === 'public') return;
+  if (!p) throw unauthorized();
+  if (auth === 'any') return;
+  if (auth === 'service') {
+    if (p.role !== 'service') throw forbidden('service token required');
+    return;
+  }
+  if (p.role === 'admin' || p.role === 'service' || auth.includes(p.role)) return;
+  throw forbidden(`role ${p.role} may not call this endpoint`);
+}
+
+async function withIdempotency(pool: Pool, scope: string, key: string, reqHash: string, run: () => Promise<Reply>): Promise<Reply> {
+  const ins = await pool.query(`insert into idempotency_keys (scope, key, request_hash) values ($1, $2, $3) on conflict do nothing`, [scope, key, reqHash]);
+  if (ins.rowCount === 1) {
+    try {
+      const reply = await run();
+      await pool.query(`update idempotency_keys set status = $3, response = $4 where scope = $1 and key = $2`, [scope, key, reply.status, JSON.stringify(reply.body ?? null)]);
+      return reply;
+    } catch (e) {
+      await pool.query(`delete from idempotency_keys where scope = $1 and key = $2`, [scope, key]).catch(() => undefined);
+      throw e;
+    }
+  }
+  const { rows } = await pool.query(`select request_hash, status, response from idempotency_keys where scope = $1 and key = $2`, [scope, key]);
+  const row = rows[0];
+  if (!row) return withIdempotency(pool, scope, key, reqHash, run);
+  if (row.request_hash !== reqHash) throw unprocessable('Idempotency-Key was already used with a different request', 'IDEMPOTENCY_KEY_REUSED');
+  if (row.status === null) throw new AppError(409, 'IDEMPOTENCY_IN_PROGRESS', 'a request with this Idempotency-Key is still running');
+  return new Reply(row.status, row.response, { 'idempotent-replay': 'true' });
+}
+
+export interface HttpOptions {
+  cfg: KernelConfig;
+  routes: RouteDef[];
+  pool: Pool | null;
+  ready: () => Promise<Record<string, unknown>>;
+  /** extra infra endpoints (chaos controls) mounted before the API routes */
+  mountInfra: (app: Express) => void;
+  /** mount API routes (false for worker-only processes) */
+  serveApi: boolean;
+}
+
+export function createHttpApp(o: HttpOptions): Express {
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', true);
+
+  // trace context + metrics for every request
+  app.use((req, res, next) => {
+    const traceId = (req.header(HEADERS.traceId) || '').slice(0, 64) || newTraceId();
+    res.setHeader(HEADERS.traceId, traceId);
+    const t0 = process.hrtime.bigint();
+    res.on('finish', () => {
+      const route = (req.route?.path as string | undefined) ?? 'unmatched';
+      const secs = Number(process.hrtime.bigint() - t0) / 1e9;
+      httpRequests.observe({ method: req.method, route, status: String(res.statusCode) }, secs);
+      // mutations and failures are always traced; reads are sampled
+      if (route !== 'unmatched' && (req.method !== 'GET' || res.statusCode >= 400 || Math.random() < 0.02)) {
+        recordSpan({
+          traceId,
+          spanId: `${traceId}:${req.method}:${route}:${Date.now()}`,
+          kind: 'http',
+          name: `${req.method} ${route}`,
+          startedAt: new Date(Date.now() - secs * 1000).toISOString(),
+          durationMs: Math.round(secs * 1000),
+          outcome: res.statusCode >= 500 ? 'error' : 'ok',
+          attrs: { status: res.statusCode },
+        });
+      }
+    });
+    runWithContext({ traceId }, next);
+  });
+
+  // a paused process behaves like a stopped one for every client
+  app.use((req, res, next) => {
+    if (chaos.paused && !req.path.startsWith('/_chaos') && req.path !== '/healthz') {
+      res.status(503).json({ error: { code: 'SERVICE_PAUSED', message: `${o.cfg.service} is stopped (chaos)` } });
+      return;
+    }
+    next();
+  });
+
+  app.get('/healthz', (_req, res) => {
+    if (chaos.paused) res.status(503).json({ status: 'paused', service: o.cfg.service });
+    else res.json({ status: 'ok', service: o.cfg.service, instance: o.cfg.instance, role: o.cfg.role });
+  });
+  app.get('/readyz', async (_req, res) => {
+    try {
+      res.json({ status: 'ready', service: o.cfg.service, ...(await o.ready()) });
+    } catch (e) {
+      res.status(503).json({ status: 'not-ready', error: (e as Error).message });
+    }
+  });
+  app.get('/metrics', async (_req, res) => {
+    res.setHeader('content-type', metricsRegistry.contentType);
+    res.end(await metricsRegistry.metrics());
+  });
+  o.mountInfra(app);
+
+  if (o.serveApi) {
+    for (const r of o.routes) {
+      const parser = r.rawBody ? express.raw({ type: () => true, limit: r.maxBodyBytes ?? 5 * 1024 * 1024 }) : express.json({ limit: r.maxBodyBytes ?? 2 * 1024 * 1024 });
+      app[r.method](r.path, parser, async (req: Request, res: Response) => {
+        const traceId = (res.getHeader(HEADERS.traceId) as string) ?? newTraceId();
+        let principal: Principal | null = null;
+        if (r.auth === 'service' || req.header(HEADERS.serviceToken)) {
+          const t = req.header(HEADERS.serviceToken);
+          if (t && safeEqual(t, o.cfg.serviceToken)) principal = { sub: 'service', role: 'service' };
+        }
+        if (!principal) principal = principalFromHeader(req.header('authorization'), o.cfg.jwtSecret);
+        checkRole(r.auth, principal);
+        const ctx: Ctx = {
+          req,
+          res,
+          params: r.params ? r.params.parse(req.params) : req.params,
+          query: r.query ? r.query.parse(req.query) : req.query,
+          body: r.body ? r.body.parse(req.body ?? {}) : r.rawBody ? undefined : req.body,
+          raw: r.rawBody ? (req.body as Buffer) : undefined,
+          principal,
+          traceId,
+        };
+        runWithContext({ traceId, userId: principal?.sub, role: principal?.role, examId: (req.params as { examId?: string }).examId }, async () => {
+          const exec = async (): Promise<Reply | typeof STREAMED> => {
+            const out = await r.handler(ctx);
+            if (out === STREAMED) return STREAMED;
+            if (out instanceof Reply) return out;
+            return new Reply(out === undefined ? 204 : 200, out);
+          };
+          let result: Reply | typeof STREAMED;
+          if (r.idempotent && o.pool) {
+            const key = req.header(HEADERS.idempotencyKey);
+            if (!key) throw new AppError(400, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header is required for this endpoint');
+            const hash = createHash('sha256').update(JSON.stringify(req.body ?? null)).digest('hex');
+            const scope = `${principal?.sub ?? 'anon'}:${r.method}:${req.path}`;
+            result = await withIdempotency(o.pool, scope, key, hash, async () => {
+              const x = await exec();
+              if (x === STREAMED) throw new Error('idempotent routes cannot stream');
+              return x;
+            });
+          } else {
+            result = await exec();
+          }
+          if (result === STREAMED) return;
+          for (const [k, v] of Object.entries(result.headers)) res.setHeader(k, v);
+          if (result.status === 204 || result.body === undefined) res.status(result.status).end();
+          else res.status(result.status).json(result.body);
+        }).catch((e) => handleError(e, req, res));
+      });
+    }
+  }
+
+  app.use((req, res) => {
+    res.status(404).json({ error: { code: 'NOT_FOUND', message: `no route ${req.method} ${req.path}` }, traceId: res.getHeader(HEADERS.traceId) });
+  });
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => handleError(err, req, res));
+  return app;
+}
+
+function handleError(err: unknown, req: Request, res: Response): void {
+  const traceId = res.getHeader(HEADERS.traceId);
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  if (err instanceof ZodError) {
+    res.status(400).json({
+      error: { code: 'VALIDATION', message: 'request validation failed', details: err.issues.map((i) => ({ path: i.path.join('.'), message: i.message })) },
+      traceId,
+    });
+    return;
+  }
+  if (err instanceof AppError) {
+    if (err.status >= 500) log().error({ err: err.message, path: req.path }, 'request failed');
+    if (err.code === 'IDEMPOTENCY_IN_PROGRESS') res.setHeader('retry-after', '1');
+    res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details }, traceId });
+    return;
+  }
+  const bodyErr = err as { type?: string; status?: number };
+  if (bodyErr?.type === 'entity.too.large') {
+    res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'request body too large' }, traceId });
+    return;
+  }
+  if (bodyErr?.type === 'entity.parse.failed') {
+    res.status(400).json({ error: { code: 'BAD_JSON', message: 'request body is not valid JSON' }, traceId });
+    return;
+  }
+  log().error({ err: (err as Error)?.stack ?? String(err), path: req.path }, 'unhandled request error');
+  res.status(500).json({ error: { code: 'INTERNAL', message: 'internal error' }, traceId });
+}
+
+export { conflict };

@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "parikshahub",
+      "credentials": [{ "accessKey": "ph-access", "secretKey": "ph-secret-key" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

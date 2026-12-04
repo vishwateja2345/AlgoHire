@@ -1,0 +1,11 @@
+node_modules/
+dist/
+web/dist/
+coverage/
+.env
+*.log
+.DS_Store
+.vite/
+test-results/
+tmp/
+loadtest/results/*.tmp
