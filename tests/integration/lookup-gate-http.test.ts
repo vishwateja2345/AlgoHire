@@ -4,7 +4,7 @@ import { createRedis } from '@ph/kernel';
 import { LookupService } from '../../services/lookup/service';
 import { lookupInvariants } from '../../services/lookup/invariants';
 import { SECRET, T0, completed, dobOf, env, resultRow, roll, rowsEvent, staged, withdrawn } from '../unit/lookup-fixtures';
-import { startHarness } from './lookup-harness';
+import { startHarness, until } from './lookup-harness';
 import type { Harness } from './lookup-harness';
 
 const R = QUEUES.lookupResults;
@@ -244,6 +244,119 @@ describe('public notice board: GET /results/notifications', () => {
 
     // the gateway sends this path to lookup (the generic /results prefix would send it to the results service)
     expect(GATEWAY_ROUTES.find((r) => r.match.test(`/api/v1/exams/${x}/results/notifications`))?.service).toBe('lookup');
+  });
+});
+
+describe('public result statistics: GET /results/stats', () => {
+  // twelve candidates; the values straddle bucket edges on purpose (5000 and 4999 sit either side of a 5-mark boundary, -250 is negative)
+  const NORM = [14_980, 14_620, 13_900, 13_450, 12_000, 11_730, 9_990, 9_500, 7_250, 5_000, 4_999, -250];
+  type Sel = { deptId: string; postId: string; postTitle: string } | null;
+  const sel = (n: number, rev: number): Sel =>
+    rev === 1
+      ? n <= 3 ? { deptId: 'dept-01', postId: 'dept-01-P1', postTitle: 'Junior Assistant' } : n <= 5 ? { deptId: 'dept-01', postId: 'dept-01-P2', postTitle: 'Senior Assistant' } : n === 6 ? { deptId: 'dept-02', postId: 'dept-02-P1', postTitle: 'Clerk' } : null
+      : n <= 2 ? { deptId: 'dept-01', postId: 'dept-01-P1', postTitle: 'Junior Assistant' } : n <= 5 ? { deptId: 'dept-01', postId: 'dept-01-P2', postTitle: 'Senior Assistant' } : null;
+  const data = (rev: number) => NORM.map((v, i) => ({ n: i + 1, norm: v + (rev - 1) * 100, raw: v - 40 + ((i + 1) % 4) * 9, shift: ((i + 1) % 3) + 1, rank: i + 1, sel: sel(i + 1, rev) }));
+  const rowsOf = (x: string, rev: number) => env('result.rows', x, { revision: rev, page: 0, items: data(rev).map((d) => resultRow(d.n, { keyVersion: rev, normalisedX100: d.norm, rawX100: d.raw, shift: d.shift, rank: d.rank, selection: d.sel })) });
+
+  const pop = (xs: number[]) => {
+    const mean = xs.reduce((a, b) => a + b, 0) / xs.length;
+    return { mean, sd: Math.sqrt(xs.reduce((a, v) => a + (v - mean) ** 2, 0) / xs.length) };
+  };
+  /** an independent computation from the rows we staged, to compare the served document with */
+  function expectStats(body: any, rev: number, publishAtMs: number) {
+    const d = data(rev);
+    expect(Object.keys(body).sort()).toEqual(['candidates', 'cutoffs', 'histogram', 'max', 'mean', 'meanMarks', 'min', 'overall', 'publishedAt', 'revision', 'sd', 'sdMarks', 'shifts']);
+    expect(body).toMatchObject({ revision: rev, publishedAt: new Date(publishAtMs).toISOString(), candidates: d.length, max: Math.max(...d.map((r) => r.norm)), min: Math.min(...d.map((r) => r.norm)) });
+    const norm = pop(d.map((r) => r.norm));
+    expect(body.mean).toBeCloseTo(norm.mean, 3);
+    expect(body.sd).toBeCloseTo(norm.sd, 3);
+    expect(body.meanMarks).toBeCloseTo(Math.round(norm.mean) / 100, 5);
+    expect(body.sdMarks).toBeCloseTo(Math.round(norm.sd) / 100, 5);
+
+    // histogram: fixed 5-mark (500 hundredths) buckets, contiguous over the observed range, counts add up to the candidates
+    const byBucket = new Map<number, number>();
+    for (const r of d) byBucket.set(Math.floor(r.norm / 500), (byBucket.get(Math.floor(r.norm / 500)) ?? 0) + 1);
+    const lo = Math.min(...byBucket.keys());
+    const hi = Math.max(...byBucket.keys());
+    const want = Array.from({ length: hi - lo + 1 }, (_, i) => ({ from: (lo + i) * 500, to: (lo + i + 1) * 500, count: byBucket.get(lo + i) ?? 0 }));
+    expect(body.histogram).toEqual(want);
+    expect(body.histogram.reduce((s: number, b: any) => s + b.count, 0)).toBe(body.candidates);
+
+    // shifts / overall: RAW marks, population sd
+    const shifts = [1, 2, 3].map((s) => ({ shift: s, rows: d.filter((r) => r.shift === s) }));
+    expect(body.shifts.map((s: any) => [s.shift, s.n])).toEqual(shifts.map((s) => [s.shift, s.rows.length]));
+    for (const [i, s] of shifts.entries()) {
+      const m = pop(s.rows.map((r) => r.raw));
+      expect(body.shifts[i].mean).toBeCloseTo(m.mean, 3);
+      expect(body.shifts[i].sd).toBeCloseTo(m.sd, 3);
+      expect(body.shifts[i].meanMarks).toBeCloseTo(Math.round(m.mean) / 100, 5);
+    }
+    const all = pop(d.map((r) => r.raw));
+    expect(body.overall.mean).toBeCloseTo(all.mean, 3);
+    expect(body.overall.sd).toBeCloseTo(all.sd, 3);
+
+    // cutoffs: per (dept, post) of the selected rows
+    const posts = new Map<string, typeof d>();
+    for (const r of d) if (r.sel) posts.set(`${r.sel.deptId}/${r.sel.postId}`, [...(posts.get(`${r.sel.deptId}/${r.sel.postId}`) ?? []), r]);
+    expect(body.cutoffs).toEqual(
+      [...posts.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, rs]) => ({ deptId: rs[0]!.sel!.deptId, postId: rs[0]!.sel!.postId, postTitle: rs[0]!.sel!.postTitle, selected: rs.length, lastSelectedRank: Math.max(...rs.map((r) => r.rank)), lastSelectedNormalisedX100: Math.min(...rs.map((r) => r.norm)) })),
+    );
+  }
+
+  it('is 425 with no data before the minute; afterwards one cheap, gate-respecting summary of the highest visible revision, computed once at READY', async () => {
+    const x = h.exam();
+    await h.deliver(R, staged(x, 1, 12, T0 + HOUR));
+    await h.deliver(R, rowsOf(x, 1));
+    await h.deliver(R, staged(x, 2, 12, T0 + 2 * HOUR));
+    await h.deliver(R, rowsOf(x, 2));
+    const stats = () => h.call('GET', `/api/v1/exams/${x}/results/stats`); // no credentials at all
+    const stored = async () => (await h.db.pool.query(`select revision, candidates from result_revision_stats where exam_id = $1 order by revision`, [x])).rows;
+
+    // the statistics were computed when each revision became READY, long before any minute
+    expect(await stored()).toEqual([{ revision: 1, candidates: 12 }, { revision: 2, candidates: 12 }]);
+
+    // before the minute: 425, no data at all, never cacheable, nothing cached in the process
+    const before = await stats();
+    expect(before.status).toBe(425);
+    expect(before.body.code).toBe('NOT_YET_PUBLISHED');
+    expect(before.body.publishAt).toBe(new Date(T0 + HOUR).toISOString());
+    for (const f of ['revision', 'candidates', 'mean', 'sd', 'max', 'min', 'histogram', 'shifts', 'overall', 'cutoffs']) expect(before.body).not.toHaveProperty(f);
+    expect(before.text).not.toContain('Junior Assistant');
+    expect(before.headers.get('cache-control')).toBe('no-store');
+    expect((h.svc as any).statsBodies.size).toBe(0);
+
+    // the exam clock reaches revision 1's minute: same request, now the summary (nothing was delivered in between)
+    h.clock.advance(HOUR, x);
+    const first = await stats();
+    expect(first.status).toBe(200);
+    expect(first.headers.get('cache-control')).toBe('public, max-age=5');
+    expect(first.text.length).toBeLessThan(2048); // tiny
+    expectStats(first.body, 1, T0 + HOUR);
+    expect(first.body.candidates).toBe(12);
+    expect((h.svc as any).statsBodies.size).toBe(1);
+
+    // the gate is evaluated on every call, cache or no cache: with the clock before the minute again the cached body is NOT served
+    h.clock.advance(-HOUR, x);
+    expect((await stats()).status).toBe(425);
+    h.clock.advance(HOUR, x);
+    expect((await stats()).text).toBe(first.text);
+
+    // the correction becomes the highest visible revision at its own minute and gets its own figures; if its stored statistics are
+    // gone they are derived again from the rows, idempotently, and stored
+    await h.db.pool.query(`delete from result_revision_stats where exam_id = $1 and revision = 2`, [x]);
+    h.clock.advance(HOUR, x);
+    const second = await stats();
+    expect(second.status).toBe(200);
+    expectStats(second.body, 2, T0 + 2 * HOUR);
+    expect(second.body.mean).toBeCloseTo(first.body.mean + 100, 3); // every candidate gained one mark
+    await until(async () => (await stored()).length === 2);
+
+    // the statistics only ever describe a READY revision and exactly its rows
+    await expect(h.db.pool.query(`update result_revision_stats set candidates = 11 where exam_id = $1 and revision = 1`, [x])).rejects.toThrow(/must describe exactly/);
+    expect((await lookupInvariants(h.svc, x)).checks.find((c) => c.id === 'LOOK-8')).toMatchObject({ ok: true, detail: { stored: [1, 2], wrong: [] } });
+
+    // the gateway sends this path to lookup, not to the results service
+    expect(GATEWAY_ROUTES.find((r) => r.match.test(`/api/v1/exams/${x}/results/stats`))?.service).toBe('lookup');
   });
 });
 

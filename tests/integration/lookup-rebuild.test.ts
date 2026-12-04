@@ -89,6 +89,9 @@ describe('rebuild from history', () => {
     const r = await rebuildExam(h.db.pool, h.deps, x, src, { pageSize: 5 });
     expect(r.checksum).toBe(before.checksum);
     expect(r.parts).toEqual(before.parts);
+    // the derived result statistics (outside the checksum) are rebuilt from the rows, identically
+    expect(before.derived.resultStats.map((s) => [s.revision, s.candidates])).toEqual([[1, 6], [2, 6]]);
+    expect(r.derived).toEqual(before.derived);
     expect(r.replayed).toBe(evs.length);
     expect(r.byType['card.issued']).toBe(2);
     expect(r.byType['result.rows']).toBe(3);

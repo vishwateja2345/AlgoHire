@@ -5,7 +5,7 @@ import { resultsStatus } from './gate';
 export async function readmodelStatus(svc: LookupService, examId: string) {
   const { pool } = svc.d;
   const q = async (sql: string, params: unknown[] = [examId]) => (await pool.query(sql, params)).rows;
-  const [cands, centres, cardsByState, versionsByStatus, runs, revs, rowsTotal, timelineCapped, exam, applied] = await Promise.all([
+  const [cands, centres, cardsByState, versionsByStatus, runs, revs, rowsTotal, timelineCapped, exam, applied, stats] = await Promise.all([
     q(`select count(*)::int as n from candidates where exam_id = $1`),
     q(`select count(*)::int as n from centres where exam_id = $1`),
     q(`select state, count(*)::int as n from cards_current where exam_id = $1 group by state order by state`),
@@ -19,6 +19,7 @@ export async function readmodelStatus(svc: LookupService, examId: string) {
     q(`select count(*)::int as n from (select 1 from timeline where exam_id = $1 limit 100001) t`),
     q(`select name, short_name, year from exams where exam_id = $1`),
     q(`select consumer, count(*)::int as handled, max(processed_at) as last_applied_at from inbox group by consumer order by consumer`, []),
+    q(`select revision, candidates, computed_at from result_revision_stats where exam_id = $1 order by revision`),
   ]);
   const g = await svc.gateNow(examId);
   const visible = new Set(g.vis.map((v) => v.revision));
@@ -52,6 +53,7 @@ export async function readmodelStatus(svc: LookupService, examId: string) {
         readyAt: r.ready_at,
       })),
       resultRows: { count: rowsTotal[0].n },
+      resultStats: stats.map((s) => ({ revision: s.revision, candidates: s.candidates, computedAt: s.computed_at })),
       timeline: { count: timelineCapped[0].n, capped: timelineCapped[0].n > 100000 },
     },
     lastApplied: Object.fromEntries(applied.map((r) => [r.consumer, { handled: r.handled, lastAppliedAt: r.last_applied_at }])),

@@ -259,7 +259,7 @@ describe('operations endpoints', () => {
 
     const inv = await h.call('GET', `/internal/exams/${x}/invariants`, { service: true });
     expect(inv.body.service).toBe('lookup');
-    expect(inv.body.checks.map((c: any) => c.id)).toEqual(['LOOK-1', 'LOOK-2', 'LOOK-3', 'LOOK-4', 'LOOK-5', 'LOOK-6', 'LOOK-7']);
+    expect(inv.body.checks.map((c: any) => c.id)).toEqual(['LOOK-1', 'LOOK-2', 'LOOK-3', 'LOOK-4', 'LOOK-5', 'LOOK-6', 'LOOK-7', 'LOOK-8']);
     expect(inv.body.checks.filter((c: any) => !c.ok)).toEqual([]);
 
     for (const path of [`/api/v1/exams/${x}/readmodel/status`, `/api/v1/exams/${x}/readmodel/checksum`]) {

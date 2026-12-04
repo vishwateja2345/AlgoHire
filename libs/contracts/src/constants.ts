@@ -73,6 +73,8 @@ export function serviceUrl(name: ServiceName | SimulatorName): string {
 export const GATEWAY_ROUTES: Array<{ match: RegExp; service: ServiceName }> = [
   { match: /^\/api\/v1\/auth(\/|$)/, service: 'identity' },
   { match: /^\/api\/v1\/exams\/[^/]+\/results\/(lookup|me|status)(\/|$|\?)/, service: 'lookup' },
+  // public result-page feeds (notice board, statistics); without this row the generic /results prefix below sends them to `results`
+  { match: /^\/api\/v1\/exams\/[^/]+\/results\/(notifications|stats)(\/|$|\?)/, service: 'lookup' },
   { match: /^\/api\/v1\/exams\/[^/]+\/cards\/(me\/status|status|lookup)(\/|$|\?)/, service: 'lookup' },
   { match: /^\/api\/v1\/exams\/[^/]+\/timeline(\/|$|\?)/, service: 'lookup' },
   { match: /^\/api\/v1\/exams\/[^/]+\/readmodel(\/|$|\?)/, service: 'lookup' },

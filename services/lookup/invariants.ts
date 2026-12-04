@@ -1,6 +1,8 @@
 import type { LookupService } from './service';
+import { canonicalJson } from './cardstate';
 import { isVisible } from './gate';
 import type { GateRevision } from './gate';
+import { computeStats } from './stats';
 
 export interface Check {
   id: string;
@@ -10,7 +12,7 @@ export interface Check {
 }
 
 /**
- * LOOK-1..7, computed from this service's own database (and its Redis cache keys). These are the guarantees the scenario runner and
+ * LOOK-1..8, computed from this service's own database (and its Redis cache keys). These are the guarantees the scenario runner and
  * reviewers assert; several of them are also enforced by the database itself (CHECKs, partial unique index, guard triggers), the
  * checks here prove the data actually satisfies them.
  */
@@ -107,6 +109,27 @@ export async function lookupInvariants(svc: LookupService, examId: string): Prom
       where cv.exam_id = $1 and cv.status = 'VALID' and cc.state is distinct from 'ISSUED' limit 20`,
   );
   checks.push({ id: 'LOOK-7', name: "each candidate's current card agrees with their card versions", ok: split.length === 0 && validButNotCurrent.length === 0, detail: { disagreeing: split, validButNotCurrent } });
+
+  // LOOK-8: the statistics behind /results/stats are a pure function of the rows. Cheap check for every revision (same row count); for
+  // revisions up to 50k rows the document is recomputed and compared. A READY revision whose statistics are not stored yet is not a
+  // violation (they are built on first request), it is reported.
+  const stored = await q(`select revision, candidates, stats from result_revision_stats where exam_id = $1 order by revision`);
+  const wrongStats: number[] = [];
+  for (const s of stored) {
+    const rv = revs.find((r) => r.revision === s.revision);
+    if (!rv || rv.status === 'STAGING' || s.candidates !== rv.actual) {
+      wrongStats.push(s.revision);
+      continue;
+    }
+    if (rv.actual <= 50_000 && canonicalJson(await computeStats(pool, examId, s.revision)) !== canonicalJson(s.stats)) wrongStats.push(s.revision);
+  }
+  const notBuiltYet = revs.filter((r) => r.status === 'READY' && !stored.some((s) => s.revision === r.revision)).map((r) => r.revision);
+  checks.push({
+    id: 'LOOK-8',
+    name: 'result statistics equal a fresh computation from their revision rows',
+    ok: wrongStats.length === 0,
+    detail: { stored: stored.map((s) => s.revision), notBuiltYet, wrong: wrongStats },
+  });
 
   return { service: 'lookup', checks };
 }

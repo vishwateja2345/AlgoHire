@@ -6,7 +6,7 @@ import { demoDob, demoRoll } from './demo';
  * Closed-loop load test of the lookup hot path against a RUNNING lookup process (publish a demo exam first, see demo.ts).
  *
  *   npx tsx services/lookup/devtools/bench.ts --exam demo-1 --candidates 20000 --seconds 8 --steps 32,128,256
- *        [--path lookup|status|verify|cards] [--base http://localhost:8110] [--token <qr token for --path verify>]
+ *        [--path lookup|status|stats|verify|cards] [--base http://localhost:8110] [--token <qr token for --path verify>]
  *
  * Every virtual user sends a request, waits for the answer, repeats. Each request carries a random X-Forwarded-For so the per-IP
  * limiter does not hide the real cost; roll numbers are random over --candidates, so the cache sees a realistic mix of hits and misses.
@@ -43,7 +43,7 @@ async function step(base: URL, kind: string, exam: string, candidates: number, t
       const n = rng.int(1, candidates);
       const method = kind === 'lookup' || kind === 'cards' ? 'POST' : 'GET';
       const path =
-        kind === 'lookup' ? `/api/v1/exams/${exam}/results/lookup` : kind === 'cards' ? `/api/v1/exams/${exam}/cards/lookup` : kind === 'status' ? `/api/v1/exams/${exam}/results/status` : `/api/v1/verify/${token}`;
+        kind === 'lookup' ? `/api/v1/exams/${exam}/results/lookup` : kind === 'cards' ? `/api/v1/exams/${exam}/cards/lookup` : kind === 'status' ? `/api/v1/exams/${exam}/results/status` : kind === 'stats' ? `/api/v1/exams/${exam}/results/stats` : `/api/v1/verify/${token}`;
       const body = method === 'POST' ? JSON.stringify({ rollNo: demoRoll(n), dob: demoDob(n) }) : undefined;
       const headers: Record<string, string | number> = { 'x-forwarded-for': `10.${rng.int(0, 255)}.${rng.int(0, 255)}.${rng.int(1, 254)}` };
       if (body) {
