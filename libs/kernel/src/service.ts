@@ -62,6 +62,11 @@ export interface ServiceDef {
  * the outbox (one leader per database), serves /healthz and /_chaos, and shuts down gracefully.
  */
 export async function runService(def: ServiceDef): Promise<ServiceContext> {
+  // documentation tooling (scripts/gen-openapi.ts) loads main.ts only to read the declared routes
+  if (process.env.PH_DUMP_SERVICE_DEF) {
+    (globalThis as { __phServiceDefs?: ServiceDef[] }).__phServiceDefs = [...((globalThis as { __phServiceDefs?: ServiceDef[] }).__phServiceDefs ?? []), def];
+    return undefined as unknown as ServiceContext;
+  }
   const cfg = loadConfig(def.name, def.port, { database: def.database !== false });
   const log = createLogger(def.name, cfg.instance, cfg.logLevel);
   const useDb = def.database !== false && cfg.databaseUrl !== null;
@@ -118,8 +123,10 @@ export async function runService(def: ServiceDef): Promise<ServiceContext> {
   });
 
   let server: Server | undefined;
-  await new Promise<void>((resolve) => {
-    server = app.listen(cfg.port, '0.0.0.0', () => resolve());
+  await new Promise<void>((resolve, reject) => {
+    // Express 5 hands listen errors (EADDRINUSE...) to this callback; swallowing them leaves a process that logs "listening" but is deaf.
+    server = app.listen(cfg.port, '0.0.0.0', (err?: Error) => (err ? reject(err) : resolve()));
+    server.once('error', reject);
   });
   server!.keepAliveTimeout = 65_000;
   server!.headersTimeout = 66_000;
