@@ -1,0 +1,326 @@
+/* ParikshaHub · Saptagiri State Recruitment Board portal
+   Design tokens and base. Built from a study of UPSC (UX4G), NTA (S3WaaS), SSC and APPSC portals:
+   Noto Sans, deep hill-blue, saffron accent, maroon alerts, dense but orderly information,
+   GIGW-style accessibility (text size, contrast, language) that really works. */
+
+:root {
+  /* hill-blue */
+  --navy-950: #081326;
+  --navy-900: #0d2144;
+  --navy-800: #13306a;
+  --navy-700: #1a418a;
+  --navy-600: #2455ad;
+  --blue-500: #3d74d6;
+  --blue-300: #9dbbee;
+  --blue-100: #e1ebfb;
+  --blue-50: #f0f5fd;
+  /* sun / saffron */
+  --sun-700: #b86d00;
+  --sun-600: #d98300;
+  --sun-500: #f2a21a;
+  --sun-400: #ffb83d;
+  --sun-100: #ffefcf;
+  --sun-50: #fff8e8;
+  /* maroon */
+  --maroon-900: #4a0e19;
+  --maroon-800: #66141f;
+  --maroon-700: #7f1b2b;
+  --maroon-600: #9b2539;
+  --maroon-100: #f8e1e5;
+  /* signals */
+  --green-800: #0f5a31;
+  --green-700: #17683b;
+  --green-600: #1e7d49;
+  --green-100: #dcf1e3;
+  --red-700: #a5222b;
+  --red-600: #c22f39;
+  --red-100: #fbe3e5;
+  --amber-100: #fff1c9;
+  --amber-800: #7a5300;
+  /* neutrals */
+  --ink: #16203a;
+  --ink-2: #44506b;
+  --ink-3: #6a7590;
+  --ink-4: #8d97ad;
+  --line: #d3dae7;
+  --line-2: #e6ebf3;
+  --bg: #f3f6fb;
+  --bg-strip: #e7ecf4;
+  --paper: #ffffff;
+  --paper-warm: #fdfbf5;
+
+  --font-sans: 'Noto Sans Variable', 'Noto Sans', system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  --font-serif: 'Noto Serif Variable', 'Noto Serif', Georgia, 'Times New Roman', serif;
+  --font-mono: 'Noto Sans Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  --r-1: 3px;
+  --r-2: 4px;
+  --r-3: 6px;
+  --shadow-1: 0 1px 2px rgba(13, 33, 68, 0.08);
+  --shadow-2: 0 4px 12px -4px rgba(13, 33, 68, 0.22);
+  --shadow-3: 0 12px 28px -12px rgba(13, 33, 68, 0.36);
+  --focus: 0 0 0 3px rgba(61, 116, 214, 0.45);
+  --ease: cubic-bezier(0.22, 0.8, 0.28, 1);
+  --wrap: 1240px;
+  --nav-h: 52px;
+}
+
+/* GIGW-style high contrast: black / yellow / white, no decoration */
+[data-contrast='high'] {
+  --navy-950: #000;
+  --navy-900: #000;
+  --navy-800: #000;
+  --navy-700: #1c1c1c;
+  --navy-600: #1c1c1c;
+  --blue-500: #ffe14d;
+  --blue-300: #ffe14d;
+  --blue-100: #1a1a1a;
+  --blue-50: #0b0b0b;
+  --sun-500: #ffe14d;
+  --sun-600: #ffe14d;
+  --sun-400: #ffe14d;
+  --sun-100: #1a1a00;
+  --sun-50: #111100;
+  --maroon-800: #000;
+  --maroon-700: #000;
+  --maroon-100: #1a0000;
+  --ink: #fff;
+  --ink-2: #f2f2f2;
+  --ink-3: #e0e0e0;
+  --ink-4: #cfcfcf;
+  --line: #fff;
+  --line-2: #8a8a8a;
+  --bg: #000;
+  --bg-strip: #111;
+  --paper: #000;
+  --paper-warm: #000;
+  --green-100: #001a0a;
+  --green-700: #6dffa0;
+  --green-600: #6dffa0;
+  --red-100: #1a0000;
+  --red-700: #ff8d8d;
+  --red-600: #ff8d8d;
+  --amber-100: #1a1500;
+  --amber-800: #ffe14d;
+  --shadow-1: none;
+  --shadow-2: none;
+  --shadow-3: none;
+}
+[data-contrast='high'] a {
+  text-decoration: underline;
+}
+[data-contrast='high'] .omr,
+[data-contrast='high'] .doc::after {
+  display: none !important;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  font-size: 15px;
+  scroll-behavior: smooth;
+}
+html[data-size='sm'] {
+  font-size: 13.5px;
+}
+html[data-size='lg'] {
+  font-size: 17px;
+}
+html[data-size='xl'] {
+  font-size: 19px;
+}
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+::selection {
+  background: var(--sun-400);
+  color: var(--navy-950);
+}
+img,
+svg {
+  max-width: 100%;
+}
+a {
+  color: var(--navy-600);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+a:hover {
+  color: var(--navy-800);
+}
+h1,
+h2,
+h3,
+h4,
+h5 {
+  font-family: var(--font-sans);
+  color: var(--navy-900);
+  margin: 0 0 0.5em;
+  line-height: 1.22;
+  font-weight: 700;
+  letter-spacing: -0.005em;
+}
+h1 {
+  font-size: 2rem;
+}
+h2 {
+  font-size: 1.5rem;
+}
+h3 {
+  font-size: 1.15rem;
+}
+h4 {
+  font-size: 1rem;
+}
+p {
+  margin: 0 0 1em;
+}
+small,
+.small {
+  font-size: 0.85rem;
+}
+.muted {
+  color: var(--ink-3);
+}
+.mono,
+code {
+  font-family: var(--font-mono);
+  font-size: 0.9em;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.nowrap {
+  white-space: nowrap;
+}
+.serif {
+  font-family: var(--font-serif);
+}
+hr {
+  border: 0;
+  border-top: 1px solid var(--line);
+  margin: 1.4rem 0;
+}
+:focus-visible {
+  outline: 3px solid var(--sun-500);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+.skip-link {
+  position: absolute;
+  left: 8px;
+  top: -60px;
+  z-index: 200;
+  background: var(--sun-500);
+  color: var(--navy-950);
+  padding: 8px 14px;
+  font-weight: 700;
+  border-radius: 0 0 var(--r-1) var(--r-1);
+  text-decoration: none;
+}
+.skip-link:focus {
+  top: 0;
+}
+
+/* layout helpers */
+.wrap {
+  width: 100%;
+  max-width: var(--wrap);
+  margin: 0 auto;
+  padding: 0 clamp(14px, 3vw, 28px);
+}
+.row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.row.top {
+  align-items: flex-start;
+}
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.stack-sm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.spread {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.grid {
+  display: grid;
+  gap: 16px;
+}
+.g2 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+}
+.g3 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+}
+.g4 {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+}
+.main-sidebar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 22px;
+  align-items: start;
+}
+@media (max-width: 980px) {
+  .main-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.right {
+  text-align: right;
+}
+.center {
+  text-align: center;
+}
+.hide-sm {
+  display: initial;
+}
+@media (max-width: 720px) {
+  .hide-sm {
+    display: none !important;
+  }
+}
+.only-sm {
+  display: none;
+}
+@media (max-width: 720px) {
+  .only-sm {
+    display: initial;
+  }
+}

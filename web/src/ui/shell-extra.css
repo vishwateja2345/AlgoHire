@@ -1,0 +1,201 @@
+/* Page frame and candidate-portal rail */
+.site {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.site-main {
+  flex: 1 0 auto;
+  outline: none;
+}
+
+.pshell {
+  background: var(--bg);
+  padding: 22px 0 70px;
+  flex: 1;
+}
+.pshell-in {
+  display: grid;
+  grid-template-columns: 262px minmax(0, 1fr);
+  gap: 22px;
+  align-items: start;
+}
+.prail {
+  position: sticky;
+  top: calc(var(--nav-h) + 14px);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  box-shadow: var(--shadow-1);
+  overflow: hidden;
+}
+.pcard {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 16px;
+  background: linear-gradient(135deg, var(--navy-900), var(--navy-700));
+  color: #fff;
+  position: relative;
+  overflow: hidden;
+}
+.pcard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--contours-light) repeat-x right bottom / auto 100%;
+  pointer-events: none;
+}
+.pcard .av {
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  background: var(--sun-500);
+  color: var(--navy-950);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  font-size: 1.25rem;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.25);
+}
+.pcard .nm {
+  display: block;
+  font-size: 0.98rem;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+.pcard .rl {
+  display: block;
+  font-size: 0.78rem;
+  color: #c5d3f0;
+  margin-top: 3px;
+}
+.prail nav {
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.prail nav a {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+  border-radius: var(--r-1);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 0.92rem;
+  font-weight: 500;
+  border-left: 3px solid transparent;
+}
+.prail nav a svg {
+  color: var(--navy-600);
+}
+.prail nav a:hover {
+  background: var(--blue-50);
+}
+.prail nav a.active {
+  background: var(--blue-100);
+  border-left-color: var(--sun-500);
+  color: var(--navy-900);
+  font-weight: 700;
+}
+.pmain {
+  min-width: 0;
+}
+@media (max-width: 960px) {
+  .pshell-in {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .prail {
+    position: static;
+  }
+  .prail nav {
+    flex-direction: row;
+    overflow-x: auto;
+    padding: 6px;
+    scrollbar-width: thin;
+  }
+  .prail nav a {
+    white-space: nowrap;
+    border-left: 0;
+    border-bottom: 3px solid transparent;
+  }
+  .prail nav a.active {
+    border-bottom-color: var(--sun-500);
+  }
+}
+
+/* offline mock-data switchboard (only mounted with ?mock=1) */
+.mockpanel {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  z-index: 500;
+  font-size: 0.82rem;
+  max-width: 290px;
+}
+.mock-toggle {
+  background: var(--navy-950);
+  color: #fff;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 99px;
+  padding: 6px 14px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--shadow-2);
+}
+.mock-body {
+  margin-top: 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-top: 4px solid var(--sun-500);
+  border-radius: var(--r-2);
+  padding: 12px;
+  box-shadow: var(--shadow-3);
+  display: grid;
+  gap: 10px;
+  max-height: 70vh;
+  overflow: auto;
+}
+.mock-body label {
+  display: grid;
+  gap: 3px;
+  font-weight: 600;
+}
+.mock-body select {
+  font: inherit;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--paper);
+  color: var(--ink);
+}
+.mock-body .mock-check {
+  display: flex;
+  gap: 8px;
+  font-weight: 400;
+  align-items: center;
+}
+.mock-note {
+  margin: 0;
+  color: var(--ink-3);
+}
+.mock-services {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px 8px;
+}
+
+.util .contrast-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--paper);
+}

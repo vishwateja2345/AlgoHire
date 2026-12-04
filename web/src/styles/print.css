@@ -1,0 +1,75 @@
+/* Print: hall tickets, receipts and scorecards print as clean one-page documents. */
+@media print {
+  @page {
+    size: A4;
+    margin: 12mm;
+  }
+  html {
+    font-size: 11pt;
+  }
+  body {
+    background: #fff !important;
+    color: #000;
+  }
+  .util,
+  .masthead .aside,
+  .pnav,
+  .ticker,
+  .pfoot,
+  .prail,
+  .pagehead .actions,
+  .no-print,
+  .mockpanel,
+  .toast-host,
+  .crumbs,
+  .confetti,
+  .cside,
+  .ctop,
+  .skip-link {
+    display: none !important;
+  }
+  .masthead {
+    background: #fff;
+    border-bottom: 2px solid #000;
+  }
+  .masthead .contours,
+  .pagehead::before {
+    display: none;
+  }
+  .page,
+  .pshell,
+  .cmain {
+    padding: 0 !important;
+  }
+  .pshell-in {
+    display: block;
+  }
+  .card,
+  .panel,
+  .doc {
+    box-shadow: none !important;
+    break-inside: avoid;
+  }
+  .doc {
+    border: 1.5px solid #000 !important;
+  }
+  a {
+    color: #000;
+    text-decoration: none;
+  }
+  .print-only {
+    display: block !important;
+  }
+  .scorecard {
+    animation: none !important;
+    transform: none !important;
+    opacity: 1 !important;
+  }
+  .stamp {
+    animation: none !important;
+    opacity: 1 !important;
+  }
+}
+.print-only {
+  display: none;
+}
