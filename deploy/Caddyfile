@@ -1,0 +1,12 @@
+{$DOMAIN} {
+	encode zstd gzip
+	reverse_proxy gateway:8080 {
+		header_up X-Forwarded-For {remote_host}
+		flush_interval -1
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+}

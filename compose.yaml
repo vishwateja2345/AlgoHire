@@ -88,6 +88,474 @@ services:
       - ./infra/seaweed-s3.json:/etc/seaweedfs/s3.json:ro
     ports: ["8333:8333"]
 
+  # ------------------------------------------------------------------ platform services
+  gateway:
+    <<: *app
+    command: ["node", "dist/services/gateway/main.js"]
+    environment:
+      <<: *env
+      ROLE: all
+      RABBITMQ_MGMT_URL: http://rabbitmq:15672
+    ports: ["8080:8080"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  identity:
+    <<: *app
+    command: ["node", "dist/services/identity/main.js"]
+    environment:
+      <<: *env
+      ROLE: all
+      DATABASE_URL: postgres://svc_identity:svc_identity@postgres:5432/identity
+    ports: ["8101:8101"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8101/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  applications:
+    <<: *app
+    command: ["node", "dist/services/applications/main.js"]
+    environment:
+      <<: *env
+      ROLE: all
+      DATABASE_URL: postgres://svc_applications:svc_applications@postgres:5432/applications
+    ports: ["8102:8102"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8102/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  payments:
+    <<: *app
+    command: ["node", "dist/services/payments/main.js"]
+    environment:
+      <<: *env
+      ROLE: all
+      DATABASE_URL: postgres://svc_payments:svc_payments@postgres:5432/payments
+    ports: ["8103:8103"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8103/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  payments-worker:
+    <<: *app
+    command: ["node", "dist/services/payments/main.js"]
+    environment:
+      <<: *env
+      ROLE: worker
+      DATABASE_URL: postgres://svc_payments:svc_payments@postgres:5432/payments
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8103/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  allocation:
+    <<: *app
+    command: ["node", "dist/services/allocation/main.js"]
+    environment:
+      <<: *env
+      ROLE: api
+      DATABASE_URL: postgres://svc_allocation:svc_allocation@postgres:5432/allocation
+    ports: ["8104:8104"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8104/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  allocation-worker:
+    <<: *app
+    command: ["node", "dist/services/allocation/main.js"]
+    environment:
+      <<: *env
+      ROLE: worker
+      DATABASE_URL: postgres://svc_allocation:svc_allocation@postgres:5432/allocation
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8104/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  admitcards:
+    <<: *app
+    command: ["node", "dist/services/admitcards/main.js"]
+    environment:
+      <<: *env
+      ROLE: api
+      DATABASE_URL: postgres://svc_admitcards:svc_admitcards@postgres:5432/admitcards
+    ports: ["8105:8105"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8105/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  cards-worker:
+    <<: *app
+    command: ["node", "dist/services/admitcards/main.js"]
+    environment:
+      <<: *env
+      ROLE: worker
+      DATABASE_URL: postgres://svc_admitcards:svc_admitcards@postgres:5432/admitcards
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8105/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  scanning:
+    <<: *app
+    command: ["node", "dist/services/scanning/main.js"]
+    environment:
+      <<: *env
+      ROLE: api
+      DATABASE_URL: postgres://svc_scanning:svc_scanning@postgres:5432/scanning
+    ports: ["8106:8106"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8106/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  scan-worker:
+    <<: *app
+    command: ["node", "dist/services/scanning/main.js"]
+    environment:
+      <<: *env
+      ROLE: worker
+      DATABASE_URL: postgres://svc_scanning:svc_scanning@postgres:5432/scanning
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8106/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  keys:
+    <<: *app
+    command: ["node", "dist/services/keys/main.js"]
+    environment:
+      <<: *env
+      ROLE: all
+      DATABASE_URL: postgres://svc_keys:svc_keys@postgres:5432/keys
+    ports: ["8107:8107"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8107/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  scoring:
+    <<: *app
+    command: ["node", "dist/services/scoring/main.js"]
+    environment:
+      <<: *env
+      ROLE: api
+      DATABASE_URL: postgres://svc_scoring:svc_scoring@postgres:5432/scoring
+    ports: ["8108:8108"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8108/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  scoring-worker:
+    <<: *app
+    command: ["node", "dist/services/scoring/main.js"]
+    environment:
+      <<: *env
+      ROLE: worker
+      DATABASE_URL: postgres://svc_scoring:svc_scoring@postgres:5432/scoring
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8108/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  results:
+    <<: *app
+    command: ["node", "dist/services/results/main.js"]
+    environment:
+      <<: *env
+      ROLE: api
+      DATABASE_URL: postgres://svc_results:svc_results@postgres:5432/results
+    ports: ["8109:8109"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8109/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  results-worker:
+    <<: *app
+    command: ["node", "dist/services/results/main.js"]
+    environment:
+      <<: *env
+      ROLE: worker
+      DATABASE_URL: postgres://svc_results:svc_results@postgres:5432/results
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8109/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  lookup:
+    <<: *app
+    command: ["node", "dist/services/lookup/main.js"]
+    environment:
+      <<: *env
+      ROLE: all
+      DATABASE_URL: postgres://svc_lookup:svc_lookup@postgres:5432/lookup
+    ports: ["8110:8110"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8110/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  notifications:
+    <<: *app
+    command: ["node", "dist/services/notifications/main.js"]
+    environment:
+      <<: *env
+      ROLE: api
+      DATABASE_URL: postgres://svc_notifications:svc_notifications@postgres:5432/notifications
+    ports: ["8111:8111"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8111/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  notify-worker:
+    <<: *app
+    command: ["node", "dist/services/notifications/main.js"]
+    environment:
+      <<: *env
+      ROLE: worker
+      DATABASE_URL: postgres://svc_notifications:svc_notifications@postgres:5432/notifications
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8111/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  departments:
+    <<: *app
+    command: ["node", "dist/services/departments/main.js"]
+    environment:
+      <<: *env
+      ROLE: api
+      DATABASE_URL: postgres://svc_departments:svc_departments@postgres:5432/departments
+    ports: ["8112:8112"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8112/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  dispatch-worker:
+    <<: *app
+    command: ["node", "dist/services/departments/main.js"]
+    environment:
+      <<: *env
+      ROLE: worker
+      DATABASE_URL: postgres://svc_departments:svc_departments@postgres:5432/departments
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8112/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  ledger:
+    <<: *app
+    command: ["node", "dist/services/ledger/main.js"]
+    environment:
+      <<: *env
+      ROLE: all
+      DATABASE_URL: postgres://svc_ledger:svc_ledger@postgres:5432/ledger
+    ports: ["8113:8113"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8113/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  # ------------------------------------------------------------------ simulators (switches for injecting failures)
+  payment-gateway:
+    <<: *app
+    command: ["node", "dist/simulators/payment-gateway/main.js"]
+    environment:
+      <<: *env
+      PAYMENTS_WEBHOOK_URL: http://payments:8103/api/v1/webhooks/payment-gateway
+    ports: ["8201:8201"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8201/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  sms-vendor:
+    <<: *app
+    command: ["node", "dist/simulators/sms-vendor/main.js"]
+    environment:
+      <<: *env
+      NOTIFICATIONS_WEBHOOK_URL: http://notifications:8111/api/v1/webhooks/sms
+    ports: ["8202:8202"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8202/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  whatsapp-vendor:
+    <<: *app
+    command: ["node", "dist/simulators/whatsapp-vendor/main.js"]
+    environment:
+      <<: *env
+      NOTIFICATIONS_WEBHOOK_URL: http://notifications:8111/api/v1/webhooks/whatsapp
+    ports: ["8203:8203"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8203/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  scan-hub:
+    <<: *app
+    command: ["node", "dist/simulators/scan-hub/main.js"]
+    environment:
+      <<: *env
+      PLATFORM_URL: http://gateway:8080
+    ports: ["8204:8204"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8204/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  department-endpoint:
+    <<: *app
+    command: ["node", "dist/simulators/department-endpoint/main.js"]
+    environment:
+      <<: *env
+    ports: ["8205:8205"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8205/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  legacy-consumer:
+    <<: *app
+    command: ["node", "dist/simulators/legacy-consumer/main.js"]
+    environment:
+      <<: *env
+    ports: ["8206:8206"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8206/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 10s
+
+  # ------------------------------------------------------------------ one-shot demo data + tools
+  seed:
+    <<: *app
+    command: ["node", "dist/scenarios/seed-demo.js"]
+    restart: "no"
+    environment:
+      <<: *env
+      BASE_URL: http://gateway:8080
+      SEED_CANDIDATES: ${SEED_CANDIDATES:-1500}
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  # `docker compose run --rm tests`            unit + property tests (add integration: --project integration)
+  # `docker compose run --rm scenario run all`  the 18 scenarios against the running stack
+  # `docker compose run --rm loadtest`          result-lookup load test
+  tests:
+    profiles: ["tools"]
+    image: parikshahub/tools:local
+    build: { context: ., target: tools }
+    working_dir: /app
+    command: ["npx", "vitest", "run", "--project", "unit", "--project", "property", "--project", "integration"]
+    environment: &toolenv
+      <<: *env
+      ADMIN_DATABASE_URL: postgres://ph:ph@postgres:5432/postgres
+      BASE_URL: http://gateway:8080
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      seaweedfs: { condition: service_started }
+
+  scenario:
+    profiles: ["tools"]
+    image: parikshahub/tools:local
+    working_dir: /app
+    entrypoint: ["node", "dist/scenarios/cli.js"]
+    command: ["list"]
+    environment:
+      <<: *toolenv
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  scenario-tests:
+    profiles: ["tools"]
+    image: parikshahub/tools:local
+    working_dir: /app
+    command: ["npx", "vitest", "run", "--project", "scenarios"]
+    environment:
+      <<: *toolenv
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  loadtest:
+    profiles: ["tools"]
+    image: parikshahub/tools:local
+    working_dir: /app
+    entrypoint: ["node", "dist/loadtest/lookup-load.js"]
+    environment:
+      <<: *toolenv
+    depends_on:
+      gateway: { condition: service_healthy }
+
 volumes:
   pgdata:
   redisdata:

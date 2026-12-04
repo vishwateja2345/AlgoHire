@@ -1,0 +1,46 @@
+# Production-style overlay for a single VM (4 vCPU / 8 GB is enough for the demo dataset):
+#   docker compose -f compose.yaml -f deploy/compose.prod.yaml --env-file deploy/.env up -d --build
+# Adds automatic HTTPS (Caddy), closes every port except 80/443, and requires real secrets.
+# The data stores, broker and object store stay on the private compose network.
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in deploy/.env}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on:
+      gateway: { condition: service_healthy }
+
+  # Close the development port mappings (clear published ports; the overlay re-declares nothing).
+  gateway: { ports: !reset [] }
+  postgres: { ports: !reset [] }
+  redis: { ports: !reset [] }
+  rabbitmq: { ports: !reset [] }
+  seaweedfs: { ports: !reset [] }
+  identity: { ports: !reset [] }
+  applications: { ports: !reset [] }
+  payments: { ports: !reset [] }
+  allocation: { ports: !reset [] }
+  admitcards: { ports: !reset [] }
+  scanning: { ports: !reset [] }
+  keys: { ports: !reset [] }
+  scoring: { ports: !reset [] }
+  results: { ports: !reset [] }
+  lookup: { ports: !reset [] }
+  notifications: { ports: !reset [] }
+  departments: { ports: !reset [] }
+  ledger: { ports: !reset [] }
+  payment-gateway: { ports: !reset [] }
+  sms-vendor: { ports: !reset [] }
+  whatsapp-vendor: { ports: !reset [] }
+  scan-hub: { ports: !reset [] }
+  department-endpoint: { ports: !reset [] }
+  legacy-consumer: { ports: !reset [] }
+
+volumes:
+  caddy_data:

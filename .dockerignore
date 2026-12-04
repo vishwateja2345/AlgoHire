@@ -1,0 +1,11 @@
+node_modules
+**/node_modules
+dist
+web/dist
+.git
+.github
+coverage
+tmp
+*.log
+.DS_Store
+loadtest/results

@@ -114,8 +114,8 @@ export async function runService(def: ServiceDef): Promise<ServiceContext> {
       return { ...out, ...(def.ready ? await def.ready(ctx) : {}) };
     },
     mountInfra: (a) => mountChaos(a, ctx),
+    extend: (a) => def.beforeRoutes?.(a, ctx),
   });
-  def.beforeRoutes?.(app, ctx);
 
   let server: Server | undefined;
   await new Promise<void>((resolve) => {

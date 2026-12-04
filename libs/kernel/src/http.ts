@@ -106,6 +106,8 @@ export interface HttpOptions {
   mountInfra: (app: Express) => void;
   /** mount API routes (false for worker-only processes) */
   serveApi: boolean;
+  /** mount extra express middleware (gateway proxy, static files) after the routes, before the 404 handler */
+  extend?: (app: Express) => void;
 }
 
 export function createHttpApp(o: HttpOptions): Express {
@@ -216,6 +218,8 @@ export function createHttpApp(o: HttpOptions): Express {
       });
     }
   }
+
+  o.extend?.(app);
 
   app.use((req, res) => {
     res.status(404).json({ error: { code: 'NOT_FOUND', message: `no route ${req.method} ${req.path}` }, traceId: res.getHeader(HEADERS.traceId) });
