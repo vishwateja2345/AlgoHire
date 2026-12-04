@@ -105,3 +105,28 @@ export const EXAM_FACTS = {
   objectionFeePaise: 10_000,
   shifts: 3,
 };
+
+/** Reference data shared by seeding, allocation, departments and the UI. */
+export const DISTRICTS: Array<{ code: string; name: string }> = [
+  'Tirupati', 'Chittoor', 'Annamayya', 'Nellore', 'Kadapa', 'Anantapur', 'Sathya Sai', 'Kurnool', 'Nandyal', 'Prakasam',
+  'Bapatla', 'Guntur', 'Palnadu', 'Krishna', 'Vijayawada', 'Eluru', 'West Godavari', 'East Godavari', 'Kakinada', 'Konaseema',
+  'Visakhapatnam', 'Anakapalli', 'Vizianagaram', 'Srikakulam', 'Manyam', 'Alluri Sitarama', 'Chandragiri', 'Saptagiri Hills', 'Rayala North', 'Delta Coast',
+].map((name, i) => ({ code: `D${String(i + 1).padStart(2, '0')}`, name }));
+
+export const DEPARTMENT_NAMES: string[] = [
+  'Revenue', 'Rural Development', 'Municipal Administration', 'Public Health', 'School Education', 'Higher Education', 'Agriculture', 'Horticulture',
+  'Irrigation', 'Roads and Buildings', 'Panchayat Raj', 'Transport', 'Forest', 'Police Administration', 'Fire Services', 'Prisons',
+  'Treasuries and Accounts', 'Registration and Stamps', 'Commercial Taxes', 'Excise', 'Labour', 'Women and Child Welfare', 'Social Welfare', 'Tribal Welfare',
+  'Minority Welfare', 'Fisheries', 'Animal Husbandry', 'Dairy Development', 'Cooperation', 'Industries', 'Mines and Geology', 'Energy',
+  'Housing', 'Information and PR', 'Tourism', 'Archives', 'Legislature Secretariat', 'Planning', 'Survey and Settlements', 'Disaster Management',
+];
+
+export const deptId = (n: number): string => `dept-${String(n).padStart(2, '0')}`;
+/** Posts follow a fixed convention so seeding can reference them without asking the departments service. */
+export const postId = (deptNo: number, k: number): string => `${deptId(deptNo)}-P${k}`;
+export const POSTS_PER_DEPT = 2;
+export const DEPARTMENT_COUNT = 40;
+
+export const centreId = (n: number): string => `C-${String(n).padStart(3, '0')}`;
+export const districtOfCentre = (n: number): string => DISTRICTS[(n - 1) % DISTRICTS.length]!.code;
+export const rollNoOf = (n: number): string => `SG26${String(n).padStart(6, '0')}`;
