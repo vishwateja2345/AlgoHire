@@ -91,6 +91,7 @@
 }
 .prail nav a svg {
   color: var(--navy-600);
+  flex: none;
 }
 .prail nav a:hover {
   background: var(--blue-50);
@@ -113,17 +114,27 @@
   }
   .prail nav {
     flex-direction: row;
-    overflow-x: auto;
+    flex-wrap: wrap;
     padding: 6px;
-    scrollbar-width: thin;
   }
   .prail nav a {
-    white-space: nowrap;
+    min-width: 0;
     border-left: 0;
     border-bottom: 3px solid transparent;
   }
   .prail nav a.active {
     border-bottom-color: var(--sun-500);
+  }
+}
+@media (max-width: 480px) {
+  .prail nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .prail nav a {
+    gap: 7px;
+    padding: 8px;
+    overflow-wrap: anywhere;
   }
 }
 

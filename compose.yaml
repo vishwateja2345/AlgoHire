@@ -26,6 +26,8 @@ x-app: &app
   image: parikshahub/app:local
   build:
     context: .
+  # Give Node a parent process so a fault-injection SIGKILL terminates the worker.
+  init: true
   restart: unless-stopped
   depends_on:
     postgres: { condition: service_healthy }
@@ -74,7 +76,7 @@ services:
     volumes: [rabbitdata:/var/lib/rabbitmq]
     ports: ["5672:5672", "15672:15672"]
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      test: ["CMD", "nc", "-z", "127.0.0.1", "5672"]
       interval: 5s
       timeout: 10s
       retries: 30
@@ -96,6 +98,7 @@ services:
       <<: *env
       ROLE: all
       RABBITMQ_MGMT_URL: http://rabbitmq:15672
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-6000}
     ports: ["8080:8080"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
@@ -184,6 +187,7 @@ services:
     environment:
       <<: *env
       ROLE: worker
+      NODE_OPTIONS: --max-old-space-size=2048   # a 9-lakh FULL run holds the whole applicant set in memory
       DATABASE_URL: postgres://svc_allocation:svc_allocation@postgres:5432/allocation
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8104/healthz"]
@@ -315,6 +319,7 @@ services:
     environment:
       <<: *env
       ROLE: worker
+      NODE_OPTIONS: --max-old-space-size=2048   # staging a 9-lakh revision peaks around 1.5 GB
       DATABASE_URL: postgres://svc_results:svc_results@postgres:5432/results
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8109/healthz"]
@@ -330,6 +335,7 @@ services:
       <<: *env
       ROLE: all
       DATABASE_URL: postgres://svc_lookup:svc_lookup@postgres:5432/lookup
+      LOOKUP_RATE_IP_PER_MIN: ${LOOKUP_RATE_IP_PER_MIN:-6000}
     ports: ["8110:8110"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8110/healthz"]
@@ -506,13 +512,13 @@ services:
     depends_on:
       gateway: { condition: service_healthy }
 
-  # `docker compose run --rm tests`            unit + property tests (add integration: --project integration)
-  # `docker compose run --rm scenario run all`  the 18 scenarios against the running stack
-  # `docker compose run --rm loadtest`          result-lookup load test
+  # `docker compose run --rm --build tests`                         unit, property and integration tests
+  # `docker compose run --rm --build scenario run all`               scenarios against the running stack
+  # `docker compose run --rm --build loadtest --exam <exam-id>`       result lookup benchmark
   tests:
     profiles: ["tools"]
     image: parikshahub/tools:local
-    build: { context: ., target: tools }
+    build: &tools-build { context: ., target: tools }
     working_dir: /app
     command: ["npx", "vitest", "run", "--project", "unit", "--project", "property", "--project", "integration"]
     environment: &toolenv
@@ -528,6 +534,7 @@ services:
   scenario:
     profiles: ["tools"]
     image: parikshahub/tools:local
+    build: *tools-build
     working_dir: /app
     entrypoint: ["node", "dist/scenarios/cli.js"]
     command: ["list"]
@@ -539,6 +546,7 @@ services:
   scenario-tests:
     profiles: ["tools"]
     image: parikshahub/tools:local
+    build: *tools-build
     working_dir: /app
     command: ["npx", "vitest", "run", "--project", "scenarios"]
     environment:
@@ -549,10 +557,13 @@ services:
   loadtest:
     profiles: ["tools"]
     image: parikshahub/tools:local
+    build: *tools-build
     working_dir: /app
     entrypoint: ["node", "dist/loadtest/lookup-load.js"]
     environment:
       <<: *toolenv
+    volumes:
+      - ./loadtest/results:/app/loadtest/results
     depends_on:
       gateway: { condition: service_healthy }
 

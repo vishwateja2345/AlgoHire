@@ -22,22 +22,22 @@ logs: ## tail logs: make logs s=payments
 	$(COMPOSE) logs -f --tail=100 $(s)
 
 test: ## unit + property + integration tests (inside the compose network)
-	$(COMPOSE) --profile tools run --rm tests
+	$(COMPOSE) --profile tools run --rm --build tests
 
 test-unit: ## unit + property tests only
-	$(COMPOSE) --profile tools run --rm tests npx vitest run --project unit --project property
+	$(COMPOSE) --profile tools run --rm --build tests npx vitest run --project unit --project property
 
-scenarios: ## run all 18 scenarios against the running stack (seeded, repeatable)
-	$(COMPOSE) --profile tools run --rm scenario run all --seed $(or $(seed),1) --scale $(or $(scale),small)
+scenarios: ## run all registered scenarios against the running stack (seeded, repeatable)
+	$(COMPOSE) --profile tools run --rm --build scenario run all --seed $(or $(seed),1) --scale $(or $(scale),small)
 
 scenario: ## run one scenario: make scenario n=4 seed=7 scale=medium
-	$(COMPOSE) --profile tools run --rm scenario run $(n) --seed $(or $(seed),1) --scale $(or $(scale),small)
+	$(COMPOSE) --profile tools run --rm --build scenario run $(n) --seed $(or $(seed),1) --scale $(or $(scale),small)
 
 scenario-tests: ## the same scenarios as vitest tests
-	$(COMPOSE) --profile tools run --rm scenario-tests
+	$(COMPOSE) --profile tools run --rm --build scenario-tests
 
 loadtest: ## result-lookup load test (needs a published exam: make scenario n=12 prints its exam id)
-	$(COMPOSE) --profile tools run --rm loadtest --exam $(exam)
+	$(COMPOSE) --profile tools run --rm --build loadtest --exam $(exam)
 
 scale: ## scale a worker: make scale w=cards-worker n=3
 	$(COMPOSE) up -d --no-recreate --scale $(w)=$(n) $(w)

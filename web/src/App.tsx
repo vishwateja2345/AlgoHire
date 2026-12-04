@@ -1,5 +1,4 @@
 import { Suspense, lazy, useEffect } from 'react';
-import type { ComponentType } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { ExamProvider } from './lib/exam';
 import { MOCK } from './lib/mockflag';
@@ -11,54 +10,35 @@ import { RequireRole } from './ui/guard';
 import { PrefsProvider } from './ui/prefs';
 import { ConsoleShell, PortalShell, PublicShell } from './ui/shell';
 
-/* Pages are discovered, not imported by name, so a page that has not been written yet shows a placeholder instead of breaking the build. */
-const modules = import.meta.glob<{ default: ComponentType }>('./pages/**/*.tsx');
-function Missing({ name }: { name: string }) {
-  return (
-    <div className="wrap" style={{ padding: '60px 0' }}>
-      <div className="alert warn">
-        <div>
-          <b>{name}</b> is not built yet.
-        </div>
-      </div>
-    </div>
-  );
-}
-const page = (name: string) =>
-  lazy(async () => {
-    const load = modules[`./pages/${name}.tsx`];
-    return load ? await load() : { default: () => <Missing name={name} /> };
-  });
-
 const MockPanel = lazy(() => import('./ui/mockpanel'));
-const Home = page('public/Home');
-const Notices = page('public/Notices');
-const About = page('public/About');
-const Help = page('public/Help');
-const Login = page('public/Login');
-const Register = page('public/Register');
-const VerifyEntry = page('public/VerifyEntry');
-const Verify = page('public/Verify');
-const NotFound = page('public/NotFound');
-const Results = page('results/Results');
-const Checkout = page('portal/Checkout');
-const PortalHome = page('portal/Home');
-const Application = page('portal/Application');
-const Fee = page('portal/Fee');
-const AdmitCard = page('portal/AdmitCard');
-const AnswerKey = page('portal/AnswerKey');
-const PortalResult = page('portal/Result');
-const Inbox = page('portal/Inbox');
-const Dept = page('dept/Dept');
-const ControlRoom = page('console/ControlRoom');
-const Allocation = page('console/Allocation');
-const CardsDesk = page('console/CardsDesk');
-const Finance = page('console/Finance');
-const Scanning = page('console/Scanning');
-const Keys = page('console/Keys');
-const ResultsDesk = page('console/ResultsDesk');
-const Helpdesk = page('console/Helpdesk');
-const Campaigns = page('console/Campaigns');
+const Home = lazy(() => import('./pages/public/Home'));
+const Notices = lazy(() => import('./pages/public/Notices'));
+const About = lazy(() => import('./pages/public/About'));
+const Help = lazy(() => import('./pages/public/Help'));
+const Login = lazy(() => import('./pages/public/Login'));
+const Register = lazy(() => import('./pages/public/Register'));
+const VerifyEntry = lazy(() => import('./pages/public/VerifyEntry'));
+const Verify = lazy(() => import('./pages/public/Verify'));
+const NotFound = lazy(() => import('./pages/public/NotFound'));
+const Results = lazy(() => import('./pages/results/Results'));
+const Checkout = lazy(() => import('./pages/portal/Checkout'));
+const PortalHome = lazy(() => import('./pages/portal/Home'));
+const Application = lazy(() => import('./pages/portal/Application'));
+const Fee = lazy(() => import('./pages/portal/Fee'));
+const AdmitCard = lazy(() => import('./pages/portal/AdmitCard'));
+const AnswerKey = lazy(() => import('./pages/portal/AnswerKey'));
+const PortalResult = lazy(() => import('./pages/portal/Result'));
+const Inbox = lazy(() => import('./pages/portal/Inbox'));
+const Dept = lazy(() => import('./pages/dept/Dept'));
+const ControlRoom = lazy(() => import('./pages/console/ControlRoom'));
+const Allocation = lazy(() => import('./pages/console/Allocation'));
+const CardsDesk = lazy(() => import('./pages/console/CardsDesk'));
+const Finance = lazy(() => import('./pages/console/Finance'));
+const Scanning = lazy(() => import('./pages/console/Scanning'));
+const Keys = lazy(() => import('./pages/console/Keys'));
+const ResultsDesk = lazy(() => import('./pages/console/ResultsDesk'));
+const Helpdesk = lazy(() => import('./pages/console/Helpdesk'));
+const Campaigns = lazy(() => import('./pages/console/Campaigns'));
 
 const OPS = ['admin', 'controller', 'finance', 'scanning_ops', 'results_officer', 'key_expert', 'helpdesk'];
 

@@ -1,0 +1,372 @@
+/* /portal/fee */
+.feep .fee-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 16px;
+}
+
+/* amount due: the one action on the page */
+.fee-pay {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(240px, 1fr);
+  overflow: hidden;
+}
+.fee-pay-main {
+  padding: 20px 24px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fee-pay-main h2 {
+  margin: 0;
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.fee-pay-main p {
+  margin: 0;
+}
+.fee-amount {
+  font-size: clamp(2.2rem, 6vw, 3rem);
+  font-weight: 800;
+  color: var(--navy-900);
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.fee-fine {
+  font-size: 0.84rem;
+  color: var(--ink-3);
+}
+.fee-sum {
+  padding: 20px 22px;
+  background: var(--blue-50);
+  border-left: 1px solid var(--line-2);
+}
+.fee-sum h3 {
+  margin: 0 0 8px;
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.fee-sum dl {
+  margin: 0 0 8px;
+}
+.fee-sum dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.fee-sum dt {
+  font-size: 0.92rem;
+}
+.fee-sum dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.fee-sum .total {
+  border-bottom: 0;
+  border-top: 2px solid var(--navy-800);
+  font-weight: 800;
+}
+.fee-sum .total dd {
+  font-size: 1.15rem;
+}
+@media (max-width: 760px) {
+  .fee-pay {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fee-sum {
+    border-left: 0;
+    border-top: 1px solid var(--line-2);
+  }
+  .fee-pay-main {
+    padding: 16px 16px 18px;
+  }
+}
+
+/* pending: the bank has not told us yet */
+.fee-pending {
+  background: var(--amber-100);
+  border: 1px solid #efd27a;
+  border-left: 5px solid var(--sun-600);
+  border-radius: var(--r-1);
+  padding: 16px 20px;
+}
+.fee-pending .head {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.fee-pending .head > svg {
+  flex: none;
+  color: var(--sun-700);
+  margin-top: 3px;
+}
+.fee-pending h2 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+  color: var(--amber-800);
+}
+.fee-pending p {
+  margin: 0 0 8px;
+}
+.fee-checked {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 6px;
+  font-size: 0.9rem;
+}
+
+/* Created -> Pending -> Captured */
+.fee-track {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  padding: 14px 20px 16px;
+}
+.fee-track h2 {
+  font-size: 1rem;
+  margin: 0 0 12px;
+}
+.fee-track ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.fee-track li {
+  position: relative;
+  padding: 36px 16px 2px 0;
+}
+.fee-track .node {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  background: var(--paper);
+  display: grid;
+  place-items: center;
+  color: #fff;
+  z-index: 1;
+}
+.fee-track li::after {
+  content: '';
+  position: absolute;
+  top: 12px;
+  left: 30px;
+  right: 6px;
+  height: 2px;
+  background: var(--line);
+}
+.fee-track li:last-child::after {
+  display: none;
+}
+.fee-track li.done .node {
+  background: var(--green-600);
+  border-color: var(--green-600);
+}
+.fee-track li.done::after {
+  background: var(--green-600);
+}
+.fee-track li.now .node {
+  background: var(--sun-500);
+  border-color: var(--navy-800);
+}
+.fee-track li.bad .node {
+  background: var(--red-600);
+  border-color: var(--red-600);
+}
+.fee-track li b {
+  display: block;
+}
+.fee-track li small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 0.8rem;
+  line-height: 1.3;
+}
+@media (max-width: 640px) {
+  .fee-track ol {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .fee-track li {
+    padding: 2px 0 16px 42px;
+    min-height: 46px;
+  }
+  .fee-track li::after {
+    top: 28px;
+    left: 12px;
+    right: auto;
+    width: 2px;
+    height: calc(100% - 26px);
+  }
+}
+
+/* after payment */
+.fee-next {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  padding: 14px 20px 8px;
+  margin-top: 12px;
+}
+.fee-next h2 {
+  font-size: 1.1rem;
+  margin: 0 0 8px;
+}
+.fee-next ol {
+  margin: 0;
+  padding-left: 22px;
+}
+.fee-next li {
+  margin: 0 0 8px;
+}
+.fee-print-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.fee-receipt header {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding-bottom: 12px;
+  border-bottom: 2px solid var(--navy-800);
+}
+.fee-receipt header .b {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.fee-receipt header h2 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 1.35rem;
+}
+.fee-receipt header .r {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+.fee-receipt header .r .k {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.fee-receipt header .r b {
+  font-size: 1.1rem;
+}
+.rc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px 26px;
+  margin: 16px 0;
+}
+.rc-grid dt {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.rc-grid dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.rc-lines {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 10px;
+}
+.rc-lines th,
+.rc-lines td {
+  padding: 9px 4px;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  font-weight: 400;
+}
+.rc-lines thead th {
+  font-size: 0.72rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  font-weight: 700;
+  border-bottom: 2px solid var(--navy-800);
+}
+.rc-lines .r {
+  text-align: right;
+}
+.rc-lines tfoot td {
+  font-weight: 800;
+  border-top: 2px solid var(--navy-800);
+  border-bottom: 0;
+  font-size: 1.05rem;
+}
+.rc-foot {
+  margin: 8px 0 0;
+}
+
+/* tables and notes */
+.fee-sec .small {
+  margin: 0 0 10px;
+}
+.fee-why {
+  margin-top: 3px;
+  max-width: 34ch;
+}
+.fee-links {
+  margin-top: 8px;
+}
+.fee-none {
+  margin: 0;
+  padding: 12px 16px;
+  background: var(--paper);
+  border: 1px dashed var(--line);
+  border-radius: var(--r-1);
+  color: var(--ink-2);
+  font-size: 0.92rem;
+}
+.fee-how {
+  border-left: 4px solid var(--navy-600);
+  background: var(--blue-50);
+  padding: 12px 18px 4px;
+  border-radius: var(--r-1);
+}
+.fee-how h2 {
+  font-size: 1rem;
+  margin: 0 0 6px;
+}
+
+@media print {
+  body:has(.fee-receipt) .masthead,
+  body:has(.fee-receipt) .pagehead {
+    display: none !important;
+  }
+  .feep:has(.fee-receipt) .fee-body > :not(.fee-receipt) {
+    display: none !important;
+  }
+  .feep .fee-body {
+    padding-top: 0;
+  }
+}

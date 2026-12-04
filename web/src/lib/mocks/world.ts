@@ -1,13 +1,18 @@
 import { DEPARTMENT_NAMES, DISTRICTS, deptId, postId } from '../reference';
-import { DAY, between, hex, ist, pickFrom, rng, uuidFrom } from './core';
+import { DAY, HOUR, STAGES, between, hex, ist, pickFrom, rng, scn, uuidFrom } from './core';
 
 /** Session start: everything relative ("opens 30 days ago", "results in 3 minutes") hangs off this. */
 export const T0 = Date.now();
 
+const postExam = scn.results !== 'not' || scn.keys !== 'none';
+const cardsPhase = STAGES.indexOf(scn.journey) >= STAGES.indexOf('seated');
+const examDate = T0 + (postExam ? -7 : cardsPhase ? 7 : 38) * DAY;
+const istDate = (value: number) => new Date(value + 5.5 * HOUR).toISOString().slice(0, 10);
+
 export const SHIFT_DEFS = [
-  { id: 1, label: 'Shift 1', date: '2026-12-12', startTime: '09:30', endTime: '12:30' },
-  { id: 2, label: 'Shift 2', date: '2026-12-12', startTime: '14:30', endTime: '17:30' },
-  { id: 3, label: 'Shift 3', date: '2026-12-13', startTime: '09:30', endTime: '12:30' },
+  { id: 1, label: 'Shift 1', date: istDate(examDate), startTime: '09:30', endTime: '12:30' },
+  { id: 2, label: 'Shift 2', date: istDate(examDate), startTime: '14:30', endTime: '17:30' },
+  { id: 3, label: 'Shift 3', date: istDate(examDate + DAY), startTime: '09:30', endTime: '12:30' },
 ];
 
 export interface MockExam {
@@ -32,8 +37,8 @@ const baseExam = (id: string, name: string, shortName: string, year: number): Mo
   shortName,
   year,
   shifts: SHIFT_DEFS,
-  applicationOpensAt: new Date(T0 - 30 * DAY).toISOString(),
-  applicationClosesAt: new Date(T0 + 3 * DAY).toISOString(),
+  applicationOpensAt: new Date(T0 - 50 * DAY).toISOString(),
+  applicationClosesAt: new Date(T0 + (postExam ? -15 : cardsPhase ? -3 : 3) * DAY).toISOString(),
   feePaise: 50_000,
   objectionFeePaise: 10_000,
   questionsPerShift: 150,

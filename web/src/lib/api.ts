@@ -154,6 +154,8 @@ export interface BlobResult {
   blob: Blob;
   type: string;
   filename?: string;
+  /** response headers (real mode): the admit-card PDF carries its QR token in `ETag` */
+  headers?: Headers;
 }
 
 /** Authenticated download (admit card PDF, answer sheet image): fetch with the bearer token, keep the bytes. */
@@ -177,7 +179,7 @@ export async function apiBlob(path: string, o: ApiOptions = {}): Promise<BlobRes
   const cd = res.headers.get('content-disposition') ?? '';
   const filename = /filename="?([^";]+)"?/i.exec(cd)?.[1];
   const blob = await res.blob();
-  return { blob, type: blob.type || res.headers.get('content-type') || 'application/octet-stream', filename };
+  return { blob, type: blob.type || res.headers.get('content-type') || 'application/octet-stream', filename, headers: res.headers };
 }
 
 /** A fresh idempotency key; `crypto.randomUUID` only exists in secure contexts, so keep a fallback. */

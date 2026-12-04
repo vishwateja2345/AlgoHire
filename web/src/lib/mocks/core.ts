@@ -171,7 +171,7 @@ export const OPS = ['admin', 'controller', 'finance', 'scanning_ops', 'results_o
 /** Same prefix table as the gateway, so `down=payments` fails exactly the paths that service owns. */
 const SERVICE_OF: Array<[RegExp, string]> = [
   [/^\/api\/v1\/auth(\/|$)/, 'identity'],
-  [/^\/api\/v1\/exams\/[^/]+\/results\/(lookup|me|status)(\/|$)/, 'lookup'],
+  [/^\/api\/v1\/exams\/[^/]+\/results\/(lookup|me|status|notifications|stats)(\/|$)/, 'lookup'],
   [/^\/api\/v1\/exams\/[^/]+\/cards\/(me\/status|status|lookup)(\/|$)/, 'lookup'],
   [/^\/api\/v1\/exams\/[^/]+\/timeline(\/|$)/, 'lookup'],
   [/^\/api\/v1\/exams\/[^/]+\/readmodel(\/|$)/, 'lookup'],

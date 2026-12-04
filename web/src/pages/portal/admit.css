@@ -1,0 +1,535 @@
+/* /portal/admit-card */
+.admit-page .ad-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 16px;
+}
+.admit-page .block {
+  display: block;
+}
+
+/* explanatory blocks under a status */
+.ad-explain {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  padding: 16px 20px 14px;
+}
+.ad-explain h2,
+.ad-replaced h2,
+.ad-check h2,
+.ad-help h2 {
+  margin: 0 0 8px;
+  font-size: 1.05rem;
+}
+.ad-explain ul,
+.ad-help ul {
+  margin: 0 0 8px;
+  padding-left: 1.2rem;
+  display: grid;
+  gap: 5px;
+  max-width: 70ch;
+}
+.ad-explain p {
+  margin: 0;
+}
+
+/* queued / being generated */
+.ad-making .in {
+  padding: 18px 22px 16px;
+}
+.ad-making h2 {
+  margin: 0 0 8px;
+  font-size: 1.2rem;
+}
+.ad-making p {
+  margin: 0 0 8px;
+  max-width: 68ch;
+}
+.ad-ahead {
+  font-size: 1.1rem;
+}
+.ad-ahead b {
+  font-size: clamp(1.8rem, 6vw, 2.4rem);
+  font-weight: 800;
+  line-height: 1.1;
+  color: var(--navy-900);
+  font-variant-numeric: tabular-nums;
+}
+.ad-meter {
+  display: grid;
+  gap: 5px;
+  margin: 12px 0 14px;
+  max-width: 560px;
+}
+.ad-making .pp-facts {
+  margin-top: 4px;
+}
+.ad-checking {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 0 !important;
+}
+
+/* the card that was replaced */
+.ad-replaced {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  padding: 14px 18px 16px;
+}
+.ad-replaced .pp-facts {
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+/* actions */
+.ad-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: center;
+}
+.ad-until {
+  margin: -4px 0 0;
+}
+@media (max-width: 560px) {
+  .ad-tools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ad-tools > * {
+    justify-content: center;
+    text-align: center;
+  }
+  .ad-tools > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* "this card replaces version n" */
+.ad-reissued {
+  display: flex;
+  gap: 14px;
+  background: var(--sun-50);
+  border: 1px solid #f0d28a;
+  border-left: 6px solid var(--sun-600);
+  border-radius: var(--r-1);
+  padding: 14px 18px 16px;
+}
+.ad-reissued > svg {
+  flex: none;
+  color: var(--amber-800);
+  margin-top: 2px;
+}
+.ad-reissued h2 {
+  margin: 0 0 4px;
+  font-size: 1.1rem;
+}
+.ad-reissued p {
+  margin: 0 0 8px;
+  max-width: 72ch;
+}
+.ad-reissued .table-wrap {
+  margin-top: 6px;
+  background: var(--paper);
+}
+@media (max-width: 560px) {
+  .ad-reissued {
+    padding: 12px 12px 14px;
+    gap: 10px;
+  }
+}
+
+/* ------------------------------------------------------------------ the card itself */
+.admit-doc {
+  container: admit / inline-size;
+  max-width: 900px;
+  width: 100%;
+}
+.ad-watermark {
+  position: absolute;
+  inset: 0;
+  opacity: 0.04;
+  background-repeat: repeat;
+  pointer-events: none;
+  z-index: -1;
+}
+.ad-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 0 12px;
+  border-bottom: 2px solid var(--navy-800);
+}
+.ad-head .emblem {
+  flex: none;
+}
+.ad-head .t {
+  min-width: 0;
+}
+.ad-head .b {
+  margin: 0;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.ad-head .x {
+  margin: 2px 0 0;
+  font-family: var(--font-serif);
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--navy-900);
+}
+.ad-head .ver {
+  margin-left: auto;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+}
+.ad-head .ver .k {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.ad-head .ver b {
+  font-size: 1.7rem;
+  line-height: 1.05;
+  color: var(--navy-900);
+}
+.ad-head .ver small {
+  font-size: 0.74rem;
+  color: var(--ink-3);
+}
+.ad-title {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 14px 0 12px;
+  font-family: var(--font-serif);
+  font-size: 1.45rem;
+  letter-spacing: 0.3em;
+  color: var(--navy-900);
+}
+.ad-title::before,
+.ad-title::after {
+  content: '';
+  flex: 1;
+  border-top: 1px solid var(--navy-700);
+}
+
+.ad-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 156px;
+  gap: 18px 26px;
+  align-items: start;
+}
+.ad-id h3,
+.ad-instr h3 {
+  margin: 16px 0 6px;
+  padding-bottom: 3px;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.ad-cand,
+.ad-sched {
+  display: grid;
+  gap: 10px 18px;
+  margin: 0;
+}
+.ad-cand {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.ad-cand > div:nth-child(-n + 2) {
+  grid-column: 1 / -1;
+}
+.ad-sched {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.ad-sched .wide {
+  grid-column: 1 / -1;
+}
+.ad-cand dt,
+.ad-sched dt {
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.ad-cand dd,
+.ad-sched dd {
+  margin: 1px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ad-cand dd.roll {
+  font-size: 1.65rem;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--navy-900);
+}
+.ad-cand dd.nm {
+  font-size: 1.15rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+.ad-sched dd.seat {
+  font-size: 1.65rem;
+  line-height: 1.15;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+.ad-centre {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+}
+.ad-centre b {
+  font-size: 1.05rem;
+}
+.ad-centre span {
+  color: var(--ink-2);
+}
+
+.ad-side {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.ad-qr {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  text-align: center;
+}
+.ad-qr figcaption {
+  max-width: 146px;
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--ink-2);
+}
+.ad-qr .qr-wait {
+  width: 132px;
+  height: 132px;
+  display: grid;
+  place-items: center;
+  padding: 8px;
+  border: 1px dashed var(--line);
+  color: var(--ink-3);
+  font-size: 0.8rem;
+  text-align: center;
+}
+.ad-chk {
+  margin: 2px 0 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+
+.ad-sign {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-top: 18px;
+}
+.ad-sign > div {
+  height: 62px;
+  display: flex;
+  align-items: flex-end;
+  padding: 4px 8px;
+  border: 1px solid var(--navy-700);
+}
+.ad-sign span {
+  font-size: 0.72rem;
+  color: var(--ink-3);
+}
+.ad-instr ol {
+  margin: 0;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 3px;
+  font-size: 0.92rem;
+}
+.ad-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  margin-top: 14px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 0.74rem;
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+/* the document in a narrow container: the photograph and QR first, then the details */
+@container admit (max-width: 640px) {
+  .ad-sched {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .ad-head .x {
+    font-size: 1.1rem;
+  }
+}
+@container admit (max-width: 520px) {
+  .ad-main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ad-side {
+    order: -1;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+  }
+  .ad-head {
+    flex-wrap: wrap;
+  }
+  .ad-head .ver {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 6px;
+    width: 100%;
+    margin-left: 0;
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .ad-title {
+    font-size: 1.15rem;
+    letter-spacing: 0.2em;
+  }
+  .ad-cand dd.roll,
+  .ad-sched dd.seat {
+    font-size: 1.4rem;
+  }
+}
+
+/* the address to type if the code will not scan */
+.ad-urlbox {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+.ad-urlbox code {
+  font-size: 0.82rem;
+  background: var(--bg-strip);
+  padding: 2px 6px;
+  border-radius: var(--r-1);
+  overflow-wrap: anywhere;
+}
+
+/* before you leave home */
+.ad-check {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  padding: 14px 18px 14px;
+}
+.ad-check p {
+  margin: 0 0 8px;
+}
+.ad-check ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.ad-hist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+@media (max-width: 700px) {
+  .ad-vtab thead {
+    display: none;
+  }
+  .ad-vtab,
+  .ad-vtab tbody,
+  .ad-vtab tr,
+  .ad-vtab td {
+    display: block;
+    width: 100%;
+  }
+  .ad-vtab tr {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  .ad-vtab td {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: 8px;
+    padding: 3px 0;
+    border: 0;
+    text-align: left;
+  }
+  .ad-vtab td::before {
+    content: attr(data-label);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-3);
+    padding-top: 2px;
+  }
+}
+.ad-vlink {
+  font-size: 0.84rem;
+  font-weight: 600;
+}
+.ad-reissued ins {
+  text-decoration: none;
+  font-weight: 700;
+}
+.ad-reissued del {
+  color: var(--ink-3);
+  text-decoration-thickness: 1px;
+}
+.ad-help {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 10mm;
+  }
+  body:has(.admit-doc) .masthead,
+  body:has(.admit-doc) .pagehead,
+  .admit-page:has(.admit-doc) .ad-body > :not(.admit-doc) {
+    display: none !important;
+  }
+  .admit-page .ad-body {
+    padding-top: 0;
+  }
+  .admit-doc {
+    max-width: none;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  .ad-head .x {
+    font-size: 1.25rem;
+  }
+}

@@ -64,8 +64,13 @@ function FeedProvider({ children }: { children: ReactNode }) {
       const nm = exam.shortName || exam.name;
       if (exam.applicationOpensAt) out.push({ id: 'apply-open', at: Date.parse(exam.applicationOpensAt), kind: 'apply', title: `Online applications invited for ${exam.name}`, detail: `Applications open on ${fmtDay(exam.applicationOpensAt)}.`, to: '/register' });
       if (exam.applicationClosesAt) out.push({ id: 'apply-close', at: Date.parse(exam.applicationClosesAt), kind: 'apply', title: `Last date to apply for ${nm}: ${fmtDay(exam.applicationClosesAt)}, ${fmtHm(exam.applicationClosesAt)} IST`, to: '/portal/application' });
-      const days = [...new Set(exam.shifts.map((s) => s.date).filter(Boolean))];
-      if (days.length) out.push({ id: 'exam-days', at: Date.parse(`${days[0]}T00:00:00+05:30`) - 86_400_000, kind: 'exam', title: `${nm} will be held on ${days.length > 1 ? `${fmtDayShort(`${days[0]}T00:00:00+05:30`)} to ${fmtDay(`${days[days.length - 1]}T00:00:00+05:30`)}` : fmtDay(`${days[0]}T00:00:00+05:30`)} in ${exam.shifts.length} shift${exam.shifts.length === 1 ? '' : 's'}`, to: '/about' });
+      const days = [...new Set(exam.shifts.map((s) => s.date).filter(Boolean))].sort();
+      if (days.length > 0) {
+        const firstDay = `${days[0]}T00:00:00+05:30`;
+        const lastDay = `${days.at(-1)}T00:00:00+05:30`;
+        const dates = days.length === 1 ? fmtDay(firstDay) : `${fmtDayShort(firstDay)} to ${fmtDay(lastDay)}`;
+        out.push({ id: 'exam-days', at: Date.parse(firstDay) - 86_400_000, kind: 'exam', title: `${nm} exam schedule · ${dates} · ${exam.shifts.length} ${exam.shifts.length === 1 ? 'shift' : 'shifts'}`, to: '/about' });
+      }
     }
     if (gate?.state === 'ANNOUNCED' && publishMs && exam) out.push({ id: 'result-date', at: publishMs, kind: 'result', title: `Results of ${exam.shortName || exam.name} will be declared on ${fmtDay(publishMs)} at ${fmtHm(publishMs)} IST`, to: '/results' });
     for (const n of notes) {
@@ -160,18 +165,7 @@ interface NavGroup {
 
 const GROUPS: NavGroup[] = [
   { id: 'home', label: 'Home', to: '/', end: true },
-  {
-    id: 'corner',
-    label: 'Candidate corner',
-    items: [
-      { to: '/portal/application', label: 'Apply online', hint: 'Profile, preferences, access arrangements', icon: 'clipboard' },
-      { to: '/portal/fee', label: 'Pay fee', hint: 'Pay the examination fee, download the receipt', icon: 'credit-card' },
-      { to: '/portal/admit-card', label: 'Admit card', hint: 'Seat, centre, shift and QR code', icon: 'ticket' },
-      { to: '/portal/answer-key', label: 'Answer key & objections', hint: 'Provisional key and the challenge window', icon: 'key' },
-      { to: '/portal/result', label: 'My result', hint: 'Your marks, rank and what changed', icon: 'award' },
-      { to: '/portal/notifications', label: 'Messages', hint: 'Every SMS and WhatsApp we sent you', icon: 'bell' },
-    ],
-  },
+  { id: 'corner', label: 'Candidate corner', to: '/portal' },
   { id: 'notices', label: 'Notices', to: '/notices' },
   { id: 'results', label: 'Results', to: '/results' },
   { id: 'verify', label: 'Verify document', to: '/verify' },
@@ -189,44 +183,79 @@ const GROUPS: NavGroup[] = [
 
 function PrimaryNav() {
   const { session, logout } = useSession();
-  const [open, setOpen] = useState<string | null>(null);
+  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [hoveredGroup, setHoveredGroup] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const ref = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const loc = useLocation();
+  const open = hoveredGroup ?? selectedGroup;
 
-  useEffect(() => {
-    setOpen(null);
-    setMenu(false);
-  }, [loc.pathname]);
-  useEffect(() => {
-    const away = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(null);
-    };
-    const esc = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(null);
-    document.addEventListener('mousedown', away);
-    document.addEventListener('keydown', esc);
-    return () => {
-      document.removeEventListener('mousedown', away);
-      document.removeEventListener('keydown', esc);
-    };
+  const clearGroups = useCallback(() => {
+    setSelectedGroup(null);
+    setHoveredGroup(null);
   }, []);
 
+  useEffect(() => {
+    clearGroups();
+    setMenu(false);
+  }, [clearGroups, loc.pathname, loc.search]);
+  useEffect(() => {
+    const compact = window.matchMedia('(max-width: 980px)');
+    const reset = () => {
+      clearGroups();
+      setMenu(false);
+    };
+    const away = (event: PointerEvent) => {
+      if (!ref.current?.contains(event.target as Node)) reset();
+    };
+    compact.addEventListener('change', reset);
+    document.addEventListener('pointerdown', away);
+    return () => {
+      compact.removeEventListener('change', reset);
+      document.removeEventListener('pointerdown', away);
+    };
+  }, [clearGroups]);
+
+  function toggleGroup(id: string) {
+    setSelectedGroup((current) => current === id ? null : id);
+    setHoveredGroup(null);
+  }
+
   return (
-    <nav className="pnav" ref={ref} aria-label="Primary">
+    <nav className="pnav" ref={ref} aria-label="Primary" onKeyDown={(event) => {
+      if (event.key !== 'Escape' || (!open && !menu)) return;
+      event.preventDefault();
+      if (open) {
+        ref.current?.querySelector<HTMLButtonElement>(`#nav-toggle-${open}`)?.focus();
+        clearGroups();
+      } else {
+        setMenu(false);
+        menuButton.current?.focus();
+      }
+    }}>
       <div className="wrap">
-        <button type="button" className="burger" aria-expanded={menu} onClick={() => setMenu((m) => !m)}>
+        <button ref={menuButton} type="button" className="burger" aria-expanded={menu} aria-controls="primary-sections" onClick={() => {
+          clearGroups();
+          setMenu((current) => !current);
+        }}>
           <Icon name={menu ? 'x' : 'menu'} size={22} /> Menu
         </button>
-        <nav className={`menu ${menu ? 'open' : ''}`} aria-label="Sections">
-          <ul>
+        <div id="primary-sections" className={`menu ${menu ? 'open' : ''}`}>
+          <ul className="nav-groups">
             {GROUPS.map((g) =>
               g.items ? (
-                <li key={g.id} className={open === g.id ? 'open' : ''} onMouseEnter={() => window.matchMedia('(hover: hover)').matches && setOpen(g.id)} onMouseLeave={() => setOpen(null)}>
-                  <button type="button" className="item" aria-expanded={open === g.id} aria-haspopup="true" onClick={() => setOpen(open === g.id ? null : g.id)}>
+                <li key={g.id} className={open === g.id ? 'open' : ''}
+                  onPointerEnter={(event) => {
+                    if (event.pointerType === 'mouse' && window.matchMedia('(min-width: 981px) and (hover: hover)').matches) setHoveredGroup(g.id);
+                  }}
+                  onPointerLeave={() => setHoveredGroup((current) => current === g.id ? null : current)}
+                >
+                  <button type="button" className="item" id={`nav-toggle-${g.id}`} aria-expanded={open === g.id} aria-controls={`nav-panel-${g.id}`} onClick={() => toggleGroup(g.id)}>
                     {g.label}
                     <Icon name="chevron-down" size={14} />
                   </button>
-                  <div className="dd">
+                  <div className="dd" id={`nav-panel-${g.id}`}>
                     {g.items.map((it) => (
                       <Link key={it.to} to={it.to}>
                         <Icon name={it.icon} size={18} />
@@ -247,7 +276,7 @@ function PrimaryNav() {
               ),
             )}
           </ul>
-        </nav>
+        </div>
         <div className="end">
           {session ? (
             <>
@@ -279,33 +308,17 @@ function PrimaryNav() {
   );
 }
 
-/* ------------------------------------------------------------------ ticker */
-function Ticker() {
+function LatestNotice() {
   const { items } = useFeed();
-  const [paused, setPaused] = useState(false);
-  const shown = items.slice(0, 7);
-  const chars = shown.reduce((n, i) => n + i.title.length + 14, 0) || 80;
+  const notice = items[0];
+  if (!notice) return null;
   return (
-    <div className="ticker" data-paused={paused} role="region" aria-label="Latest announcements">
-      <div className="label">Latest</div>
-      <div className="track" style={{ ['--dur' as string]: `${Math.max(32, Math.round(chars * 0.2))}s` }}>
-        <div className="move">
-          {shown.length ? (
-            shown.map((i) => (
-              <Link key={i.id} to={i.to ?? '/notices'}>
-                <b>{fmtDayShort(i.at)}</b>
-                {i.title}
-              </Link>
-            ))
-          ) : (
-            <span>Welcome to ParikshaHub, the examination portal of the {BOARD}.</span>
-          )}
-        </div>
+    <aside className="notice-bar" aria-label="Board announcement">
+      <div className="wrap">
+        <Link to={notice.to ?? '/notices'}>{notice.title}</Link>
+        <Link to="/notices" className="all-notices">All notices <Icon name="arrow-right" size={16} /></Link>
       </div>
-      <button type="button" className="pp" onClick={() => setPaused((p) => !p)} aria-pressed={paused} aria-label={paused ? 'Resume the news ticker' : 'Pause the news ticker'}>
-        <Icon name={paused ? 'play' : 'pause'} size={16} />
-      </button>
-    </div>
+    </aside>
   );
 }
 
@@ -378,7 +391,7 @@ export function PublicShell() {
         <UtilityBar />
         <Masthead />
         <PrimaryNav />
-        <Ticker />
+        <LatestNotice />
         <main id="main" tabIndex={-1} className="site-main">
           <Outlet />
         </main>
@@ -430,7 +443,7 @@ const RAIL: Array<{ to: string; label: string; icon: IconName; end?: boolean }> 
 export function PortalShell() {
   const app = useMyApplication();
   const { session } = useSession();
-  const name = app.data?.profile?.name || session?.name || 'Candidate';
+  const name = session?.name || app.data?.profile?.name || 'Candidate';
   const roll = app.data?.rollNo;
   return (
     <div className="pshell">
@@ -448,12 +461,12 @@ export function PortalShell() {
                     Roll no. <span className="mono">{roll}</span>
                   </>
                 ) : (
-                  'Roll number after fee payment'
+                  'Roll number assigned after submission'
                 )}
               </span>
             </div>
           </div>
-          <nav>
+          <nav aria-label="Candidate services">
             {RAIL.map((r) => (
               <NavLink key={r.to} to={r.to} end={r.end} className={({ isActive }) => (isActive ? 'active' : '')}>
                 <Icon name={r.icon} size={18} />
@@ -488,8 +501,10 @@ export function ConsoleShell() {
   const { exams, exam, setExamId } = useExam();
   const loc = useLocation();
   const nav = useNavigate();
+  const [desksOpen, setDesksOpen] = useState(false);
   const desks = desksFor(session?.role);
   const dark = loc.pathname === '/console';
+  useEffect(() => setDesksOpen(false), [loc.pathname]);
   const signOut = useCallback(() => {
     logout();
     nav('/login?as=staff');
@@ -518,26 +533,29 @@ export function ConsoleShell() {
           <b>{session?.name ?? 'Signed in'}</b>
           {ROLE_LABEL[session?.role ?? ''] ?? session?.role}
         </div>
-        <button type="button" className="btn sm ghost" style={{ color: '#fff', borderColor: 'rgba(255,255,255,.3)' }} onClick={signOut}>
+        <button type="button" className="btn sm ghost csignout" onClick={signOut}>
           <Icon name="log-out" size={15} /> Sign out
         </button>
+        <button type="button" className="btn sm ghost cdesk-toggle" aria-expanded={desksOpen} aria-controls="console-navigation" onClick={() => setDesksOpen((open) => !open)}>
+          <Icon name={desksOpen ? 'x' : 'menu'} size={16} /> Desks
+        </button>
       </header>
-      <aside className="cside" aria-label="Desks">
-        <h5>Desks</h5>
+      <nav className="cside" id="console-navigation" aria-label="Officials’ desks" data-open={desksOpen}>
+        <p className="cside-label">Desks</p>
         {desks.map((d) => (
           <NavLink key={d.to} to={d.to} end={d.to === '/console'} className={({ isActive }) => (isActive ? 'active' : '')} title={d.hint}>
             <Icon name={DESK_ICON[d.to] ?? 'grid'} size={17} />
             {d.label}
           </NavLink>
         ))}
-        <h5>Elsewhere</h5>
+        <p className="cside-label">Public site</p>
         <Link to="/">
           <Icon name="globe" size={17} /> Public site
         </Link>
         <Link to="/results">
           <Icon name="award" size={17} /> Public results page
         </Link>
-      </aside>
+      </nav>
       <main className="cmain" id="main" tabIndex={-1}>
         <Outlet />
       </main>

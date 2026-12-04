@@ -1,0 +1,1416 @@
+openapi: 3.1.0
+info:
+  title: ParikshaHub API
+  version: 1.0.0
+  description: |-
+    Every public and department endpoint of the platform, served on one origin by the gateway. Generated from the route declarations (zod schemas) of each service — `npm run docs:openapi`.
+
+    **Authentication:** `Authorization: Bearer <JWT>` from `POST /api/v1/auth/login`. Roles are listed per operation (`x-roles`); `admin` passes every role check. Candidates can only reach their own records (other people's resources answer 404).
+
+    **Errors:** `{ "error": { "code", "message", "details"? }, "traceId" }`. The `x-trace-id` response header identifies the request across every service (`GET /api/v1/history/trace/{traceId}`).
+
+    **Idempotency:** mutating endpoints marked with an `Idempotency-Key` header replay the stored response for a repeated key.
+
+    **Department notifications** are *pushed* to the department's webhook (signed; see events.md §4) and can be *pulled* from `GET /api/v1/exams/{examId}/departments/{deptId}/feed`.
+servers:
+  - url: http://localhost:8080
+    description: Local compose stack
+tags:
+  - name: Demo
+  - name: Demo & test
+  - name: History
+  - name: Identity
+  - name: Ops
+paths:
+  /api/v1/config:
+    get:
+      operationId: get_api_v1_config
+      summary: Public runtime configuration for the web app
+      description: |-
+        **Roles:** public.
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters: []
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+      x-roles: []
+  /api/v1/ops/services:
+    get:
+      operationId: get_api_v1_ops_services
+      summary: Health of every service, worker deployment and simulator
+      description: |-
+        **Roles:** admin, controller, finance, scanning_ops, results_officer, key_expert, helpdesk (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters: []
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - controller
+        - finance
+        - scanning_ops
+        - results_officer
+        - key_expert
+        - helpdesk
+      security:
+        - bearerAuth: []
+  /api/v1/ops/consumers:
+    get:
+      operationId: get_api_v1_ops_consumers
+      summary: Live queue consumers (one entry per running replica and queue)
+      description: |-
+        Replicas announce themselves every 10 s. Scale a worker and watch the list grow.
+
+        **Roles:** admin, controller, finance, scanning_ops, results_officer, key_expert, helpdesk (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters: []
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - controller
+        - finance
+        - scanning_ops
+        - results_officer
+        - key_expert
+        - helpdesk
+      security:
+        - bearerAuth: []
+  /api/v1/ops/clock:
+    get:
+      operationId: get_api_v1_ops_clock
+      summary: The virtual clock of an exam
+      description: |-
+        **Roles:** admin, controller, finance, scanning_ops, results_officer, key_expert, helpdesk (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters:
+        - name: examId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - controller
+        - finance
+        - scanning_ops
+        - results_officer
+        - key_expert
+        - helpdesk
+      security:
+        - bearerAuth: []
+    post:
+      operationId: post_api_v1_ops_clock
+      summary: Tell the system what time it is (per exam)
+      description: |-
+        Time is an input: every service reads the exam clock from Redis. Use this to reach the publication minute, expire deadlines or trigger a day-late retry without waiting. Returns after every process had time to pick the change up.
+
+        **Roles:** admin (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters: []
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                examId:
+                  type: string
+                setTo:
+                  type: string
+                  format: date-time
+                  pattern: ^(?:(?:\d\d[2468][048]|\d\d[13579][26]|\d\d0[48]|[02468][048]00|[13579][26]00)-02-29|\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\d|30)|(?:02)-(?:0[1-9]|1\d|2[0-8])))T(?:(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d+)?(?:Z))$
+                advanceSeconds:
+                  type: number
+                advanceMs:
+                  type: number
+                reset:
+                  type: boolean
+              required:
+                - examId
+  /api/v1/ops/queues:
+    get:
+      operationId: get_api_v1_ops_queues
+      summary: Depth, consumers and rates of every platform queue (main, retry tiers, dead letters)
+      description: |-
+        **Roles:** admin, controller, finance, scanning_ops, results_officer, key_expert, helpdesk (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters: []
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - controller
+        - finance
+        - scanning_ops
+        - results_officer
+        - key_expert
+        - helpdesk
+      security:
+        - bearerAuth: []
+  /api/v1/ops/dlq/{queue}:
+    get:
+      operationId: get_api_v1_ops_dlq_queue
+      summary: Peek at dead-lettered messages of a queue (they stay in place)
+      description: |-
+        **Roles:** admin (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters:
+        - name: queue
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            default: 20
+            type: integer
+            minimum: 1
+            maximum: 100
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+      security:
+        - bearerAuth: []
+  /api/v1/ops/dlq/{queue}/redrive:
+    post:
+      operationId: post_api_v1_ops_dlq_queue_redrive
+      summary: Move dead-lettered messages back to the live queue after the cause was fixed
+      description: |-
+        **Roles:** admin (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters:
+        - name: queue
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                max:
+                  default: 1000
+                  type: integer
+                  minimum: 1
+                  maximum: 100000
+  /api/v1/ops/invariants:
+    get:
+      operationId: get_api_v1_ops_invariants
+      summary: Run every service-owned invariant check for an exam and aggregate the result
+      description: |-
+        Each service computes its checks from its own database (`/internal/exams/:examId/invariants`). Unreachable services are listed, never silently skipped. The scenario runner and reviewers use this after every scenario.
+
+        **Roles:** admin, controller, finance, scanning_ops, results_officer, key_expert, helpdesk (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters:
+        - name: examId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - controller
+        - finance
+        - scanning_ops
+        - results_officer
+        - key_expert
+        - helpdesk
+      security:
+        - bearerAuth: []
+  /api/v1/ops/chaos/{target}/{action}:
+    post:
+      operationId: post_api_v1_ops_chaos_target_action
+      summary: Fault injection on a running component (service, worker deployment or simulator)
+      description: |-
+        Actions: `state`, `crash-after` {messages, where}, `crash-now` (real SIGKILL), `pause`, `resume`, `disarm`. Targets: a service name (`payments`), a worker deployment (`cards-worker`), or a simulator. With replicas the request reaches one of them.
+
+        **Roles:** admin (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters:
+        - name: target
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: action
+          in: path
+          required: true
+          schema:
+            type: string
+            enum:
+              - state
+              - crash-after
+              - crash-now
+              - pause
+              - resume
+              - disarm
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              default: {}
+              type: object
+              propertyNames:
+                type: string
+              additionalProperties: {}
+  /api/v1/ops/event-versions:
+    get:
+      operationId: get_api_v1_ops_event_versions
+      summary: Event catalogue with versions, dual-publish switches and the live consumers bound to each version
+      description: |-
+        **Roles:** admin, controller, finance, scanning_ops, results_officer, key_expert, helpdesk (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters: []
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - controller
+        - finance
+        - scanning_ops
+        - results_officer
+        - key_expert
+        - helpdesk
+      security:
+        - bearerAuth: []
+  /api/v1/ops/event-versions/dual-publish:
+    post:
+      operationId: post_api_v1_ops_event_versions_dual_publish
+      summary: Start/stop publishing older versions of an event next to the current one (migration window)
+      description: |-
+        **Roles:** admin (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters: []
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type:
+                  type: string
+                versions:
+                  type: array
+                  items:
+                    type: integer
+                    exclusiveMinimum: 0
+                    maximum: 9007199254740991
+              required:
+                - type
+                - versions
+  /api/v1/ops/event-versions/retire:
+    post:
+      operationId: post_api_v1_ops_event_versions_retire
+      summary: Retire an old event version (stop dual publishing it) - refused while a live consumer still depends on it
+      description: |-
+        This is the "contract" step of expand/contract: it is blocked while any running consumer is bound to that version without also understanding a newer one.
+
+        **Roles:** admin (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters: []
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                type:
+                  type: string
+                version:
+                  type: integer
+                  exclusiveMinimum: 0
+                  maximum: 9007199254740991
+              required:
+                - type
+                - version
+  /api/v1/demo/pay/{orderId}:
+    get:
+      operationId: get_api_v1_demo_pay_orderId
+      summary: "Demo only: look up the simulated bank order the candidate is about to pay"
+      description: |-
+        Real banks host their own checkout. In the sandbox the payment gateway simulator plays the bank; this endpoint exists only when DEMO_MODE=true.
+
+        **Roles:** public.
+
+        Served by `gateway`.
+      tags:
+        - Demo
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 80
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+      x-roles: []
+    post:
+      operationId: post_api_v1_demo_pay_orderId
+      summary: "Demo only: the candidate completes (or abandons) payment at the simulated bank"
+      description: |-
+        **Roles:** public.
+
+        Served by `gateway`.
+      tags:
+        - Demo
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 3
+            maxLength: 80
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+      x-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                outcome:
+                  default: success
+                  type: string
+                  enum:
+                    - success
+                    - fail
+  /api/v1/ops/overview:
+    get:
+      operationId: get_api_v1_ops_overview
+      summary: One-call snapshot of every pipeline stage of an exam for the control room
+      description: |-
+        **Roles:** admin, controller, finance, scanning_ops, results_officer, key_expert, helpdesk (admin always).
+
+        Served by `gateway`.
+      tags:
+        - Ops
+      parameters:
+        - name: examId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - controller
+        - finance
+        - scanning_ops
+        - results_officer
+        - key_expert
+        - helpdesk
+      security:
+        - bearerAuth: []
+  /api/v1/auth/register:
+    post:
+      operationId: post_api_v1_auth_register
+      summary: Candidate self-registration
+      description: |-
+        Creates a candidate account (role `candidate`) and signs the caller in. The returned `user.id` is the candidateId every other service uses. E-mail addresses are unique case-insensitively (409 `EMAIL_TAKEN`). Rate limited per IP + e-mail (429 with `Retry-After`).
+
+        **Roles:** public.
+
+        Served by `identity`.
+      tags:
+        - Identity
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        description: For candidates this IS the candidateId used by every other service
+                      role:
+                        type: string
+                        enum:
+                          - candidate
+                          - admin
+                          - controller
+                          - finance
+                          - scanning_ops
+                          - reviewer
+                          - key_expert
+                          - results_officer
+                          - helpdesk
+                          - department
+                          - hub
+                          - centre
+                          - service
+                      name:
+                        type: string
+                      email:
+                        type: string
+                      phone:
+                        type: string
+                      deptId:
+                        type: string
+                      hubId:
+                        type: string
+                      centreId:
+                        type: string
+                    required:
+                      - id
+                      - role
+                      - name
+                  token:
+                    type: string
+                required:
+                  - user
+                  - token
+        "400":
+          $ref: "#/components/responses/Error"
+      x-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                  format: email
+                  pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                  description: E-mail address (case-insensitive; stored lower-cased)
+                phone:
+                  type: string
+                  minLength: 10
+                  maxLength: 20
+                  description: Mobile number; 10 digits are read as Indian (+91)
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+                  description: At least 8 characters
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+              required:
+                - email
+                - phone
+                - password
+                - name
+  /api/v1/auth/login:
+    post:
+      operationId: post_api_v1_auth_login
+      summary: Sign in with e-mail and password
+      description: |-
+        Returns a JWT (HS256, claims role/deptId/hubId/centreId, `sub` = user id). An unknown e-mail and a wrong password produce the identical 401 and cost the same CPU time (no account enumeration). Rate limited per IP + e-mail (429 with `Retry-After`).
+
+        **Roles:** public.
+
+        Served by `identity`.
+      tags:
+        - Identity
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        description: For candidates this IS the candidateId used by every other service
+                      role:
+                        type: string
+                        enum:
+                          - candidate
+                          - admin
+                          - controller
+                          - finance
+                          - scanning_ops
+                          - reviewer
+                          - key_expert
+                          - results_officer
+                          - helpdesk
+                          - department
+                          - hub
+                          - centre
+                          - service
+                      name:
+                        type: string
+                      email:
+                        type: string
+                      phone:
+                        type: string
+                      deptId:
+                        type: string
+                      hubId:
+                        type: string
+                      centreId:
+                        type: string
+                    required:
+                      - id
+                      - role
+                      - name
+                required:
+                  - token
+                  - user
+        "400":
+          $ref: "#/components/responses/Error"
+      x-roles: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                  format: email
+                  pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                  description: E-mail address (case-insensitive; stored lower-cased)
+                password:
+                  type: string
+                  minLength: 1
+                  maxLength: 128
+              required:
+                - email
+                - password
+  /api/v1/auth/me:
+    get:
+      operationId: get_api_v1_auth_me
+      summary: Who am I
+      description: |-
+        The account behind the bearer token. Tokens minted without an account (demo `mint`, service token) have no database row; then the token claims are returned. The user fields are returned at top level and under `user`.
+
+        **Roles:** any authenticated user.
+
+        Served by `identity`.
+      tags:
+        - Identity
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    description: For candidates this IS the candidateId used by every other service
+                  role:
+                    type: string
+                    enum:
+                      - candidate
+                      - admin
+                      - controller
+                      - finance
+                      - scanning_ops
+                      - reviewer
+                      - key_expert
+                      - results_officer
+                      - helpdesk
+                      - department
+                      - hub
+                      - centre
+                      - service
+                  name:
+                    type: string
+                  email:
+                    type: string
+                  phone:
+                    type: string
+                  deptId:
+                    type: string
+                  hubId:
+                    type: string
+                  centreId:
+                    type: string
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        description: For candidates this IS the candidateId used by every other service
+                      role:
+                        type: string
+                        enum:
+                          - candidate
+                          - admin
+                          - controller
+                          - finance
+                          - scanning_ops
+                          - reviewer
+                          - key_expert
+                          - results_officer
+                          - helpdesk
+                          - department
+                          - hub
+                          - centre
+                          - service
+                      name:
+                        type: string
+                      email:
+                        type: string
+                      phone:
+                        type: string
+                      deptId:
+                        type: string
+                      hubId:
+                        type: string
+                      centreId:
+                        type: string
+                    required:
+                      - id
+                      - role
+                      - name
+                required:
+                  - id
+                  - role
+                  - name
+                  - user
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles: any
+      security:
+        - bearerAuth: []
+  /api/v1/auth/users:
+    post:
+      operationId: post_api_v1_auth_users
+      summary: Create a staff or service account (admin)
+      description: |-
+        Creates an account of any role. Roles department / hub / centre need their scope claim (deptId / hubId / centreId). 409 `EMAIL_TAKEN` for a duplicate e-mail.
+
+        **Roles:** admin (admin always).
+
+        Served by `identity`.
+      tags:
+        - Identity
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  user:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        description: For candidates this IS the candidateId used by every other service
+                      role:
+                        type: string
+                        enum:
+                          - candidate
+                          - admin
+                          - controller
+                          - finance
+                          - scanning_ops
+                          - reviewer
+                          - key_expert
+                          - results_officer
+                          - helpdesk
+                          - department
+                          - hub
+                          - centre
+                          - service
+                      name:
+                        type: string
+                      email:
+                        type: string
+                      phone:
+                        type: string
+                      deptId:
+                        type: string
+                      hubId:
+                        type: string
+                      centreId:
+                        type: string
+                    required:
+                      - id
+                      - role
+                      - name
+                required:
+                  - user
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                email:
+                  type: string
+                  maxLength: 254
+                  format: email
+                  pattern: ^(?:[A-Za-z0-9_'+\-]+\.)*[A-Za-z0-9_'+\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\-]*\.)+[A-Za-z]{2,}$
+                  description: E-mail address (case-insensitive; stored lower-cased)
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 128
+                  description: At least 8 characters
+                role:
+                  type: string
+                  enum:
+                    - candidate
+                    - admin
+                    - controller
+                    - finance
+                    - scanning_ops
+                    - reviewer
+                    - key_expert
+                    - results_officer
+                    - helpdesk
+                    - department
+                    - hub
+                    - centre
+                    - service
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                phone:
+                  type: string
+                  minLength: 10
+                  maxLength: 20
+                  description: Mobile number; 10 digits are read as Indian (+91)
+                deptId:
+                  description: Required for role department
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                hubId:
+                  description: Required for role hub
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                centreId:
+                  description: Required for role centre
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+              required:
+                - email
+                - password
+                - role
+                - name
+  /api/v1/auth/mint:
+    post:
+      operationId: post_api_v1_auth_mint
+      summary: "DEMO/TEST ONLY: mint tokens without passwords (admin, DEMO_MODE=true)"
+      description: |-
+        Scenario-runner control. Single: `{role, sub?, name?, deptId?, hubId?, centreId?, ttlSec?}` -> `{token}`. Bulk: `{candidateIds: [...up to 5000]}` -> `{tokens: {<candidateId>: token}}` (role candidate, sub = candidateId). Disabled (404) when DEMO_MODE is off. The tokens are ordinary JWTs signed with the platform secret.
+
+        **Roles:** admin (admin always).
+
+        Served by `identity`.
+      tags:
+        - Demo & test
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      token:
+                        type: string
+                      sub:
+                        type: string
+                      role:
+                        type: string
+                        enum:
+                          - candidate
+                          - admin
+                          - controller
+                          - finance
+                          - scanning_ops
+                          - reviewer
+                          - key_expert
+                          - results_officer
+                          - helpdesk
+                          - department
+                          - hub
+                          - centre
+                          - service
+                    required:
+                      - token
+                      - sub
+                      - role
+                  - type: object
+                    properties:
+                      tokens:
+                        type: object
+                        propertyNames:
+                          type: string
+                        additionalProperties:
+                          type: string
+                    required:
+                      - tokens
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                role:
+                  description: "Single mode: role of the token"
+                  type: string
+                  enum:
+                    - candidate
+                    - admin
+                    - controller
+                    - finance
+                    - scanning_ops
+                    - reviewer
+                    - key_expert
+                    - results_officer
+                    - helpdesk
+                    - department
+                    - hub
+                    - centre
+                    - service
+                sub:
+                  description: "Single mode: subject (defaults to a fresh uuid). For candidates this is the candidateId"
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 100
+                deptId:
+                  description: Required for role department
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                hubId:
+                  description: Required for role hub
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                centreId:
+                  description: Required for role centre
+                  type: string
+                  minLength: 1
+                  maxLength: 64
+                ttlSec:
+                  description: Token lifetime in seconds (default 12 h)
+                  type: integer
+                  minimum: 1
+                  maximum: 2592000
+                candidateIds:
+                  description: "Bulk mode: one candidate token per id (max 5000)"
+                  minItems: 1
+                  maxItems: 5000
+                  type: array
+                  items:
+                    type: string
+                    minLength: 1
+                    maxLength: 100
+  /api/v1/auth/demo-accounts:
+    get:
+      operationId: get_api_v1_auth_demo_accounts
+      summary: "DEMO ONLY: the seeded demo logins"
+      description: |-
+        One login per role (passwords are public by design). Only available when DEMO_MODE=true (404 otherwise).
+
+        **Roles:** public.
+
+        Served by `identity`.
+      tags:
+        - Demo & test
+      parameters: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    role:
+                      type: string
+                      enum:
+                        - candidate
+                        - admin
+                        - controller
+                        - finance
+                        - scanning_ops
+                        - reviewer
+                        - key_expert
+                        - results_officer
+                        - helpdesk
+                        - department
+                        - hub
+                        - centre
+                        - service
+                    email:
+                      type: string
+                    password:
+                      type: string
+                    note:
+                      type: string
+                  required:
+                    - role
+                    - email
+                    - password
+                    - note
+        "400":
+          $ref: "#/components/responses/Error"
+      x-roles: []
+  /api/v1/history/events:
+    get:
+      operationId: get_api_v1_history_events
+      summary: "Replay API: events in order, upcast to the current schema, one per logical event"
+      description: |-
+        Used by read-model rebuilds (and auditors). Events published at several versions (dual publishing) appear once, at their highest stored version, converted to the current shape.
+
+        **Roles:** admin, service, results_officer, helpdesk (admin always).
+
+        Served by `ledger`.
+      tags:
+        - History
+      parameters:
+        - name: examId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: types
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: afterSeq
+          in: query
+          required: false
+          schema:
+            default: 0
+            type: integer
+            minimum: -9007199254740991
+            maximum: 9007199254740991
+        - name: limit
+          in: query
+          required: false
+          schema:
+            default: 500
+            type: integer
+            minimum: 1
+            maximum: 2000
+        - name: raw
+          in: query
+          required: false
+          schema:
+            default: "false"
+            type: string
+            enum:
+              - "true"
+              - "false"
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - service
+        - results_officer
+        - helpdesk
+      security:
+        - bearerAuth: []
+  /api/v1/history/trace/{traceId}:
+    get:
+      operationId: get_api_v1_history_trace_traceId
+      summary: "Everything that happened for one trace id across services: events plus handler/request spans"
+      description: |-
+        **Roles:** admin, helpdesk, controller, finance, results_officer, scanning_ops, key_expert (admin always).
+
+        Served by `ledger`.
+      tags:
+        - History
+      parameters:
+        - name: traceId
+          in: path
+          required: true
+          schema:
+            type: string
+            minLength: 4
+            maxLength: 64
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - helpdesk
+        - controller
+        - finance
+        - results_officer
+        - scanning_ops
+        - key_expert
+      security:
+        - bearerAuth: []
+  /api/v1/history/subjects/{subjectId}:
+    get:
+      operationId: get_api_v1_history_subjects_subjectId
+      summary: Journey of one subject (a candidate id) through the system, from application to result
+      description: |-
+        **Roles:** admin, helpdesk, results_officer (admin always).
+
+        Served by `ledger`.
+      tags:
+        - History
+      parameters:
+        - name: subjectId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: examId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            default: 200
+            type: integer
+            minimum: 1
+            maximum: 500
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - helpdesk
+        - results_officer
+      security:
+        - bearerAuth: []
+  /api/v1/history/stats:
+    get:
+      operationId: get_api_v1_history_stats
+      summary: Event counts by type for an exam
+      description: |-
+        **Roles:** admin, service, results_officer (admin always).
+
+        Served by `ledger`.
+      tags:
+        - History
+      parameters:
+        - name: examId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: OK
+        "400":
+          $ref: "#/components/responses/Error"
+        "401":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+      x-roles:
+        - admin
+        - service
+        - results_officer
+      security:
+        - bearerAuth: []
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: object
+                properties:
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  details: {}
+                required:
+                  - code
+                  - message
+              traceId:
+                type: string
+x-service-ports:
+  gateway: 8080
+  identity: 8101
+  applications: 8102
+  payments: 8103
+  allocation: 8104
+  admitcards: 8105
+  scanning: 8106
+  keys: 8107
+  scoring: 8108
+  results: 8109
+  lookup: 8110
+  notifications: 8111
+  departments: 8112
+  ledger: 8113

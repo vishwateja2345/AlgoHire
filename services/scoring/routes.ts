@@ -142,7 +142,7 @@ export function buildRoutes(ctx: ServiceContext, peers: Peers): RouteDef[] {
       method: 'get',
       path: `${P}/marks/:rollNo`,
       summary: "One candidate's marks with full trace and explanations (results desk)",
-      description: 'Everything scoring knows about the roll number, including runs that are not published yet.',
+      description: 'Everything scoring knows about the roll number, including runs that are not published yet (results desk). The helpdesk sees published runs only.',
       tags: ['Marks'],
       auth: ['results_officer', 'helpdesk'],
       params: z.object({ examId: z.string().min(1), rollNo: z.string().min(1) }),
@@ -150,7 +150,8 @@ export function buildRoutes(ctx: ServiceContext, peers: Peers): RouteDef[] {
         const { examId, rollNo } = c.params as { examId: string; rollNo: string };
         const sheet = await findSheetByRoll(pool, examId, rollNo);
         if (!sheet) throw notFound(`no sheet for roll number ${rollNo}`, 'NO_SUCH_SHEET');
-        return buildMarksView(pool, examId, sheet, 'staff');
+        // the results desk sees every run; the helpdesk only what is published (nobody learns a result before the announced minute)
+        return buildMarksView(pool, examId, sheet, c.principal?.role === 'helpdesk' ? 'candidate' : 'staff');
       },
     }),
 

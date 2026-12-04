@@ -1,0 +1,918 @@
+/* Result scorecard: a document, not a dashboard. Security-print frame, ruled sections, tabular figures.
+   Every rule is scoped under .scorecard so the class names cannot collide with other pages. */
+
+/* The result on screen: the stage around the scorecard (shared by /results and /portal/result) */
+.result-stage {
+  scroll-margin-top: calc(var(--nav-h) + 12px);
+}
+.result-stage-bar {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.result-stage-bar .alert {
+  flex: 1 1 320px;
+}
+.result-stage-hold {
+  min-height: 70vh;
+}
+
+.scorecard {
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  background: var(--paper-warm);
+  border: 3px double var(--navy-800);
+  border-radius: 2px;
+  box-shadow: var(--shadow-2);
+  color: var(--ink);
+  overflow: hidden;
+  scroll-margin-top: calc(var(--nav-h) + 12px);
+}
+.scorecard::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border: 1px solid var(--sun-600);
+  pointer-events: none;
+  z-index: 3;
+}
+/* a lattice of overlapping circles, as printed on cheques and certificates: very faint, behind everything */
+.scorecard::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cg fill='none' stroke='%2313306a' stroke-opacity='.08' stroke-width='.7'%3E%3Ccircle cx='0' cy='0' r='32'/%3E%3Ccircle cx='64' cy='0' r='32'/%3E%3Ccircle cx='0' cy='64' r='32'/%3E%3Ccircle cx='64' cy='64' r='32'/%3E%3Ccircle cx='32' cy='32' r='32'/%3E%3C/g%3E%3C/svg%3E");
+}
+.scorecard h2:focus {
+  outline: none;
+}
+
+/* ------------------------------------------------------------ issuer header */
+.scorecard .sc-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  padding: 22px 28px 14px;
+}
+.scorecard .sc-issuer .org {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--navy-700);
+}
+.scorecard .sc-issuer h2 {
+  font-family: var(--font-serif);
+  font-size: clamp(1.45rem, 3.4vw, 1.95rem);
+  line-height: 1.1;
+  margin: 3px 0 2px;
+  letter-spacing: 0;
+}
+.scorecard .sc-issuer .exam {
+  font-size: 0.9rem;
+  color: var(--ink-2);
+}
+.scorecard .sc-ref {
+  text-align: right;
+  display: grid;
+  gap: 2px;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+.scorecard .sc-ref .k,
+.scorecard .sc-kv dt,
+.scorecard .fig .k,
+.scorecard .vd-mn dt {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.scorecard .sc-ref .v {
+  font-weight: 700;
+  color: var(--navy-900);
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+.scorecard .sc-guil {
+  height: 30px;
+  margin: 0 28px;
+  border-top: 2px solid var(--navy-800);
+  border-bottom: 1px solid var(--navy-800);
+  padding: 1px 0;
+}
+.scorecard .guil {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.scorecard .guil path {
+  fill: none;
+  stroke-width: 0.9;
+  vector-effect: non-scaling-stroke;
+}
+.scorecard .guil .a {
+  stroke: var(--navy-700);
+  stroke-opacity: 0.55;
+}
+.scorecard .guil .b {
+  stroke: var(--maroon-600);
+  stroke-opacity: 0.5;
+}
+[data-contrast='high'] .scorecard .guil {
+  display: none;
+}
+
+/* ------------------------------------------------------------ candidate */
+.scorecard .sc-id {
+  padding: 16px 28px 14px;
+}
+.scorecard .sc-kv {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 12px 22px;
+  margin: 0;
+}
+.scorecard .sc-kv dd {
+  margin: 2px 0 0;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.scorecard .sc-kv dd.who {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+.scorecard .sc-kv .wide {
+  grid-column: 1 / -1;
+}
+.scorecard .sc-id .sc-kv {
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1.1fr) minmax(0, 0.7fr);
+}
+.scorecard .sc-kv .revname {
+  margin-left: 4px;
+  font-weight: 700;
+}
+.scorecard .sc-kv .revwhen {
+  display: block;
+  font-weight: 400;
+  margin-top: 2px;
+}
+.scorecard .sc-kv-tight {
+  margin-top: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px 18px;
+}
+.scorecard .sc-kv-tight dd {
+  font-variant-numeric: tabular-nums;
+}
+.scorecard .sc-kv-wide {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-1);
+  background: var(--paper);
+}
+.scorecard .sc-kv-wide > div {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--line-2);
+  align-items: center;
+}
+.scorecard .sc-kv-wide > div:last-child {
+  border-bottom: 0;
+}
+.scorecard .sc-kv-wide dd {
+  margin: 0;
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* ------------------------------------------------------------ headline figures */
+.scorecard .sc-headline {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.25fr) minmax(0, 0.85fr);
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.55);
+}
+.scorecard .fig {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 18px 28px 20px;
+  min-width: 0;
+}
+.scorecard .fig + .fig {
+  border-left: 1px solid var(--line);
+}
+.scorecard .fig .big {
+  display: block;
+  font-size: clamp(2.6rem, 8vw, 3.9rem);
+  font-weight: 800;
+  line-height: 1.05;
+  color: var(--navy-900);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.01em;
+  min-height: 1.05em;
+}
+.scorecard .fig .big.mid {
+  font-size: clamp(2rem, 5.6vw, 2.7rem);
+}
+.scorecard .fig .big small {
+  font-size: 0.5em;
+  font-weight: 700;
+  margin-left: 2px;
+}
+.scorecard .fig-rank .big {
+  padding: 4px 8px;
+  margin-left: -8px;
+  font-size: clamp(2.3rem, 7vw, 3.3rem);
+}
+.scorecard .fig-rank .marker {
+  padding: 0.04em 0.4em;
+}
+/* the global svg { max-width: 100% } would clamp the hand-drawn circle to the number's width */
+.scorecard .marker svg {
+  max-width: none;
+}
+.scorecard .fig .sub {
+  font-size: 0.86rem;
+  color: var(--ink-2);
+}
+
+/* ------------------------------------------------------------ verdict */
+.scorecard .sc-verdict {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px 22px;
+  align-items: start;
+  padding: 20px 28px 22px;
+  border-left: 6px solid var(--navy-600);
+  background: var(--blue-50);
+  border-bottom: 1px solid var(--line);
+}
+.scorecard .sc-verdict[data-tone='ok'] {
+  background: var(--green-100);
+  border-left-color: var(--green-600);
+}
+.scorecard .vd-label {
+  display: inline-flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--navy-700);
+}
+.scorecard .sc-verdict[data-tone='ok'] .vd-label {
+  color: var(--green-700);
+}
+.scorecard .vd-main h3 {
+  font-size: clamp(1.3rem, 3.6vw, 1.85rem);
+  margin: 4px 0 4px;
+  line-height: 1.15;
+}
+.scorecard .vd-sub,
+.scorecard .vd-cut {
+  margin: 0 0 8px;
+  max-width: 68ch;
+}
+.scorecard .vd-note {
+  margin: 0 0 8px;
+  max-width: 68ch;
+  font-weight: 600;
+  color: var(--navy-900);
+}
+.scorecard .vd-prefs {
+  margin: 0 0 10px;
+  padding-left: 1.1em;
+  max-width: 68ch;
+  font-size: 0.93rem;
+}
+.scorecard .vd-prefs li {
+  margin-bottom: 4px;
+}
+.scorecard .vd-mn {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+  gap: 12px 24px;
+  margin: 14px 0 0;
+  padding-top: 12px;
+  border-top: 1px solid rgba(19, 48, 106, 0.18);
+}
+.scorecard .vd-mn dd {
+  margin: 4px 0 0;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+.scorecard .vd-mn ul {
+  margin: 0;
+  padding-left: 1.1em;
+}
+.scorecard .vd-mn li {
+  margin-bottom: 3px;
+}
+.scorecard .stamp-slot {
+  width: 150px;
+  height: 150px;
+  align-self: start;
+}
+.scorecard .stamp-slot .stamp {
+  width: 150px;
+  height: 150px;
+}
+
+/* ------------------------------------------------------------ sections */
+.scorecard .sc-sec {
+  padding: 20px 28px 22px;
+  border-top: 1px solid var(--line);
+}
+.scorecard .sc-verdict + .sc-sec {
+  border-top: 0;
+}
+.scorecard .sc-h {
+  font-size: 1.12rem;
+  margin: 0 0 12px;
+  padding-left: 10px;
+  border-left: 4px solid var(--sun-500);
+  line-height: 1.2;
+}
+.scorecard .sc-h4 {
+  font-size: 0.98rem;
+  margin: 18px 0 8px;
+}
+.scorecard .table-wrap {
+  background: var(--paper);
+}
+.scorecard .dt tbody th {
+  font-weight: 500;
+}
+.scorecard .ledger tbody th {
+  min-width: 11em;
+}
+.scorecard .ok-text {
+  color: var(--green-700);
+  font-weight: 600;
+}
+.scorecard .warn-text {
+  color: var(--red-700);
+  font-weight: 600;
+}
+
+/* answer composition */
+.scorecard .comp {
+  margin-top: 14px;
+}
+.scorecard .comp .seg-bar {
+  height: 16px;
+  border: 1px solid var(--line);
+}
+.scorecard .seg-c {
+  background: var(--green-600);
+}
+.scorecard .seg-w {
+  background: var(--red-600);
+}
+.scorecard .seg-b {
+  background: var(--ink-4);
+}
+.scorecard .seg-d {
+  background: var(--sun-500);
+}
+.scorecard .comp-key {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: flex;
+  gap: 4px 18px;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+}
+.scorecard .comp-key li {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.scorecard .comp-key i {
+  width: 11px;
+  height: 11px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+/* normalisation */
+.scorecard .norm {
+  margin-top: 18px;
+  padding: 14px 16px 16px;
+  background: var(--blue-50);
+  border: 1px solid var(--blue-100);
+  border-radius: var(--r-2);
+}
+.scorecard .norm h4 {
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+.scorecard .norm p {
+  margin: 0 0 10px;
+  font-size: 0.9rem;
+  max-width: 74ch;
+}
+.scorecard .norm-eq {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--navy-700);
+  border-radius: var(--r-1);
+  padding: 10px 14px;
+  font-family: var(--font-mono);
+  font-size: 0.88rem;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.scorecard .norm-eq .lhs {
+  font-weight: 700;
+  color: var(--navy-900);
+}
+.scorecard .norm-eq .res {
+  font-size: 1rem;
+}
+.scorecard .norm-eq .res b {
+  font-size: 1.25rem;
+  color: var(--navy-900);
+}
+
+/* ------------------------------------------------------------ distribution */
+.scorecard .dist {
+  margin: 0;
+}
+.scorecard .dist figcaption {
+  font-size: 0.84rem;
+  color: var(--ink-3);
+  margin-top: 6px;
+}
+.scorecard .hg {
+  width: 100%;
+  min-height: 232px;
+}
+.scorecard .hg svg {
+  display: block;
+  max-width: none;
+}
+.scorecard .hg-bar {
+  fill: var(--blue-300);
+}
+.scorecard .hg-bar.hi {
+  fill: var(--navy-600);
+}
+.scorecard .hg-bar.you {
+  fill: var(--sun-500);
+  stroke: var(--navy-900);
+  stroke-width: 1;
+}
+.scorecard .hg-grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+.scorecard .hg-axis {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+}
+.scorecard .hg-tick,
+.scorecard .hg-cap {
+  fill: var(--ink-3);
+  font-size: 11px;
+  font-family: var(--font-sans);
+}
+.scorecard .hg-cap {
+  font-weight: 600;
+}
+.scorecard .hg-cut {
+  stroke: var(--maroon-700);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+.scorecard .hg-cuttext {
+  fill: var(--maroon-700);
+  font-size: 11.5px;
+  font-weight: 700;
+  font-family: var(--font-sans);
+}
+.scorecard .hg-you {
+  stroke: var(--navy-900);
+  stroke-width: 1.5;
+}
+.scorecard .hg-pin {
+  fill: var(--navy-900);
+}
+.scorecard .hg-youtext {
+  fill: var(--navy-900);
+  font-size: 12px;
+  font-weight: 800;
+  font-family: var(--font-sans);
+}
+.scorecard .dist-table,
+.scorecard details.cut {
+  margin-top: 12px;
+}
+.scorecard .dist-table > summary,
+.scorecard details.cut > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--navy-700);
+  padding: 4px 0;
+}
+.scorecard details.cut {
+  border: 1px solid var(--line);
+  border-radius: var(--r-2);
+  background: var(--paper);
+}
+.scorecard details.cut > summary {
+  padding: 11px 14px;
+}
+.scorecard details.cut[open] > summary {
+  border-bottom: 1px solid var(--line-2);
+  background: var(--blue-50);
+}
+.scorecard .cut-body {
+  padding: 12px 14px 14px;
+}
+.scorecard .cut-body p {
+  margin: 0 0 10px;
+}
+.scorecard .cut-filter {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.scorecard .cut-filter input {
+  font: inherit;
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1.5px solid #aeb8cc;
+  border-radius: var(--r-1);
+  width: min(340px, 100%);
+  background: var(--paper);
+  color: var(--ink);
+}
+.scorecard .cut-scroll {
+  max-height: 340px;
+  overflow: auto;
+}
+.scorecard .cut-scroll th .badge {
+  margin-left: 8px;
+}
+
+/* ------------------------------------------------------------ revision history */
+.scorecard .rev-more p {
+  margin: 2px 0;
+}
+.scorecard .rev-more .chips {
+  margin-top: 6px;
+}
+.scorecard .chip.link {
+  text-decoration: none;
+  cursor: pointer;
+}
+.scorecard .chip.link:hover {
+  background: var(--blue-100);
+}
+
+/* ------------------------------------------------------------ footer + actions */
+.scorecard .sc-foot {
+  padding: 18px 28px 22px;
+  border-top: 2px solid var(--navy-800);
+  background: rgba(225, 235, 251, 0.45);
+}
+.scorecard .sc-foot p {
+  max-width: 78ch;
+  margin: 0 0 8px;
+}
+.scorecard .sc-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+
+/* ------------------------------------------------------------ narrow documents (container queries: the card sits in columns of very different widths) */
+@container (max-width: 780px) {
+  .scorecard .sc-headline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scorecard .fig-marks {
+    grid-column: 1 / -1;
+    border-bottom: 1px solid var(--line);
+  }
+  .scorecard .fig-marks + .fig {
+    border-left: 0;
+  }
+  .scorecard .sc-verdict {
+    grid-template-columns: minmax(0, 1fr);
+    padding: 16px 20px 18px;
+  }
+  .scorecard .stamp-slot {
+    order: -1;
+    width: 118px;
+    height: 118px;
+  }
+  .scorecard .stamp-slot .stamp {
+    width: 118px;
+    height: 118px;
+  }
+}
+@container (max-width: 560px) {
+  .scorecard .sc-head {
+    grid-template-columns: auto minmax(0, 1fr);
+    padding: 18px 16px 12px;
+  }
+  .scorecard .sc-ref {
+    grid-column: 1 / -1;
+    text-align: left;
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px dashed var(--line);
+    padding-top: 8px;
+  }
+  .scorecard .sc-guil {
+    margin: 0 16px;
+  }
+  .scorecard .sc-id {
+    padding: 14px 16px;
+  }
+  .scorecard .sc-id .sc-kv {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .scorecard .sc-id .sc-kv > div:first-child {
+    grid-column: 1 / -1;
+  }
+  .scorecard .fig {
+    padding: 14px 16px 16px;
+  }
+  .scorecard .sc-verdict {
+    padding: 16px 16px 18px;
+  }
+  .scorecard .sc-sec {
+    padding: 18px 16px 20px;
+  }
+  .scorecard .sc-foot {
+    padding: 16px;
+  }
+  .scorecard .sc-kv-wide > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+/* ------------------------------------------------------------ motion: only on the first opening, and never when the visitor asks for none */
+.scorecard[data-animate='false'] .stamp {
+  animation: none;
+  opacity: 0.92;
+}
+.scorecard[data-animate='false'] .marker svg path {
+  animation: none;
+  stroke-dashoffset: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scorecard .stamp {
+    animation: none;
+    opacity: 0.92;
+  }
+  .scorecard .marker svg path {
+    animation: none;
+    stroke-dashoffset: 0;
+  }
+}
+
+/* ------------------------------------------------------------ print: one clean A4 page */
+@media print {
+  .scorecard {
+    font-size: 0.82rem;
+    background: #fff !important;
+    box-shadow: none !important;
+    border: 1.5px solid #000;
+    overflow: visible;
+  }
+  .scorecard::after {
+    opacity: 0.7;
+  }
+  .scorecard .sc-head {
+    padding: 8px 12px 6px;
+    gap: 10px;
+  }
+  .scorecard .sc-head .emblem {
+    width: 44px;
+    height: 44px;
+    filter: none;
+  }
+  .scorecard .sc-issuer h2 {
+    font-size: 1.25rem;
+  }
+  .scorecard .sc-guil {
+    height: 18px;
+    margin: 0 12px;
+  }
+  .scorecard .sc-id,
+  .scorecard .sc-sec,
+  .scorecard .sc-foot {
+    padding: 6px 12px;
+  }
+  .scorecard .sc-kv {
+    gap: 6px 14px;
+  }
+  .scorecard .fig {
+    padding: 6px 12px;
+  }
+  .scorecard .fig .big {
+    font-size: 2rem;
+  }
+  .scorecard .fig .big.mid {
+    font-size: 1.6rem;
+  }
+  .scorecard .sc-verdict {
+    padding: 8px 12px;
+    background: #fff !important;
+    border: 1px solid #000;
+    border-left-width: 5px;
+  }
+  .scorecard .vd-main h3 {
+    font-size: 1.1rem;
+  }
+  .scorecard .stamp-slot,
+  .scorecard .stamp-slot .stamp {
+    width: 84px;
+    height: 84px;
+    animation: none !important;
+    opacity: 1 !important;
+  }
+  .scorecard .sc-h {
+    font-size: 0.95rem;
+    margin-bottom: 6px;
+  }
+  .scorecard .sc-sec,
+  .scorecard .sc-verdict,
+  .scorecard .sc-headline,
+  .scorecard .tl li {
+    break-inside: avoid;
+  }
+  .scorecard .dt thead th {
+    background: #fff !important;
+    color: #000 !important;
+    border-bottom: 1.5px solid #000;
+  }
+  .scorecard .dt tbody tr:nth-child(even) td,
+  .scorecard .dt tbody tr:nth-child(even) th {
+    background: #fff !important;
+  }
+  .scorecard .hg {
+    min-height: 0;
+  }
+  .scorecard .norm {
+    background: #fff;
+    padding: 6px 10px;
+  }
+  .scorecard .tl::before {
+    background: #999;
+  }
+}
+
+/* what is printed is the document alone, on one page where it can be */
+@media print {
+  body:has(.scorecard) .masthead,
+  body:has(.scorecard) .pagehead,
+  body:has(.scorecard) .results-page aside,
+  body:has(.scorecard) .result-stage-bar {
+    display: none !important;
+  }
+  body:has(.scorecard) .results-page {
+    padding: 0 !important;
+  }
+  body:has(.scorecard) .results-page .main-sidebar {
+    display: block;
+  }
+  .scorecard {
+    font-size: 0.74rem;
+    line-height: 1.4;
+  }
+  .scorecard .sc-head .emblem {
+    width: 38px;
+    height: 38px;
+  }
+  .scorecard .sc-issuer h2 {
+    font-size: 1.1rem;
+    margin: 1px 0;
+  }
+  .scorecard .sc-guil {
+    height: 12px;
+  }
+  .scorecard .sc-id {
+    padding: 4px 12px;
+  }
+  .scorecard .sc-kv dd.who {
+    font-size: 0.95rem;
+  }
+  .scorecard .fig {
+    padding: 4px 12px;
+    gap: 1px;
+  }
+  .scorecard .fig .big {
+    font-size: 1.6rem;
+  }
+  .scorecard .fig .big.mid {
+    font-size: 1.3rem;
+  }
+  .scorecard .fig-rank .big {
+    font-size: 1.6rem;
+  }
+  .scorecard .vd-mn,
+  .scorecard .norm > p,
+  .scorecard .comp-key,
+  .scorecard .dist figcaption,
+  .scorecard .sc-sec > p.muted {
+    display: none;
+  }
+  .scorecard .sc-verdict {
+    padding: 6px 12px;
+  }
+  .scorecard .vd-main h3 {
+    font-size: 1rem;
+    margin: 2px 0;
+  }
+  .scorecard .vd-sub,
+  .scorecard .vd-cut,
+  .scorecard .vd-note {
+    margin-bottom: 3px;
+  }
+  .scorecard .stamp-slot,
+  .scorecard .stamp-slot .stamp {
+    width: 70px;
+    height: 70px;
+  }
+  .scorecard .sc-sec {
+    padding: 5px 12px;
+  }
+  .scorecard .sc-h {
+    font-size: 0.85rem;
+    margin-bottom: 4px;
+  }
+  .scorecard .dt {
+    font-size: 0.72rem;
+  }
+  .scorecard .dt tbody td,
+  .scorecard .dt tbody th,
+  .scorecard .dt tfoot td {
+    padding: 2px 8px;
+  }
+  .scorecard .comp {
+    margin-top: 6px;
+  }
+  .scorecard .comp .seg-bar {
+    height: 10px;
+  }
+  .scorecard .norm {
+    margin-top: 6px;
+    padding: 4px 8px;
+  }
+  .scorecard .norm h4 {
+    font-size: 0.8rem;
+    margin: 0 0 3px;
+  }
+  .scorecard .norm-eq {
+    font-size: 0.7rem;
+    line-height: 1.4;
+    padding: 4px 8px;
+  }
+  .scorecard .norm-eq .res b {
+    font-size: 0.95rem;
+  }
+  .scorecard .sc-kv-tight {
+    margin-top: 4px;
+    gap: 2px 12px;
+  }
+  .scorecard .tl li {
+    padding-bottom: 6px;
+  }
+  .scorecard .rev-more .chips {
+    margin-top: 2px;
+  }
+  .scorecard .sc-foot {
+    padding: 5px 12px;
+  }
+  .scorecard .sc-foot p {
+    margin-bottom: 3px;
+  }
+}

@@ -9,3 +9,14 @@ tmp
 *.log
 .DS_Store
 loadtest/results
+scratch
+scratch-w1
+scenarios/_scratch.ts
+services/admitcards/.scratch
+web/.shots
+web/shots-b10
+web/tsconfig.cb.json
+web/tsconfig.mine.json
+web/tsconfig.rx.json
+.env
+**/.env

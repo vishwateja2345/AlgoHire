@@ -1,4 +1,8 @@
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+
+// A Docker process reuses the container's hostname and PID 1 after a restart.
+const bootId = randomUUID().slice(0, 12);
 
 export function env(name: string, def?: string): string {
   const v = process.env[name];
@@ -50,7 +54,7 @@ export function loadConfig(service: string, defaultPort: number, opts: { databas
   const s3Url = new URL(env('S3_ENDPOINT', 'http://localhost:8333'));
   return {
     service,
-    instance: `${service}@${hostname}:${process.pid}`,
+    instance: `${service}@${hostname}:${process.pid}:${bootId}`,
     role: env('ROLE', 'all') as RuntimeRole,
     port: envInt('PORT', defaultPort),
     databaseUrl: opts.database === false ? null : env('DATABASE_URL', `postgres://svc_${service}:svc_${service}@localhost:5432/${service}`),

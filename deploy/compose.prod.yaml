@@ -17,7 +17,9 @@ services:
       gateway: { condition: service_healthy }
 
   # Close the development port mappings (clear published ports; the overlay re-declares nothing).
-  gateway: { ports: !reset [] }
+  # TRUSTED_PROXY_HOPS=1: Caddy (one hop) overwrites X-Forwarded-For with the real client address; the gateway believes that one entry
+  # and nothing a client sends itself, so per-address limits (login, registration, lookups) cannot be dodged by spoofing the header.
+  gateway: { ports: !reset [], environment: { TRUSTED_PROXY_HOPS: "1" } }
   postgres: { ports: !reset [] }
   redis: { ports: !reset [] }
   rabbitmq: { ports: !reset [] }

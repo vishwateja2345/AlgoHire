@@ -1,4 +1,5 @@
 import http from 'node:http';
+import https from 'node:https';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { serviceUrl } from '@ph/contracts';
 import { Rng, sleep } from '@ph/kernel';
@@ -26,6 +27,7 @@ interface StepResult {
   requests: number;
   rps: number;
   ok: number;
+  successfulRps: number;
   status: Record<string, number>;
   errors: number;
   p50: number;
@@ -56,8 +58,9 @@ function percentile(sorted: number[], p: number): number {
   return sorted[Math.min(sorted.length - 1, Math.floor((p / 100) * sorted.length))]!;
 }
 
-async function runStep(target: URL, path: string, examId: string, samples: Sample[], concurrency: number, seconds: number, rng: Rng, watch: Record<string, string>): Promise<StepResult> {
-  const agent = new http.Agent({ keepAlive: true, maxSockets: concurrency, maxFreeSockets: concurrency });
+async function runStep(target: URL, samples: Sample[], concurrency: number, seconds: number, rng: Rng, watch: Record<string, string>): Promise<StepResult> {
+  const transport = target.protocol === 'https:' ? https : http;
+  const agent = new transport.Agent({ keepAlive: true, maxSockets: concurrency, maxFreeSockets: concurrency });
   const lat: number[] = [];
   const status: Record<string, number> = {};
   let errors = 0;
@@ -71,21 +74,27 @@ async function runStep(target: URL, path: string, examId: string, samples: Sampl
     new Promise<void>((resolve) => {
       const body = JSON.stringify({ rollNo: s.rollNo, dob: s.dob });
       const start = process.hrtime.bigint();
-      const req = http.request(
-        { host: target.hostname, port: target.port, path, method: 'POST', agent, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'x-forwarded-for': `10.${rng.int(0, 255)}.${rng.int(0, 255)}.${rng.int(1, 254)}` } },
+      let finished = false;
+      const finish = (statusCode?: number) => {
+        if (finished) return;
+        finished = true;
+        if (statusCode === undefined) errors++;
+        else {
+          lat.push(Number(process.hrtime.bigint() - start) / 1e6);
+          status[statusCode] = (status[statusCode] ?? 0) + 1;
+        }
+        resolve();
+      };
+      const req = transport.request(
+        target,
+        { method: 'POST', agent, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } },
         (res) => {
+          res.once('end', () => finish(res.statusCode));
+          res.once('error', () => finish());
           res.resume();
-          res.on('end', () => {
-            lat.push(Number(process.hrtime.bigint() - start) / 1e6);
-            status[res.statusCode ?? 0] = (status[res.statusCode ?? 0] ?? 0) + 1;
-            resolve();
-          });
         },
       );
-      req.on('error', () => {
-        errors++;
-        resolve();
-      });
+      req.once('error', () => finish());
       req.setTimeout(15_000, () => req.destroy());
       req.end(body);
     });
@@ -103,14 +112,14 @@ async function runStep(target: URL, path: string, examId: string, samples: Sampl
   }
   agent.destroy();
   lat.sort((a, b) => a - b);
-  const ok = (status['200'] ?? 0) + (status['425'] ?? 0);
-  void examId;
+  const ok = status['200'] ?? 0;
   return {
     concurrency,
     seconds: Number(elapsed.toFixed(1)),
     requests: lat.length,
     rps: Math.round(lat.length / elapsed),
     ok,
+    successfulRps: Math.round(ok / elapsed),
     status,
     errors,
     p50: Number(percentile(lat, 50).toFixed(1)),
@@ -125,12 +134,19 @@ async function main(): Promise<void> {
   const base = (flag('base', process.env.BASE_URL ?? 'http://localhost:8080') as string).replace(/\/$/, '');
   const examId = flag('exam');
   if (!examId) throw new Error('--exam <examId> is required (an exam whose result is published; run scenario 12 first)');
-  const targetName = flag('target', 'gateway') as 'gateway' | 'lookup';
+  const targetName = flag('target', 'gateway');
+  if (targetName !== 'gateway' && targetName !== 'lookup') throw new Error('--target must be gateway or lookup');
   const steps = (flag('steps', '25,100,250,500,1000') as string).split(',').map(Number);
   const seconds = Number(flag('seconds', '8'));
   const sampleSize = Number(flag('sample', '2000'));
+  if (!steps.every((step) => Number.isSafeInteger(step) && step > 0)) throw new Error('--steps must be comma-separated positive integers');
+  if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('--seconds must be positive');
+  if (!Number.isSafeInteger(sampleSize) || sampleSize <= 0) throw new Error('--sample must be a positive integer');
   const stack = new Stack(base);
   await stack.connect();
+
+  const { body: status } = await stack.anon.get<{ state: string }>(`/api/v1/exams/${examId}/results/status`);
+  if (status.state !== 'LIVE') throw new Error(`exam ${examId} has no live results (${status.state}); run scenario 12 first`);
 
   const samples: Sample[] = [];
   let cursor: string | undefined;
@@ -142,32 +158,32 @@ async function main(): Promise<void> {
   }
   if (samples.length === 0) throw new Error('no candidates to look up in this exam');
 
-  const status = await stack.anon.get(`/api/v1/exams/${examId}/results/status`, { ok: [404] });
-  console.log(`exam ${examId}: results ${status.body?.state ?? '?'}; ${samples.length} candidates sampled; target=${targetName}`);
+  console.log(`exam ${examId}: results ${status.state}; ${samples.length} candidates sampled; target=${targetName}`);
 
-  const targetUrl = new URL(targetName === 'lookup' ? serviceUrl('lookup') : base);
-  const path = `/api/v1/exams/${examId}/results/lookup`;
+  const targetBase = targetName === 'lookup' ? serviceUrl('lookup') : base;
+  const targetUrl = new URL(`${targetBase}/api/v1/exams/${examId}/results/lookup`);
   const watch: Record<string, string> = { lookup: serviceUrl('lookup') };
   if (targetName === 'gateway') watch.gateway = serviceUrl('gateway');
   const rng = new Rng(Number(flag('seed', '7')));
 
-  await runStep(targetUrl, path, examId, samples, 20, 2, rng, watch); // warm-up: JIT, pools, Redis cache
+  const warmup = await runStep(targetUrl, samples, 20, 2, rng, watch);
+  if (warmup.ok === 0) throw new Error(`warm-up returned no results (${JSON.stringify(warmup.status)}, ${warmup.errors} transport errors)`);
   const results: StepResult[] = [];
   for (const c of steps) {
-    const r = await runStep(targetUrl, path, examId, samples, c, seconds, rng, watch);
+    const r = await runStep(targetUrl, samples, c, seconds, rng, watch);
     results.push(r);
-    console.log(`C=${String(c).padStart(5)}  ${String(r.rps).padStart(6)} rps  p50 ${String(r.p50).padStart(7)}ms  p95 ${String(r.p95).padStart(7)}ms  p99 ${String(r.p99).padStart(7)}ms  errors ${r.errors}  status ${JSON.stringify(r.status)}  cpu ${JSON.stringify(r.cpuCores)}`);
+    console.log(`C=${String(c).padStart(5)}  ${r.successfulRps}/${r.rps} successful/total rps  p50 ${r.p50}ms  p95 ${r.p95}ms  p99 ${r.p99}ms  errors ${r.errors}  status ${JSON.stringify(r.status)}  cpu ${JSON.stringify(r.cpuCores)}`);
     await sleep(500);
   }
 
-  const best = results.reduce((a, b) => (b.rps > a.rps ? b : a));
-  const knee = results.find((r) => r.p99 > 500 || r.errors > 0 || (r.status['429'] ?? 0) > 0 || (r.status['503'] ?? 0) > 0);
+  const best = results.reduce((a, b) => (b.successfulRps > a.successfulRps ? b : a));
+  const knee = results.find((r) => r.p99 > 500 || r.errors > 0 || r.requests !== r.ok);
   const summary = {
     exam: examId,
     target: targetName,
-    resultsState: status.body?.state,
+    resultsState: status.state,
     candidatesSampled: samples.length,
-    peakRps: best.rps,
+    peakRps: best.successfulRps,
     peakAtConcurrency: best.concurrency,
     firstStrugglingStep: knee ? { concurrency: knee.concurrency, p99: knee.p99, errors: knee.errors, status: knee.status } : null,
     steps: results,
@@ -176,7 +192,7 @@ async function main(): Promise<void> {
   mkdirSync('loadtest/results', { recursive: true });
   const file = `loadtest/results/lookup-${targetName}-${Date.now()}.json`;
   writeFileSync(file, JSON.stringify(summary, null, 2));
-  console.log(`\npeak ${best.rps} rps at C=${best.concurrency}; ${knee ? `struggles from C=${knee.concurrency} (p99 ${knee.p99} ms)` : 'no struggle observed in the tested range'}\nreport: ${file}`);
+  console.log(`\npeak ${best.successfulRps} successful rps at C=${best.concurrency}; ${knee ? `struggles from C=${knee.concurrency} (p99 ${knee.p99} ms)` : 'no struggle observed in the tested range'}\nreport: ${file}`);
 }
 
 main().then(

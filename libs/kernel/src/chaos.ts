@@ -35,8 +35,8 @@ class Chaos {
   }
   die(): never {
     process.kill(process.pid, 'SIGKILL');
-    // unreachable, SIGKILL is not catchable; keeps the type checker honest
-    throw new Error('killed');
+    // A standalone container running Node as PID 1 may ignore its own SIGKILL.
+    process.exit(137);
   }
   snapshot(): ChaosSnapshot {
     return { paused: this.paused, crashAfter: this.crashAfter, crashWhere: this.crashWhere, handled: this.handled };

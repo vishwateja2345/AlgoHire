@@ -7,7 +7,7 @@ Port 8107 · DB `keys` · roles `api|worker|all` · terms: [dev-guide](../dev-gu
 | Owns | Never touches |
 |---|---|
 | Key versions: immutable snapshot of **all shifts**, changes, reason, finalisation | Marks, scores, normalisation (scoring copies keys from `key.version_published`) |
-| Objections: batches, fee amount, one decision each | Money: payments charges on `objection.batch_submitted`, refunds on `objection.decided` (`refundPaise`) |
+| Objections: batches, fee amount, one decision each | Money: payments opens the fee obligation on `objection.batch_submitted` and refunds on `objection.decided` (`refundPaise`) |
 | Roll→shift copy from `seat.assigned` | Seats; other services' databases |
 
 One version is one global set, published in one transaction ([solution D3, D4](../solution.md)).
@@ -24,7 +24,7 @@ Prefix `/api/v1/exams/:examId` · [routes.ts](../../services/keys/routes.ts). No
 | `GET /keys/versions`, `/:v`, `/:v/diff` | any role | Key, changes, diff (`createdBy` hidden from candidates) | 404 `NO_SUCH_VERSION` |
 | `POST /objections` | candidate | Questions on the **seat's** shift (body `shift` ignored); returns batch to pay | Identical retry: 200 `replayed:true`; 422 `NO_SEAT_ASSIGNMENT`; 409 `NO_KEY_PUBLISHED`, `KEY_FINAL`, `OBJECTION_WINDOW_CLOSED`, `DUPLICATE_OBJECTION`; 400 `INVALID_OBJECTION` |
 | `GET /objections/me` | candidate | Own objections, batches | — |
-| `GET /objections`, `/summary` | key_expert | Review list (keyset on `seq`), counts | — |
+| `GET /objections`, `/objections/summary` | key_expert | Review list (keyset on `seq`), counts | — |
 | `POST /objections/decide` | key_expert | Decide FILED ones against `keyVersion` (default latest) | No-op if none FILED |
 | `GET /internal/exams/:examId/{invariants,keys/latest}` | service token | Self-check; latest/final (scoring cross-checks) | — |
 
@@ -70,16 +70,16 @@ UPHELD ⇔ the contested entry differs between filed-against and deciding versio
 
 ## 6. Invariant checks
 
-Assessment invariants 1, 5, 6, 10; scenario 9. Tests: [tests/integration](../../tests/integration).
+Assessment invariants 1, 5, 6, 10; scenario 9.
 
-| ID | Inv. | Check | Proof (`file` › test) |
+| ID | Inv. | Check | Proof (file › test) |
 |---|---|---|---|
-| KEYS-1 | 5, 6 | Contiguous versions; entries = shifts × questions | `keys-versions` › "DATABASE refuses an incomplete version…", "concurrent publishers…", "KEYS-1 can fail"; [keys-keysets](../../tests/unit/keys-keysets.test.ts) |
-| KEYS-2 | 1 | ≤1 decision per objection | `keys-objections` › "decided EXACTLY ONCE", "12,000 objections…", "KEYS-2 and KEYS-3 can fail" |
+| KEYS-1 | 5, 6 | Contiguous versions; entries = shifts × questions | [`keys-versions`](../../tests/integration/keys-versions.test.ts) › "DATABASE refuses an incomplete version…", "concurrent publishers…", "KEYS-1 can fail"; [`keys-keysets`](../../tests/unit/keys-keysets.test.ts) |
+| KEYS-2 | 1 | ≤1 decision per objection | [`keys-objections`](../../tests/integration/keys-objections.test.ts) › "decided EXACTLY ONCE", "12,000 objections…", "KEYS-2 and KEYS-3 can fail" |
 | KEYS-3 | 1 | UPHELD ⇔ entry differs | same › "decision rule…", "AFTER the revised key", "finalising decides…" |
 | KEYS-4 | 1 | Batch PAID ⇔ objections FILED; one `objection.filed` | same › "payment.captured files a batch exactly once…" |
 | KEYS-5 | 1 | Batch amount = Σ fees | green at the end of "decided EXACTLY ONCE", "12,000…" |
-| — | 10 | Own objections only | same › "HTTP: only experts decide and list…"; `keys-http` |
+| — | 10 | Own objections only | same › "HTTP: only experts decide and list…"; [`keys-http`](../../tests/integration/keys-http.test.ts) |
 
 No fast-check test: races are forced with concurrent calls (publishers, identical requests, payment deliveries, deciders). "Can fail" tests disable a trigger or duplicate an outbox row and expect the check to go red (not for KEYS-4/5). No code-mutation check on keys.
 
@@ -95,7 +95,7 @@ Env: `PORT` (8107), `ROLE` (`all`), `DATABASE_URL`, `REDIS_URL`, `AMQP_URL`, `SE
 
 - **Scale:** N copies of any role are safe: every role consumes `q.keys.inputs`, the sweeper takes a Redis lock, every effect is a constraint, conditional update or advisory lock (§4–5).
 - **At scale:** off the 20 lakh lookup and 9 lakh notification paths. First strain: uncached key `GET`s (450 rows each; 9 lakh candidates need the provisional key; versions are immutable, so caching is safe, not done); then the exclusive exam lock held while a publication decides all FILED objections (12,000: 1.9–6.8 s).
-- **Watch:** `ph_messages_total{queue="q.keys.inputs"}` retry/dead, `q.keys.inputs.dlq` depth, outbox backlog, `ops.alert` `OBJECTION_PAYMENT_*`, log "sweeper decided objections that were still FILED" (upstream bug), KEYS-1..5. No keys-specific metrics.
+- **Watch:** `ph_messages_total{queue="q.keys.inputs"}` retry/dead, `q.keys.inputs.dlq` depth, `ph_outbox_published_total` stalling, `ops.alert` `OBJECTION_PAYMENT_*`, log "sweeper decided objections that were still FILED" (upstream bug), KEYS-1..5. No keys-specific metrics.
 
 ## 9. Known limits and next steps
 

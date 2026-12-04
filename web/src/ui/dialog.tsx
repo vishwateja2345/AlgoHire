@@ -9,7 +9,11 @@ export function Dialog({ open, onClose, title, children, actions, wide, tone }: 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      d.showModal();
+      // the browser focuses the first control (the close button); a dialog that asks something should put the cursor where the answer goes
+      d.querySelector<HTMLElement>('[data-autofocus]')?.focus();
+    }
     if (!open && d.open) d.close();
   }, [open]);
   return (
@@ -95,7 +99,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         actions={
           <>
             <Btn variant="ghost" onClick={() => finish(false)}>{state?.o.cancelLabel ?? 'Cancel'}</Btn>
-            <Btn variant={state?.o.tone === 'danger' ? 'danger' : 'primary'} disabled={needs} onClick={() => finish(true)}>
+            <Btn variant={state?.o.tone === 'danger' ? 'danger' : 'primary'} disabled={needs} onClick={() => finish(true)} data-autofocus="true">
               {state?.o.confirmLabel ?? 'Confirm'}
             </Btn>
           </>
@@ -105,9 +109,9 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         {state?.o.input ? (
           <Field label={state.o.input.label} hint={state.o.input.hint}>
             {state.o.input.multiline ? (
-              <textarea value={value} placeholder={state.o.input.placeholder} onChange={(e) => setValue(e.target.value)} autoFocus />
+              <textarea value={value} placeholder={state.o.input.placeholder} onChange={(e) => setValue(e.target.value)} data-autofocus="true" />
             ) : (
-              <input value={value} placeholder={state.o.input.placeholder} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !needs && finish(true)} autoFocus />
+              <input value={value} placeholder={state.o.input.placeholder} onChange={(e) => setValue(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && !needs && finish(true)} data-autofocus="true" />
             )}
           </Field>
         ) : null}

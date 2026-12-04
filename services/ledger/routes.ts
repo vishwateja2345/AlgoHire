@@ -17,7 +17,15 @@ interface LogRow {
   payload: unknown;
 }
 
-function toView(r: LogRow, upcast: boolean) {
+/**
+ * Event payloads carry personal data (names, dates of birth, phones, e-mails, photo and sheet keys) and, until the announced minute,
+ * the results themselves. Only operators and the platform itself (read-model rebuilds) may read them; every other role gets the
+ * envelope (type, producer, time, trace, causation, subject), which is what tracing and audits need.
+ */
+const PAYLOAD_ROLES = new Set<string>(['admin', 'service']);
+const mayReadPayload = (role: string | undefined): boolean => role !== undefined && PAYLOAD_ROLES.has(role);
+
+function toView(r: LogRow, upcast: boolean, full: boolean) {
   let payload = r.payload;
   let version = r.version;
   if (upcast && registry.has(r.type)) {
@@ -28,7 +36,7 @@ function toView(r: LogRow, upcast: boolean) {
       /* keep the stored shape if it cannot be upcast */
     }
   }
-  return { seq: r.seq, id: r.event_id, type: r.type, version, wireVersion: r.version, examId: r.exam_id, occurredAt: r.occurred_at.toISOString(), producer: r.producer, traceId: r.trace_id, causationId: r.causation_id, key: r.key, payload };
+  return { seq: r.seq, id: r.event_id, type: r.type, version, wireVersion: r.version, examId: r.exam_id, occurredAt: r.occurred_at.toISOString(), producer: r.producer, traceId: r.trace_id, causationId: r.causation_id, key: r.key, payload: full ? payload : null, ...(full ? {} : { payloadRedacted: true }) };
 }
 
 export function routes({ pool, redis }: ServiceContext): RouteDef[] {
@@ -38,7 +46,8 @@ export function routes({ pool, redis }: ServiceContext): RouteDef[] {
       path: '/api/v1/history/events',
       summary: 'Replay API: events in order, upcast to the current schema, one per logical event',
       description:
-        'Used by read-model rebuilds (and auditors). Events published at several versions (dual publishing) appear once, at their highest stored version, converted to the current shape.',
+        'Used by read-model rebuilds (and auditors). Events published at several versions (dual publishing) appear once, at their highest stored version, converted to the current shape. ' +
+        'Payloads (personal data, unpublished results) are returned to admin and service callers only; other roles get `payload: null, payloadRedacted: true`.',
       tags: ['History'],
       auth: ['admin', 'service', 'results_officer', 'helpdesk'],
       query: z.object({
@@ -58,13 +67,15 @@ export function routes({ pool, redis }: ServiceContext): RouteDef[] {
             order by e.seq limit $4`,
           [q.examId, q.afterSeq, types, q.limit],
         );
-        return { events: rows.map((r) => toView(r, q.raw !== 'true')), nextAfterSeq: rows.length ? rows[rows.length - 1]!.seq : q.afterSeq };
+        const full = mayReadPayload(c.principal?.role);
+        return { events: rows.map((r) => toView(r, q.raw !== 'true', full)), nextAfterSeq: rows.length ? rows[rows.length - 1]!.seq : q.afterSeq };
       },
     }),
     route({
       method: 'get',
       path: '/api/v1/history/trace/:traceId',
       summary: 'Everything that happened for one trace id across services: events plus handler/request spans',
+      description: 'Event payloads are shown to admin callers only (they hold personal data); other roles see the envelope and the spans.',
       tags: ['History'],
       auth: ['admin', 'helpdesk', 'controller', 'finance', 'results_officer', 'scanning_ops', 'key_expert'],
       params: z.object({ traceId: z.string().min(4).max(64) }),
@@ -75,7 +86,7 @@ export function routes({ pool, redis }: ServiceContext): RouteDef[] {
           readSpans(redis, traceId),
         ]);
         if (rows.length === 0 && spans.length === 0) throw notFound('no events or spans for this trace id');
-        const events = rows.map((r) => toView(r, false));
+        const events = rows.map((r) => toView(r, false, mayReadPayload(c.principal?.role)));
         const timeline = [
           ...events.map((e) => ({ at: e.occurredAt, kind: 'event' as const, service: e.producer, name: `${e.type} v${e.wireVersion}`, id: e.id, parentId: e.causationId })),
           ...spans.map((s) => ({ at: s.startedAt, kind: s.kind, service: s.service, name: s.name, id: s.spanId, parentId: s.parentId ?? null, outcome: s.outcome, durationMs: s.durationMs, attempt: s.attempt })),

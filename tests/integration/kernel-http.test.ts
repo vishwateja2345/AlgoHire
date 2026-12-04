@@ -62,12 +62,12 @@ describe('kernel http layer', () => {
 
   it('validates input and answers with a structured error that carries the trace id', async () => {
     const res = await call('/t/pay/e1', { method: 'POST', headers: { authorization: `Bearer ${token('candidate')}`, 'content-type': 'application/json', 'idempotency-key': 'k-bad', 'x-trace-id': 'trace-abc' }, body: JSON.stringify({ amount: -5 }) });
-    const body = await res.json();
     expect(res.status).toBe(400);
-    expect(body.error.code).toBe('VALIDATION');
-    expect(body.error.details[0].path).toBe('amount');
     expect(res.headers.get('x-trace-id')).toBe('trace-abc');
-    expect(body.traceId).toBe('trace-abc');
+    expect(await res.json()).toMatchObject({
+      error: { code: 'VALIDATION', details: [{ path: 'amount' }] },
+      traceId: 'trace-abc',
+    });
   });
 
   it('Idempotency-Key: executes once, replays the stored response, rejects a different payload', async () => {

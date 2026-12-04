@@ -18,6 +18,7 @@ import {
   setDualPublish,
   setExamClock,
   sleep,
+  unauthorized,
 } from '@ph/kernel';
 import type { RouteDef, ServiceContext } from '@ph/kernel';
 
@@ -372,6 +373,21 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
       },
     }),
   ];
+}
+
+/**
+ * The operator API is for people with a user token. The service token is the platform's internal credential: presented at the
+ * public edge it must not make the caller an operator (the proxied routes already never see it, see edge.ts).
+ */
+export function operatorsOnly(r: RouteDef): RouteDef {
+  if (r.auth === 'public') return r;
+  return {
+    ...r,
+    handler: (c) => {
+      if (c.principal?.role === 'service') throw unauthorized('this endpoint needs a user token');
+      return r.handler(c);
+    },
+  };
 }
 
 /** Admin-only passthrough to simulator control planes: /api/v1/ops/sim/<simulator>/<any path>. */

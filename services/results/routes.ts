@@ -13,6 +13,15 @@ const revisionParams = examParam.extend({ revision: z.coerce.number().int().min(
 const BASE = '/api/v1/exams/:examId/results';
 const TAG = 'Results';
 
+/** "Venkata Teja" -> "V*** T***": the helpdesk can confirm who is calling, not read their name out. */
+const maskName = (name: string): string =>
+  name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((w) => `${Array.from(w)[0]}***`)
+    .join(' ');
+
 /** Nobody sees rows of a revision until it is recorded as published AND its announced minute has passed on the exam clock. */
 async function pendingInfo(env: ResultsEnv, examId: string) {
   const { rows } = await env.pool.query<RevisionRow>(`select * from revisions where exam_id = $1 and status in ('STAGING','STAGED','PUBLISHED') order by revision desc limit 1`, [examId]);
@@ -240,7 +249,7 @@ export function routes(env: ResultsEnv): RouteDef[] {
       method: 'get',
       path: `${BASE}/merit/:rollNo`,
       summary: "One candidate's merit entry in the live revision, with the history of earlier published revisions",
-      description: "For the helpdesk: why did this candidate's rank or selection change? Earlier revisions are shown with `valid:false`.",
+      description: "For the helpdesk: why did this candidate's rank or selection change? Earlier revisions are shown with `valid:false`. The helpdesk sees the name masked (`V*** T***`).",
       tags: [TAG],
       auth: ['helpdesk', 'results_officer'],
       params: examParam.extend({ rollNo: z.string().min(3).max(32) }),
@@ -275,7 +284,8 @@ export function routes(env: ResultsEnv): RouteDef[] {
           shift: x.shift,
           selection: x.post_id ? { deptId: x.dept_id, postId: x.post_id, postTitle: x.post_title } : null,
         });
-        return { rollNo, name: visible[0].name, liveRevision: live.revision, current: visible[0].revision === live.revision ? shape(visible[0]) : null, history: visible.map(shape) };
+        const name = c.principal?.role === 'helpdesk' ? maskName(visible[0].name) : visible[0].name;
+        return { rollNo, name, liveRevision: live.revision, current: visible[0].revision === live.revision ? shape(visible[0]) : null, history: visible.map(shape) };
       },
     }),
 

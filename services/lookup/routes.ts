@@ -287,7 +287,8 @@ export function routes(ctx: LookupCtx): RouteDef[] {
         return {
           rollNo: roll,
           candidate: { candidateId: cand.candidateId, name: maskName(cand.name) },
-          card: buildCardStatus(p.examId, card.view, card.run, 'full'),
+          // accessibility needs are the candidate's own business: the helpdesk sees where the card is, not why a seat was chosen
+          card: withoutAccommodations(buildCardStatus(p.examId, card.view, card.run, 'full')),
           result: { state: status.state, revision: status.revision ?? null },
           answers: {
             whereIsMyAdmitCard: explainCard(card.view, versions, card.run),
@@ -367,6 +368,11 @@ async function snapshotChecksum(svc: LookupService, examId: string) {
     c.release();
   }
 }
+
+const withoutAccommodations = <T extends { accommodations?: unknown }>(card: T): Omit<T, 'accommodations'> => {
+  const { accommodations: _hidden, ...rest } = card;
+  return rest;
+};
 
 /** Timeline of a candidate; exam-wide "result published" entries only count once their revision is actually visible. */
 async function visibleTimeline(svc: LookupService, examId: string, candidateId: string, roll: string | null, limit: number) {

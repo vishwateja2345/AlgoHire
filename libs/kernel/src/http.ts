@@ -256,6 +256,20 @@ function handleError(err: unknown, req: Request, res: Response): void {
     res.status(400).json({ error: { code: 'BAD_JSON', message: 'request body is not valid JSON' }, traceId });
     return;
   }
+  // anything else the framework itself refused as the client's mistake (an undecodable URL such as /exams/%, a bad charset, an
+  // unsupported encoding) carries a 4xx status: answer with it instead of calling it an internal error
+  const clientStatus = (err as { status?: number; statusCode?: number } | null)?.status ?? (err as { statusCode?: number } | null)?.statusCode;
+  if (typeof clientStatus === 'number' && clientStatus >= 400 && clientStatus < 500) {
+    res.status(clientStatus).json({ error: { code: 'BAD_REQUEST', message: 'the request could not be understood' }, traceId });
+    return;
+  }
+  // a value the database refuses to store or compare (SQLSTATE class 22: a NUL byte, a malformed uuid or number, an out-of-range
+  // integer) came from the request: it is a client error, not an internal one
+  const sqlState = (err as { code?: unknown } | null)?.code;
+  if (typeof sqlState === 'string' && /^22[0-9A-Z]{3}$/.test(sqlState)) {
+    res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'a value in the request is not acceptable' }, traceId });
+    return;
+  }
   log().error({ err: (err as Error)?.stack ?? String(err), path: req.path }, 'unhandled request error');
   res.status(500).json({ error: { code: 'INTERNAL', message: 'internal error' }, traceId });
 }

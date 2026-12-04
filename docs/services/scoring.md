@@ -17,12 +17,11 @@ Prefix `/api/v1/exams/:examId/scoring` · [routes.ts](../../services/scoring/rou
 
 | Route | Caller | Behaviour | Idempotency / errors |
 |---|---|---|---|
-| `GET /summary`, `/runs` | results_officer, key_expert | Sheets, scores per version, run progress | — |
+| `GET /summary`, `/runs`, `/normalisation/runs`, `/normalisation/runs/:id` | results_officer (key_expert: first two) | Counts, run progress; norm state, input digest, per-shift n/mean/sd | 404 `NO_SUCH_RUN` (by id) |
 | `POST /rescore` | results_officer | Re-enqueue pending chunks of a RUNNING run; repair a finished one | Repeat-safe; 404 `NO_SUCH_RUN` |
 | `GET /marks/me`, `/marks/:rollNo` | candidate (own); results_officer, helpdesk | Raw history, normalised marks, trace, `explain`; candidates see FINAL marks only after `result.published` | 404 unknown roll |
 | `GET`, `POST /normalisation/specs` | results_officer | Versioned spec, reason required | 400 `INVALID_SPEC` |
 | `POST /normalisation/runs` | results_officer | `{keyVersion, specVersion, final}` → 202 `{normRunId}`. `final` needs: key final and latest (own record, keys service), every eligible sheet scored (unscorable = pending), scanning coverage complete; unreachable peer = incomplete | Same inputs in flight: same run. 409 `NO_KEY_PUBLISHED`, `NORMALISATION_REFUSED`, `FINAL_NORMALISATION_REFUSED` + `reasons[]`; 404 `NO_SUCH_VERSION`, `NO_SUCH_SPEC` |
-| `GET /normalisation/runs`, `/runs/:id` | results_officer | State, input digest, per-shift n/mean/sd | 404 `NO_SUCH_RUN` |
 | `GET /internal/exams/:examId/{coverage,invariants}` | service token | Gate data; SCORE-1..7 | — |
 
 ## 3. Events and jobs
@@ -47,8 +46,7 @@ Retry: 1/5/20/60/300 s tiers, 8 attempts, then `<queue>.dlq`; malformed payloads
 |---|---|
 | One score per (sheet, key version); replaced only by a newer sheet revision; never deleted | PK; `scores_guard` |
 | Keys, specs, sheet revisions, norm marks immutable; scores/marks reference a real sheet revision (image key + sha) and key version | Append-only triggers; composite FKs |
-| One run per key version; SCORED/DONE ⇒ all chunks done; forward only | UNIQUE; CHECK; `rescore_runs_guard`, `rescore_chunks_guard` |
-| One in-flight normalisation per (key, spec, final); inputs frozen | Partial UNIQUE; `norm_runs_guard` |
+| One run per key version, one in-flight normalisation per (key, spec, final); SCORED/DONE ⇒ all chunks done; forward only; norm inputs frozen | UNIQUE, partial UNIQUE, CHECK; `rescore_runs_guard`, `rescore_chunks_guard`, `norm_runs_guard` |
 | Void permanent; `scorable` = eligible ∧ ¬void ∧ read | `sheets_guard`; generated column |
 | Sheet is in a run's plan or scores itself | Advisory lock `scoring-keys:<exam>`: keys exclusive, sheets shared |
 
@@ -57,24 +55,22 @@ Retry: 1/5/20/60/300 s tiers, 8 attempts, then `<queue>.dlq`; malformed payloads
 | Situation | Behaviour |
 |---|---|
 | Crash between state and event | Impossible: completion, `rescore.completed`, next job commit together |
-| Worker killed mid-chunk | Rollback; chunk PENDING, no partial scores; redelivery finishes (real `kill -9` tested) |
+| Worker killed mid-chunk or mid-normalisation | Chunk: rollback, PENDING again, redelivery finishes (real `kill -9` tested). Normalisation: phase 1 rolls back; phase 2 resumes at the cursor, each sheet once |
 | Chunk twice, parallel or lost | Conditional-UPDATE claim, loser finds DONE; lost messages re-sent by watchdog or `POST /rescore` |
-| Killed in normalisation | Phase 1 rolls back; phase 2 resumes at cursor, each sheet once |
-| Peers down; conditions broken after request | FINAL refused with reasons, or run FAILS with alert, no marks; provisional continues |
-| Unscorable sheet | Stored (`response_error`), alert; blocks FINAL until re-read |
-| Back-pressure | Prefetch 20/1/1; chunks ≤1,000; batches ≤500 |
+| Peers down; conditions broken after request; unscorable sheet | FINAL refused with reasons, or run FAILS with alert, no marks; provisional continues. Unscorable (wrong length): stored with `response_error`, alert, blocks FINAL until re-read |
+| Back-pressure | Prefetch 20 (sheets), 1 (chunks), 1 (normalisation); chunks ≤1,000 sheets; batches ≤500 |
 
 ## 6. Invariant checks
 
-Invariants 4–7, 10; scenarios 8, 10, 11, 14, 15. Tests: `scoring-*` in [integration](../../tests/integration), [property](../../tests/property/scoring-sequences.test.ts), unit [normalisation-exact](../../tests/unit/normalisation-exact.test.ts), [scoring-explain](../../tests/unit/scoring-explain.test.ts).
+Invariants 4–7, 10; scenarios 8, 10, 11, 14, 15.
 
 | ID | Inv. | Check | Proof |
 |---|---|---|---|
-| SCORE-1 | 4 | No double score | property; `scoring-final` › "database refuses to score a sheet twice"; `scoring-crash` › "worker dies in a chunk", real `kill -9` |
-| SCORE-2, 4 | 5 | Marks name image, key, spec, run; sampled marks and stats recompute | `scoring-flow` vs oracle; `scoring-http`; `normalisation-exact` |
+| SCORE-1 | 4 | No double score | [property](../../tests/property/scoring-sequences.test.ts); [`scoring-final`](../../tests/integration/scoring-final.test.ts) › "database refuses to score a sheet twice"; [`scoring-crash`](../../tests/integration/scoring-crash.test.ts) › "worker dies in a chunk", real `kill -9` |
+| SCORE-2, 4 | 5 | Marks name image, key, spec, run; sampled marks and stats recompute | [`scoring-flow`](../../tests/integration/scoring-flow.test.ts) vs oracle; [`scoring-http`](../../tests/integration/scoring-http.test.ts); [`normalisation-exact`](../../tests/unit/normalisation-exact.test.ts) |
 | SCORE-3, 6 | 4, 6 | Finished run ⇒ all eligible sheets scored; chunks tile the id space | property; `scoring-crash` |
 | SCORE-5, 7 | 5–7 | `marks.published` ⊆ `norm_marks`, once; FINAL ⇒ final key | `scoring-crash` › "between marks.published batches"; `scoring-final` › refusals |
-| — | 6, 7, 10 | FINAL gate; correction = new spec + run; own marks only | `scoring-final` › "conditions broke", "scenario 14", "candidate never sees…"; `scoring-explain`; `scoring-http` |
+| — | 6, 7, 10 | FINAL gate; correction = new spec + run; own marks only | `scoring-final` › "conditions broke", "scenario 14", "candidate never sees…"; [`scoring-explain`](../../tests/unit/scoring-explain.test.ts); `scoring-http` |
 
 Asserted green after flow, crash, final and property runs; none has a negative test.
 
@@ -84,7 +80,7 @@ Asserted green after flow, crash, final and property runs; none has a negative t
 
 ## 7. Measured numbers
 
-`scoring-throughput`, `BENCH_SHEETS=100000`: real handlers and jobs, one process, local Postgres, no broker/HTTP; 3 shifts × 150 questions, chunks of 1,000.
+[`scoring-throughput`](../../tests/integration/scoring-throughput.test.ts), `BENCH_SHEETS=100000`: real handlers and jobs, one process, local Postgres, no broker or HTTP.
 
 | 100,000 sheets | Earlier, load ≈13 | Today, load 17–35 |
 |---|---|---|
@@ -107,6 +103,6 @@ Env: `PORT` (8108), `ROLE` (`all`), `DATABASE_URL`, `PG_POOL_MAX` (12), `RESCORE
 - Phase 1 is one long transaction, tested to 100k; next: per-shift partial sums in parallel chunks. `coverage` digest is a full scan; next: maintain incrementally.
 - A late `exam.created` with a non-default marking scheme does not re-score sheets already scored with the default.
 - Last write wins on event time: a backwards exam clock loses a newer event.
-- A shift missing from the key stays pending; the watchdog runs on real time for every exam.
+- A shift missing from the key stays pending; the watchdog uses real time and sweeps every exam.
 - Bulk loads need `ANALYZE` (stale statistics once made re-scoring quadratic).
 - No negative SCORE-n tests, automated mutation runs or multi-worker benchmark.

@@ -88,6 +88,20 @@
   --b-bg: var(--sun-100);
   --b-bd: var(--sun-100);
 }
+[data-contrast='high'] .btn:not(.cta, .light, .danger, .good) {
+  --b-fg: var(--ink);
+  --b-bd: var(--line);
+}
+[data-contrast='high'] .btn:is(.danger, .good) {
+  --b-fg: #000;
+}
+[data-contrast='high'] .btn:is(.danger, .good):hover {
+  --b-bg: var(--sun-500);
+  --b-bd: var(--sun-500);
+}
+[data-contrast='high'] .btn.light:hover {
+  --b-fg: var(--ink);
+}
 .btn.sm {
   min-height: 32px;
   padding: 4px 12px;
@@ -591,6 +605,30 @@ fieldset > legend {
   padding: 1px 6px;
   border-radius: 99px;
   margin-left: 6px;
+}
+[data-contrast='high'] .tabs :is(button, a):is(:hover, :focus-visible, [aria-selected='true'], .active) {
+  color: var(--sun-500);
+}
+
+@media (max-width: 540px) {
+  .btn {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+  .tabs {
+    flex-wrap: wrap;
+    min-width: 0;
+    overflow: visible;
+  }
+  .tabs button,
+  .tabs a {
+    max-width: 100%;
+    padding-inline: 10px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 /* ------------------------------------------------------------ stepper */
@@ -1202,7 +1240,8 @@ fieldset > legend {
 .divider-title h2 {
   margin: 0;
   font-size: 1.3rem;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .divider-title::after {
   content: '';
@@ -1218,6 +1257,7 @@ fieldset > legend {
 .divider-title::before {
   content: '';
   width: 6px;
+  flex: none;
   height: 26px;
   background: var(--sun-500);
   border-radius: 2px;

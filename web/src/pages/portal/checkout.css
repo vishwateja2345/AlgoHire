@@ -1,0 +1,272 @@
+/* /checkout/:orderId: the bank's page. A different look on purpose (system font, slate and teal, square corners), so nobody takes it for the Board's portal. */
+.bank {
+  --bk-ink: #1b2430;
+  --bk-ink-2: #4a5666;
+  --bk-line: #cfd6de;
+  --bk-bg: #edf0f3;
+  --bk-teal: #0e6470;
+  --bk-teal-d: #0a4b54;
+  min-height: 100vh;
+  background: var(--bk-bg);
+  color: var(--bk-ink);
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif;
+  display: flex;
+  flex-direction: column;
+}
+.bank-sim {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  padding: 9px 16px;
+  background: #fff3c4;
+  color: #5b4400;
+  border-bottom: 1px solid #e3cf86;
+  font-size: 0.9rem;
+  text-align: center;
+}
+.bank-top {
+  background: #1f2a37;
+  color: #fff;
+}
+.bank-top .in {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 12px 20px;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.bank-top .logo {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  background: var(--bk-teal);
+  color: #fff;
+}
+.bank-top b {
+  display: block;
+  line-height: 1.2;
+}
+.bank-top small {
+  color: #aeb9c6;
+}
+.bank-top .lock {
+  margin-left: auto;
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.84rem;
+  color: #c9d2dc;
+}
+.bank-main {
+  flex: 1;
+  width: 100%;
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 24px 20px 40px;
+}
+.bank-wait {
+  text-align: center;
+  color: var(--bk-ink-2);
+  padding: 40px 0;
+}
+.bank-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.3fr);
+  gap: 20px;
+  align-items: start;
+}
+.bank-card {
+  background: #fff;
+  border: 1px solid var(--bk-line);
+  padding: 20px 22px 22px;
+}
+.bank-card h1,
+.bank-card h2 {
+  margin: 0 0 14px;
+  font-size: 0.8rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--bk-ink-2);
+  font-family: inherit;
+}
+.bank .sum dl {
+  margin: 0;
+}
+.bank .sum dl > div {
+  padding: 9px 0;
+  border-bottom: 1px solid #e6ebf0;
+}
+.bank .sum dt {
+  font-size: 0.78rem;
+  color: var(--bk-ink-2);
+}
+.bank .sum dd {
+  margin: 1px 0 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.bank .mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 0.86rem;
+}
+.bank .amt {
+  margin-top: 14px;
+  padding: 14px 16px;
+  background: #f4f7f9;
+  border: 1px solid var(--bk-line);
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+.bank .amt span {
+  color: var(--bk-ink-2);
+  font-size: 0.9rem;
+}
+.bank .amt b {
+  font-size: 1.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.bank-tabs {
+  display: flex;
+  border-bottom: 2px solid var(--bk-line);
+  margin-bottom: 16px;
+}
+.bank-tabs button {
+  font: inherit;
+  font-weight: 600;
+  padding: 10px 18px;
+  background: none;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -2px;
+  color: var(--bk-ink-2);
+  cursor: pointer;
+}
+.bank-tabs button[aria-selected='true'] {
+  color: var(--bk-teal);
+  border-bottom-color: var(--bk-teal);
+}
+.bank-tabs button:focus-visible,
+.bank-btn:focus-visible {
+  outline: 3px solid #f2a21a;
+  outline-offset: 2px;
+}
+.bank-panel .fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 16px;
+}
+.bank-panel label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--bk-ink-2);
+}
+.bank-panel label:first-child {
+  grid-column: 1 / -1;
+}
+.bank-panel input,
+.bank-panel select {
+  font: inherit;
+  padding: 9px 10px;
+  border: 1px solid var(--bk-line);
+  background: #f4f6f8;
+  color: #6b7785;
+}
+.bank-panel .inert {
+  margin: 12px 0 0;
+  font-size: 0.84rem;
+  color: var(--bk-ink-2);
+}
+.bank-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 18px;
+}
+.bank-btn {
+  font: inherit;
+  font-weight: 700;
+  padding: 12px 22px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  min-height: 46px;
+}
+.bank-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+.bank-btn.pri {
+  background: var(--bk-teal);
+  color: #fff;
+}
+.bank-btn.pri:hover:not(:disabled) {
+  background: var(--bk-teal-d);
+}
+.bank-btn.bad {
+  background: #fff;
+  color: #9b1c24;
+  border-color: #c9858a;
+}
+.bank-btn.bad:hover:not(:disabled) {
+  background: #fdf0f1;
+}
+.bank-btn.link {
+  background: none;
+  color: var(--bk-ink-2);
+  text-decoration: underline;
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.bank-note {
+  margin: 12px 0 0;
+  font-size: 0.84rem;
+  color: var(--bk-ink-2);
+}
+.bank-state {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.bank-state svg {
+  flex: none;
+  color: var(--bk-teal);
+  margin-top: 2px;
+}
+.bank-state p {
+  margin: 4px 0 14px;
+  color: var(--bk-ink-2);
+}
+.bank-foot {
+  padding: 14px 20px 20px;
+  text-align: center;
+  font-size: 0.78rem;
+  color: var(--bk-ink-2);
+  overflow-wrap: anywhere;
+}
+.bank .alert {
+  margin-top: 12px;
+}
+@media (max-width: 760px) {
+  .bank-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bank-panel .fields {
+    grid-template-columns: 1fr;
+  }
+  .bank-actions .bank-btn.pri,
+  .bank-actions .bank-btn.bad {
+    flex: 1 1 100%;
+  }
+  .bank-top .lock {
+    display: none;
+  }
+}
