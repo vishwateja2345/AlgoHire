@@ -12,7 +12,7 @@ import type { Pool, Queryable } from '../db';
 import { runtime } from '../runtime';
 import type { Redis } from '../redis';
 import type { Broker, PublishMsg } from './broker';
-import { DualPublishCache } from './eventconfig';
+import { DOWNCAST_HEADER, DualPublishCache } from './eventconfig';
 
 export interface EmitArgs<T extends EventType> {
   type: T;
@@ -201,7 +201,7 @@ export class OutboxRelay {
             exchange: EVENTS_EXCHANGE,
             routingKey: registry.routingKey(r.body.type, v),
             body: { ...r.body, version: v, payload },
-            options: { messageId: r.id, headers },
+            options: { messageId: r.id, headers: { ...headers, [DOWNCAST_HEADER]: r.body.version } },
           });
         }
       }

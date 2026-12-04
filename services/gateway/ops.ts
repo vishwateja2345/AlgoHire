@@ -21,6 +21,7 @@ import {
   unauthorized,
 } from '@ph/kernel';
 import type { RouteDef, ServiceContext } from '@ph/kernel';
+import { sharedReading } from './shared-reading';
 
 const OPS_ROLES = ['admin', 'controller', 'finance', 'scanning_ops', 'results_officer', 'key_expert', 'helpdesk'] as const;
 
@@ -47,14 +48,43 @@ function chaosUrl(target: string): string | null {
   return w ? `http://${hostOf(target)}:${w.port}` : null;
 }
 
-async function probe(name: string, base: string, token: string): Promise<{ name: string; ok: boolean; ms: number; role?: string; instance?: string; status?: string; error?: string }> {
+/** Process liveness and dependency readiness answer different operational questions. */
+async function probe(base: string, token: string) {
   const t0 = Date.now();
+  // Health probes must observe paused and recovering processes independently of the application client's circuit breaker.
+  const options = { headers: { accept: 'application/json', [HEADERS.serviceToken]: token }, signal: AbortSignal.timeout(2000) };
   try {
-    const r = await callJson<{ status?: string; role?: string; instance?: string }>(base, '/healthz', { timeoutMs: 2000, serviceToken: token, ok: [503] });
-    return { name, ok: r.status === 200, ms: Date.now() - t0, role: r.body?.role, instance: r.body?.instance, status: r.body?.status };
+    const [health, ready] = await Promise.all([
+      fetch(`${base}/healthz`, options).then(async (r) => ({ status: r.status, body: await r.json() as { status?: string; role?: string; instance?: string } })),
+      fetch(`${base}/readyz`, options).then(async (r) => {
+        const data = await r.json() as { status?: string };
+        return r.ok && data.status === 'ready';
+      }).catch(() => false),
+    ]);
+    return { ok: health.status === 200 && health.body.status === 'ok', ms: Date.now() - t0, role: health.body.role, instance: health.body.instance, status: health.body.status, readiness: ready ? 'ready' : 'not-ready' };
   } catch (e) {
-    return { name, ok: false, ms: Date.now() - t0, error: errMsg(e) };
+    return { ok: false, ms: Date.now() - t0, error: errMsg(e), readiness: 'unknown' };
   }
+}
+
+/** Local all-role processes also serve their workers. Keep the API aliases, but identify the real process and probe it once. */
+async function probeServices(token: string) {
+  const owners = SERVICES.filter((s) => s !== 'gateway');
+  const targets = [
+    ...owners.map((name) => ({ name, base: serviceUrl(name), kind: 'service' as const })),
+    ...Object.entries(WORKERS).map(([name, w]) => {
+      const base = chaosUrl(name)!;
+      return { name, base, kind: 'worker' as const, hostedBy: base === serviceUrl(w.service) ? w.service : undefined };
+    }),
+    ...SIMULATORS.map((name) => ({ name, base: serviceUrl(name), kind: 'simulator' as const })),
+  ];
+  const readings = new Map<string, ReturnType<typeof probe>>();
+  const services = await Promise.all(targets.map(async ({ base, ...target }) => {
+    const reading = readings.get(base) ?? probe(base, token);
+    readings.set(base, reading);
+    return { ...target, ...(await reading) };
+  }));
+  return { services };
 }
 
 interface MgmtQueue {
@@ -66,18 +96,112 @@ interface MgmtQueue {
   message_stats?: { publish_details?: { rate?: number }; deliver_get_details?: { rate?: number }; ack_details?: { rate?: number } };
 }
 
-async function rabbitQueues(ctx: ServiceContext): Promise<MgmtQueue[]> {
+async function rabbitGet<T>(ctx: ServiceContext, path: string): Promise<T> {
   const u = new URL(ctx.cfg.amqpUrl);
   const base = process.env.RABBITMQ_MGMT_URL ?? `http://${u.hostname}:15672`;
   const auth = Buffer.from(`${decodeURIComponent(u.username)}:${decodeURIComponent(u.password)}`).toString('base64');
-  const res = await fetch(`${base}/api/queues/%2F`, { headers: { authorization: `Basic ${auth}` }, signal: AbortSignal.timeout(5000) });
+  let res: Awaited<ReturnType<typeof fetch>>;
+  try {
+    res = await fetch(`${base}${path}`, { headers: { authorization: `Basic ${auth}` }, signal: AbortSignal.timeout(15_000) });
+  } catch (e) {
+    // a slow or unreachable management API is a dependency problem the operator can retry, not an internal error of the gateway
+    throw new AppError(503, 'BROKER_MGMT_UNAVAILABLE', `the RabbitMQ management API did not answer (${(e as Error).name === 'TimeoutError' ? 'timed out' : 'unreachable'})`);
+  }
   if (!res.ok) throw new AppError(502, 'BROKER_MGMT_UNAVAILABLE', `RabbitMQ management API answered ${res.status}`);
-  return (await res.json()) as MgmtQueue[];
+  return (await res.json()) as T;
+}
+
+function rabbitQueues(ctx: ServiceContext): Promise<MgmtQueue[]> {
+  const encodedHost = new URL(ctx.cfg.amqpUrl).pathname.slice(1);
+  const vhost = encodedHost ? decodeURIComponent(encodedHost) : '/';
+  return rabbitGet<MgmtQueue[]>(ctx, `/api/queues/${encodeURIComponent(vhost)}`);
+}
+
+interface MgmtSamples {
+  samples?: Array<{ sample: number; timestamp: number }>;
+}
+interface MgmtOverview {
+  queue_totals?: { messages_details?: MgmtSamples; messages_ready_details?: MgmtSamples; messages_unacknowledged_details?: MgmtSamples };
+  message_stats?: { publish_details?: MgmtSamples; ack_details?: MgmtSamples };
+}
+
+/**
+ * Broker-wide history for the control room: how much work is waiting, and how many messages were sent and handled
+ * per minute. RabbitMQ keeps these samples itself (counters for rates, a gauge for depth), so the chart is filled
+ * the moment the page opens instead of starting empty.
+ *
+ * The broker refreshes its statistics about once a minute but reports them on a finer grid, so every reading appears
+ * twice. Rates are therefore taken between real updates (rows where something changed), never between two copies of
+ * the same reading, which would show a rate of zero every other point.
+ */
+export function throughputHistory(o: MgmtOverview): Array<{ t: number; waiting: number; sentPerMin: number; handledPerMin: number }> {
+  type Sample = { sample: number; timestamp: number };
+  const ascending = (d?: MgmtSamples): Sample[] => [...(d?.samples ?? [])].sort((a, b) => a.timestamp - b.timestamp);
+  const valueAt = (series: Sample[], t: number): number => {
+    let v = 0;
+    for (const s of series) {
+      if (s.timestamp > t) break;
+      v = s.sample;
+    }
+    return v;
+  };
+
+  const gauge = ascending(o.queue_totals?.messages_details);
+  const sent = ascending(o.message_stats?.publish_details);
+  const handled = ascending(o.message_stats?.ack_details);
+  let rows = gauge.map((g) => ({ t: g.timestamp, waiting: g.sample, sent: valueAt(sent, g.timestamp), handled: valueAt(handled, g.timestamp) }));
+
+  // the first sample of a window can be an all-zero pad; counters never fall back to zero, so it is not a reading
+  const [a, b] = rows;
+  if (a && b && ((a.sent === 0 && b.sent > 0) || (a.handled === 0 && b.handled > 0) || (a.waiting === 0 && b.waiting > 0))) rows = rows.slice(1);
+
+  const updates = rows.filter((r, i) => i === 0 || r.waiting !== rows[i - 1]!.waiting || r.sent !== rows[i - 1]!.sent || r.handled !== rows[i - 1]!.handled);
+  // nothing ever changed in the window: the system is idle, which is a reading too
+  if (updates.length < 2) return rows.length > 1 ? rows.map((r) => ({ t: r.t, waiting: r.waiting, sentPerMin: 0, handledPerMin: 0 })) : [];
+
+  const perMin = (now: number, before: number, ms: number): number => Math.max(0, Math.round(((now - before) * 60_000) / Math.max(1, ms)));
+  const out = updates.slice(1).map((u, i) => {
+    const prev = updates[i]!;
+    return { t: u.t, waiting: u.waiting, sentPerMin: perMin(u.sent, prev.sent, u.t - prev.t), handledPerMin: perMin(u.handled, prev.handled, u.t - prev.t) };
+  });
+
+  // nothing changed for longer than one refresh: the system went quiet, so say so instead of ending the line early
+  const last = rows[rows.length - 1]!;
+  if (last.t - updates[updates.length - 1]!.t >= 90_000) out.push({ t: last.t, waiting: last.waiting, sentPerMin: 0, handledPerMin: 0 });
+  return out;
+}
+
+async function readExamOverview(ctx: ServiceContext, examId: string) {
+  const token = ctx.cfg.serviceToken;
+  const e = encodeURIComponent(examId);
+  const get = async (service: ServiceName, p: string) => {
+    try {
+      return (await callJson(serviceUrl(service), p, { serviceToken: token, timeoutMs: 6000, ok: [404, 403, 409, 425] })).body;
+    } catch (err) {
+      return { error: errMsg(err) };
+    }
+  };
+  const [clock, applications, allocation, cards, scanning, scoring, results, notifications, payments, lookup] = await Promise.all([
+    getExamClock(ctx.redis, examId),
+    get('applications', `/api/v1/exams/${e}/applications/summary`),
+    get('allocation', `/api/v1/exams/${e}/allocation/summary`),
+    get('admitcards', `/api/v1/exams/${e}/cards/summary`),
+    get('scanning', `/api/v1/exams/${e}/scanning/summary`),
+    get('scoring', `/api/v1/exams/${e}/scoring/summary`),
+    get('results', `/api/v1/exams/${e}/results/status`),
+    get('notifications', `/api/v1/exams/${e}/notifications/summary`),
+    get('payments', `/api/v1/exams/${e}/payments/summary`),
+    get('lookup', `/api/v1/exams/${e}/readmodel/status`),
+  ]);
+  return { examId, clock, applications, allocation, cards, scanning, scoring, results, notifications, payments, lookup };
 }
 
 export function opsRoutes(ctx: ServiceContext): RouteDef[] {
   const token = ctx.cfg.serviceToken;
   const knownQueues = Object.values(QUEUES).map((q) => q.name);
+  const health = sharedReading(() => probeServices(token), 500);
+  const brokerQueues = sharedReading(() => rabbitQueues(ctx), 500);
+  const overview = sharedReading((examId) => readExamOverview(ctx, examId));
 
   return [
     route({
@@ -99,14 +223,7 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
       summary: 'Health of every service, worker deployment and simulator',
       tags: ['Ops'],
       auth: [...OPS_ROLES],
-      handler: async () => {
-        const probes = [
-          ...SERVICES.filter((s) => s !== 'gateway').map((s) => probe(s, serviceUrl(s), token).then((p) => ({ ...p, kind: 'service' as const }))),
-          ...Object.entries(WORKERS).map(([n, w]) => probe(n, `http://${hostOf(n)}:${w.port}`, token).then((p) => ({ ...p, kind: 'worker' as const }))),
-          ...SIMULATORS.map((s) => probe(s, serviceUrl(s), token).then((p) => ({ ...p, kind: 'simulator' as const }))),
-        ];
-        return { services: await Promise.all(probes) };
-      },
+      handler: () => health.read('platform'),
     }),
     route({
       method: 'get',
@@ -142,8 +259,10 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
         reset: z.boolean().optional(),
       }),
       handler: async (c) => {
+        if (!ctx.cfg.demoMode) throw notFound('Examination clock adjustments are disabled in this environment.', 'DEMO_DISABLED');
         const b = c.body as { examId: string; setTo?: string; advanceSeconds?: number; advanceMs?: number; reset?: boolean };
         const out = await setExamClock(ctx.redis, b.examId, { setTo: b.setTo, advanceMs: b.advanceMs ?? (b.advanceSeconds !== undefined ? b.advanceSeconds * 1000 : undefined), reset: b.reset });
+        overview.invalidate(b.examId);
         await sleep(400); // processes poll every 250 ms and are also pushed a notification
         return out;
       },
@@ -155,7 +274,7 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
       tags: ['Ops'],
       auth: [...OPS_ROLES],
       handler: async () => {
-        const all = await rabbitQueues(ctx);
+        const all = await brokerQueues.read('platform');
         const queues = all
           .filter((q) => /^(q|jobs)\./.test(q.name))
           .map((q) => ({
@@ -168,7 +287,23 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
             deliverRate: q.message_stats?.deliver_get_details?.rate ?? 0,
           }))
           .sort((a, b) => a.name.localeCompare(b.name));
-        return { queues, totals: { backlog: queues.filter((q) => q.kind === 'main').reduce((s, q) => s + q.ready + q.unacked, 0), retrying: queues.filter((q) => q.kind === 'retry').reduce((s, q) => s + q.ready, 0), deadLettered: queues.filter((q) => q.kind === 'dead-letter').reduce((s, q) => s + q.ready, 0) } };
+        const count = (kind: string) => queues.reduce((sum, q) => sum + (q.kind === kind ? q.ready + q.unacked : 0), 0);
+        return { queues, totals: { backlog: count('main'), retrying: count('retry'), deadLettered: count('dead-letter') } };
+      },
+    }),
+    route({
+      method: 'get',
+      path: '/api/v1/ops/throughput',
+      summary: 'Recent history of the message backlog and of messages sent and handled per minute',
+      description: 'Samples come from the broker, so a freshly opened control room already has its charts filled in.',
+      tags: ['Ops'],
+      auth: [...OPS_ROLES],
+      query: z.object({ minutes: z.coerce.number().int().min(5).max(60).default(15) }),
+      handler: async (c) => {
+        const minutes = (c.query as { minutes: number }).minutes;
+        const stepSeconds = minutes <= 15 ? 30 : 60;
+        const overview = await rabbitGet<MgmtOverview>(ctx, `/api/overview?lengths_age=${minutes * 60}&lengths_incr=${stepSeconds}&msg_rates_age=${minutes * 60}&msg_rates_incr=${stepSeconds}`);
+        return { stepSeconds, samples: throughputHistory(overview) };
       },
     }),
     route({
@@ -196,7 +331,9 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
       handler: async (c) => {
         const { queue } = c.params as { queue: string };
         if (!knownQueues.includes(queue)) throw notFound('unknown queue');
-        return { queue, redriven: await ctx.broker.redrive(`${queue}.dlq`, queue, (c.body as { max: number }).max) };
+        const redriven = await ctx.broker.redrive(`${queue}.dlq`, queue, (c.body as { max: number }).max);
+        brokerQueues.invalidate('platform');
+        return { queue, redriven };
       },
     }),
     route({
@@ -215,6 +352,9 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
             try {
               const r = await callJson<{ service: string; checks: Array<{ id: string; name: string; ok: boolean; detail?: unknown }> }>(serviceUrl(s), `/internal/exams/${encodeURIComponent(examId)}/invariants`, { serviceToken: token, timeoutMs: 20_000, ok: [404] });
               if (r.status === 404) return { service: s, status: 'no-endpoint' as const, checks: [] };
+              if (!Array.isArray(r.body?.checks) || r.body.checks.some((check) => !check || typeof check.id !== 'string' || typeof check.ok !== 'boolean')) {
+                return { service: s, status: 'unreachable' as const, error: 'Invalid check response', checks: [] };
+              }
               return { service: s, status: 'ok' as const, checks: r.body.checks };
             } catch (e) {
               return { service: s, status: 'unreachable' as const, error: errMsg(e), checks: [] };
@@ -224,7 +364,7 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
         const failed = results.flatMap((r) => r.checks.filter((k) => !k.ok).map((k) => ({ service: r.service, ...k })));
         return {
           examId,
-          ok: failed.length === 0 && results.every((r) => r.status !== 'unreachable'),
+          ok: failed.length === 0 && results.every((r) => r.status === 'ok' && r.checks.length > 0),
           checked: results.reduce((n, r) => n + r.checks.length, 0),
           failed,
           unreachable: results.filter((r) => r.status === 'unreachable').map((r) => r.service),
@@ -243,10 +383,12 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
       params: z.object({ target: z.string(), action: z.enum(['state', 'crash-after', 'crash-now', 'pause', 'resume', 'disarm']) }),
       body: z.record(z.string(), z.unknown()).default({}),
       handler: async (c) => {
+        if (!ctx.cfg.chaosEnabled) throw notFound('Fault injection is disabled in this environment.', 'CHAOS_DISABLED');
         const { target, action } = c.params as { target: string; action: string };
         const base = chaosUrl(target);
         if (!base) throw notFound(`unknown target ${target}`);
         const r = await callJson(base, `/_chaos/${action}`, { method: action === 'state' ? 'GET' : 'POST', body: action === 'state' ? undefined : c.body, serviceToken: token, timeoutMs: 8000 });
+        if (action !== 'state') health.invalidate('platform');
         return r.body;
       },
     }),
@@ -347,30 +489,7 @@ export function opsRoutes(ctx: ServiceContext): RouteDef[] {
       tags: ['Ops'],
       auth: [...OPS_ROLES],
       query: z.object({ examId: z.string() }),
-      handler: async (c) => {
-        const { examId } = c.query as { examId: string };
-        const e = encodeURIComponent(examId);
-        const get = async (service: ServiceName, p: string) => {
-          try {
-            return (await callJson(serviceUrl(service), p, { serviceToken: token, timeoutMs: 6000, ok: [404, 403, 409, 425] })).body;
-          } catch (err) {
-            return { error: errMsg(err) };
-          }
-        };
-        const [clock, applications, allocation, cards, scanning, scoring, results, notifications, payments, lookup] = await Promise.all([
-          getExamClock(ctx.redis, examId),
-          get('applications', `/api/v1/exams/${e}/applications/summary`),
-          get('allocation', `/api/v1/exams/${e}/allocation/summary`),
-          get('admitcards', `/api/v1/exams/${e}/cards/summary`),
-          get('scanning', `/api/v1/exams/${e}/scanning/summary`),
-          get('scoring', `/api/v1/exams/${e}/scoring/summary`),
-          get('results', `/api/v1/exams/${e}/results/status`),
-          get('notifications', `/api/v1/exams/${e}/notifications/summary`),
-          get('payments', `/api/v1/exams/${e}/payments/summary`),
-          get('lookup', `/api/v1/exams/${e}/readmodel/status`),
-        ]);
-        return { examId, clock, applications, allocation, cards, scanning, scoring, results, notifications, payments, lookup };
-      },
+      handler: (c) => overview.read((c.query as { examId: string }).examId),
     }),
   ];
 }
@@ -400,6 +519,10 @@ export function mountSimProxy(app: Express, ctx: ServiceContext): void {
     }
     if (p.role !== 'admin') {
       res.status(403).json({ error: { code: 'FORBIDDEN', message: 'admin only' } });
+      return;
+    }
+    if (!ctx.cfg.demoMode) {
+      res.status(404).json({ error: { code: 'DEMO_DISABLED', message: 'Simulator controls are disabled in this environment.' } });
       return;
     }
     const m = /^\/([^/?]+)(\/[^?]*)?(\?.*)?$/.exec(req.url);

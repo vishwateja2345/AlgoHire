@@ -2,7 +2,7 @@ import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { z } from 'zod';
-import { created, createHttpApp, createTestDb, chaos, loadConfig, route, signToken } from '@ph/kernel';
+import { Reply, created, createHttpApp, createTestDb, chaos, loadConfig, route, signToken } from '@ph/kernel';
 import type { TestDb } from '@ph/kernel';
 
 /** Exercises the HTTP layer every service is built on: auth, validation, idempotency, trace ids, pause. */
@@ -18,6 +18,11 @@ describe('kernel http layer', () => {
     db = await createTestDb('ledger');
     const routes = [
       route({ method: 'get', path: '/t/public', summary: 'p', auth: 'public', handler: () => ({ ok: true }) }),
+      route({ method: 'get', path: '/t/cacheable', summary: 'c', auth: 'public', handler: () => new Reply(200, { ok: true }, { 'cache-control': 'public, max-age=5' }) }),
+      route({ method: 'get', path: '/t/db-timeout', summary: 'pool timeout', auth: 'public', handler: () => { throw new Error('Connection terminated due to connection timeout'); } }),
+      route({ method: 'get', path: '/t/db-refused', summary: 'postgres not listening', auth: 'public', handler: () => { throw Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), { code: 'ECONNREFUSED', syscall: 'connect' }); } }),
+      route({ method: 'get', path: '/t/db-starting', summary: 'postgres starting', auth: 'public', handler: () => { throw Object.assign(new Error('the database system is starting up'), { code: '57P03' }); } }),
+      route({ method: 'get', path: '/t/db-real-bug', summary: 'bug', auth: 'public', handler: () => { throw new TypeError("Cannot read properties of undefined (reading 'x')"); } }),
       route({ method: 'get', path: '/t/finance', summary: 'f', auth: ['finance'], handler: (c) => ({ who: c.principal?.role }) }),
       route({ method: 'get', path: '/t/internal', summary: 'i', auth: 'service', handler: () => ({ internal: true }) }),
       route({
@@ -95,14 +100,41 @@ describe('kernel http layer', () => {
     expect(statuses.every((s) => s === 201 || s === 409)).toBe(true); // others either replay or are told to retry
   });
 
-  it('a paused process answers 503 to everything (it behaves like a stopped service)', async () => {
+  it('every response is nosniff; whatever was asked with a bearer token is private and not stored unless the route chooses its own policy', async () => {
+    const anonymous = await call('/t/public');
+    expect(anonymous.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(anonymous.headers.get('cache-control')).toBeNull();
+    const auth = { authorization: `Bearer ${token('finance')}` };
+    expect((await call('/t/finance', { headers: auth })).headers.get('cache-control')).toBe('private, no-store');
+    expect((await call('/t/finance', { headers: { authorization: 'Bearer garbage' } })).headers.get('cache-control')).toBe('private, no-store'); // a 401 is not cacheable either
+    const own = await call('/t/cacheable', { headers: auth });
+    expect(own.headers.get('cache-control')).toBe('public, max-age=5');
+    expect(own.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+
+  it('a paused process answers 503 to everything (it behaves like a stopped service) in the standard envelope, with a trace id and a retry hint', async () => {
     chaos.paused = true;
     try {
-      expect((await call('/t/public')).status).toBe(503);
+      const res = await call('/t/public', { headers: { 'x-trace-id': 'trace-paused' } });
+      expect(res.status).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('2');
+      expect(await res.json()).toMatchObject({ error: { code: 'SERVICE_PAUSED', retryable: true }, traceId: 'trace-paused' });
       expect((await call('/healthz')).status).toBe(503);
     } finally {
       chaos.paused = false;
     }
     expect((await call('/t/public')).status).toBe(200);
+  });
+
+  it('a database that is overloaded or gone is 503 BUSY with Retry-After, never a 500, and says nothing about the connection', async () => {
+    for (const path of ['/t/db-timeout', '/t/db-refused', '/t/db-starting']) {
+      const res = await call(path, { headers: { 'x-trace-id': 'trace-db' } });
+      expect(res.status, path).toBe(503);
+      expect(res.headers.get('retry-after')).toBe('2');
+      const text = await res.text();
+      expect(JSON.parse(text)).toMatchObject({ error: { code: 'BUSY', retryable: true }, traceId: 'trace-db' });
+      expect(text).not.toMatch(/postgres|127\.0\.0\.1|5432|timeout|ECONN/i);
+    }
+    expect((await call('/t/db-real-bug')).status).toBe(500); // a genuine bug in a handler is still an internal error
   });
 });

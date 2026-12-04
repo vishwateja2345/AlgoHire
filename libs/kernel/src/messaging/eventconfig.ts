@@ -9,6 +9,15 @@ import type { Redis } from '../redis';
  */
 const CONFIG = 'ph:event-config';
 
+/**
+ * AMQP header the relay puts on every dual-published copy: the version of the ORIGINAL event it was downcast from.
+ * A copy has the same message id as the original, so a consumer that binds both versions would otherwise let whichever of the two reached
+ * its inbox first decide, and the copy is lossy (it is converted down and then back up: fields the old shape does not have are filled
+ * with defaults). Consumers that also bind the original version therefore ignore the copy; consumers pinned to the old version (and the
+ * ledger, which keeps every version) still take it.
+ */
+export const DOWNCAST_HEADER = 'x-downcast-from';
+
 export async function setDualPublish(redis: Redis, type: string, versions: number[]): Promise<void> {
   if (versions.length === 0) await redis.hdel(CONFIG, `dual:${type}`);
   else await redis.hset(CONFIG, `dual:${type}`, JSON.stringify(versions));
@@ -46,22 +55,26 @@ export interface ConsumerPresence {
 }
 
 const presenceKey = (queue: string, instance: string) => `ph:consumers:${queue}:${instance}`;
+/** Sorted set of live presence keys scored by expiry time: listing never has to scan the whole keyspace. */
+const PRESENCE_INDEX = 'ph:consumer-index';
+const PRESENCE_TTL_S = 45;
 
 export async function announceConsumer(redis: Redis, p: ConsumerPresence): Promise<void> {
-  await redis.set(presenceKey(p.queue, p.instance), JSON.stringify(p), 'EX', 45);
+  const key = presenceKey(p.queue, p.instance);
+  await redis
+    .multi()
+    .set(key, JSON.stringify(p), 'EX', PRESENCE_TTL_S)
+    .zadd(PRESENCE_INDEX, Date.now() + PRESENCE_TTL_S * 1000, key)
+    .zremrangebyscore(PRESENCE_INDEX, '-inf', Date.now())
+    .exec();
 }
 
 export async function listConsumers(redis: Redis): Promise<ConsumerPresence[]> {
+  await redis.zremrangebyscore(PRESENCE_INDEX, '-inf', Date.now());
+  const keys = await redis.zrange(PRESENCE_INDEX, 0, -1);
+  if (keys.length === 0) return [];
   const out: ConsumerPresence[] = [];
-  let cursor = '0';
-  do {
-    const [next, keys] = await redis.scan(cursor, 'MATCH', 'ph:consumers:*', 'COUNT', 200);
-    cursor = next;
-    if (keys.length) {
-      const vals = await redis.mget(...keys);
-      for (const v of vals) if (v) out.push(JSON.parse(v) as ConsumerPresence);
-    }
-  } while (cursor !== '0');
+  for (const v of await redis.mget(...keys)) if (v) out.push(JSON.parse(v) as ConsumerPresence);
   return out;
 }
 

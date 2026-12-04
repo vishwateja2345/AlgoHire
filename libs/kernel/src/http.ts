@@ -141,10 +141,19 @@ export function createHttpApp(o: HttpOptions): Express {
     runWithContext({ traceId }, next);
   });
 
+  // every response: no content sniffing; a response to a request that carried a bearer token is private and not stored by browsers or
+  // proxies (a shared kiosk must not show the previous candidate's card on "back") unless the route sets its own Cache-Control
+  app.use((req, res, next) => {
+    res.setHeader('x-content-type-options', 'nosniff');
+    if (req.headers.authorization) res.setHeader('cache-control', 'private, no-store');
+    next();
+  });
+
   // a paused process behaves like a stopped one for every client
   app.use((req, res, next) => {
     if (chaos.paused && !req.path.startsWith('/_chaos') && req.path !== '/healthz') {
-      res.status(503).json({ error: { code: 'SERVICE_PAUSED', message: `${o.cfg.service} is stopped (chaos)` } });
+      res.setHeader('retry-after', '2');
+      res.status(503).json({ error: { code: 'SERVICE_PAUSED', message: `${o.cfg.service} is stopped (chaos)`, retryable: true }, traceId: res.getHeader(HEADERS.traceId) });
       return;
     }
     next();
@@ -270,8 +279,26 @@ function handleError(err: unknown, req: Request, res: Response): void {
     res.status(400).json({ error: { code: 'BAD_REQUEST', message: 'a value in the request is not acceptable' }, traceId });
     return;
   }
+  // a database that is overloaded, restarting or unreachable is a reason to come back in a moment (back-pressure), not an internal
+  // error: 503 with Retry-After, the same envelope as every other transient refusal, and nothing about the connection in the body
+  if (isDatabaseUnavailable(err)) {
+    log().warn({ err: (err as Error)?.message, path: req.path }, 'database unavailable');
+    res.setHeader('retry-after', '2');
+    res.status(503).json({ error: { code: 'BUSY', message: 'the service is busy, retry in a moment', retryable: true }, traceId });
+    return;
+  }
   log().error({ err: (err as Error)?.stack ?? String(err), path: req.path }, 'unhandled request error');
   res.status(500).json({ error: { code: 'INTERNAL', message: 'internal error' }, traceId });
+}
+
+/** pool exhausted / connect timeout, a connection cut by a restart, Postgres starting up, shutting down or out of connections, or not listening at all */
+export function isDatabaseUnavailable(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: unknown; syscall?: unknown } | null;
+  if (!e) return false;
+  const code = typeof e.code === 'string' ? e.code : '';
+  if (/^(57P0[123]|53300|08[0-9A-Z]{3})$/.test(code)) return true;
+  if ((code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'ETIMEDOUT') && e.syscall === 'connect') return true;
+  return typeof e.message === 'string' && /^(Connection terminated (due to connection timeout|unexpectedly)|timeout exceeded when trying to connect|Client has encountered a connection error and is not queryable)/.test(e.message);
 }
 
 export { conflict };

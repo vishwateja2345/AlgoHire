@@ -1,6 +1,8 @@
 import express from 'express';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import fs from 'node:fs';
+import { globalAgent as httpAgent } from 'node:http';
+import { globalAgent as httpsAgent } from 'node:https';
 import path from 'node:path';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { GATEWAY_ROUTES, HEADERS, serviceUrl } from '@ph/contracts';
@@ -33,8 +35,10 @@ export function mountEdge(app: Express, ctx: ServiceContext): void {
   const proxyFor = (service: ServiceName): RequestHandler => {
     let p = proxies.get(service);
     if (!p) {
+      const target = serviceUrl(service);
       p = createProxyMiddleware({
-        target: serviceUrl(service),
+        target,
+        agent: new URL(target).protocol === 'https:' ? httpsAgent : httpAgent,
         changeOrigin: true,
         xfwd: true,
         proxyTimeout: 60_000,
@@ -64,6 +68,10 @@ export function mountEdge(app: Express, ctx: ServiceContext): void {
 
   app.use(async (req: Request, res: Response, next) => {
     if (!req.path.startsWith('/api/v1/')) return next();
+    if (!ctx.cfg.demoMode && /^\/api\/v1\/auth\/(?:demo-accounts|mint)\/?$/i.test(req.path)) {
+      res.status(404).json({ error: { code: 'DEMO_DISABLED', message: 'Test accounts are disabled in this environment.' }, traceId: res.getHeader(HEADERS.traceId) });
+      return;
+    }
     const hit = GATEWAY_ROUTES.find((r) => r.match.test(req.originalUrl.split('?')[0]!));
     if (!hit) return next();
     try {

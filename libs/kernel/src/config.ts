@@ -73,8 +73,8 @@ export function loadConfig(service: string, defaultPort: number, opts: { databas
     qrSecret: env('QR_SECRET', 'dev-only-qr-secret'),
     webhookSecret: env('WEBHOOK_SECRET', 'dev-only-webhook-secret'),
     publicBaseUrl: env('PUBLIC_BASE_URL', 'http://localhost:8080').replace(/\/$/, ''),
-    chaosEnabled: envBool('CHAOS_ENABLED', true),
-    demoMode: envBool('DEMO_MODE', true),
+    chaosEnabled: envBool('CHAOS_ENABLED', false),
+    demoMode: envBool('DEMO_MODE', false),
     logLevel: env('LOG_LEVEL', 'info'),
   };
 }

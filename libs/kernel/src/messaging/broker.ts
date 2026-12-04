@@ -85,8 +85,7 @@ export class Broker {
           void this.connectLoop();
         });
         const pub = await conn.createConfirmChannel();
-        pub.on('error', (e: Error) => this.log.warn({ err: e.message }, 'amqp publisher channel error'));
-        pub.on('return', (m) => this.log.error({ routingKey: m.fields.routingKey }, 'unroutable message returned by broker'));
+        this.wirePublisher(pub);
         this.conn = conn;
         this.pub = pub;
         await this.declareTopology();
@@ -105,6 +104,34 @@ export class Broker {
 
   private async waitReady(timeoutMs: number): Promise<void> {
     await Promise.race([this.ready, sleep(timeoutMs).then(() => Promise.reject(new Error('broker not available')))]);
+  }
+
+  private wirePublisher(pub: ConfirmChannel): void {
+    pub.on('error', (e: Error) => this.log.warn({ err: e.message }, 'amqp publisher channel error'));
+    pub.on('return', (m) => this.log.error({ routingKey: m.fields.routingKey }, 'unroutable message returned by broker'));
+    // The broker closes a channel that broke a rule while the connection stays up; without a new one every later publish would fail for the life of the process.
+    pub.on('close', () => {
+      const conn = this.conn;
+      if (this.closing || this.pub !== pub || !conn) return;
+      this.pub = null;
+      this.log.warn('publisher channel closed by the broker; re-creating it');
+      void this.recoverPublisher(conn);
+    });
+  }
+
+  private async recoverPublisher(conn: ChannelModel): Promise<void> {
+    for (let attempt = 1; !this.closing && this.conn === conn && !this.pub; attempt++) {
+      try {
+        const pub = await conn.createConfirmChannel();
+        this.wirePublisher(pub);
+        this.pub = pub;
+        this.log.info('publisher channel re-created');
+        return;
+      } catch (e) {
+        this.log.warn({ err: (e as Error).message, attempt }, 'could not re-create the publisher channel; will retry');
+        await sleep(Math.min(250 * attempt, 5_000));
+      }
+    }
   }
 
   /** Idempotent: declares everything in the contracts so a queue exists before anyone publishes to it. */
@@ -179,17 +206,58 @@ export class Broker {
   private async attach(reg: ConsumerReg): Promise<void> {
     if (!this.conn) return;
     const ch = await this.conn.createChannel();
-    ch.on('error', (e: Error) => this.log.warn({ err: e.message, queue: reg.queue }, 'consumer channel error'));
-    await ch.prefetch(reg.prefetch);
-    const { consumerTag } = await ch.consume(
-      reg.queue,
-      (msg) => {
-        if (msg) void reg.handler(msg, ch);
-      },
-      { noAck: false },
-    );
     reg.ch = ch;
-    reg.tag = consumerTag;
+    reg.tag = undefined;
+    ch.on('error', (e: Error) => this.log.warn({ err: e.message, queue: reg.queue }, 'consumer channel error'));
+    // The broker closes a channel that broke one of its rules (a delivery acknowledged twice, a delivery left unacknowledged longer than the
+    // consumer timeout, ...) while the connection stays up. Without this the queue would silently lose its consumer for the rest of the
+    // process's life: the process stays healthy and the work waits forever. Closing on purpose (pause, resume, shutdown) clears `reg.ch` first.
+    ch.on('close', () => {
+      if (this.closing || reg.ch !== ch) return;
+      reg.ch = undefined;
+      reg.tag = undefined;
+      if (this.consumersPaused || !this.conn) return; // resume / the reconnect loop attach it again
+      this.log.warn({ queue: reg.queue }, 'consumer channel closed by the broker; re-attaching');
+      void this.reattach(reg);
+    });
+    try {
+      await ch.prefetch(reg.prefetch);
+      const { consumerTag } = await ch.consume(
+        reg.queue,
+        (msg) => {
+          if (msg) void reg.handler(msg, ch);
+        },
+        { noAck: false },
+      );
+      reg.tag = consumerTag;
+    } catch (e) {
+      if (reg.ch === ch) reg.ch = undefined;
+      await ch.close().catch(() => undefined);
+      throw e;
+    }
+  }
+
+  private reattaching = new Set<ConsumerReg>();
+
+  /** Re-attaches one consumer whose channel the broker closed, with back-off, until it is consuming again (or the broker is gone / consuming is paused). */
+  private async reattach(reg: ConsumerReg): Promise<void> {
+    if (this.reattaching.has(reg)) return;
+    this.reattaching.add(reg);
+    try {
+      for (let attempt = 1; ; attempt++) {
+        await sleep(Math.min(250 * 2 ** (attempt - 1), 5_000));
+        if (this.closing || this.consumersPaused || !this.conn || reg.ch) return;
+        try {
+          await this.attach(reg);
+          this.log.info({ queue: reg.queue }, 'consumer re-attached');
+          return;
+        } catch (e) {
+          this.log.warn({ err: (e as Error).message, queue: reg.queue, attempt }, 'could not re-attach the consumer; will retry');
+        }
+      }
+    } finally {
+      this.reattaching.delete(reg);
+    }
   }
 
   /** Stop receiving new messages (in-flight ones finish). Used by pause chaos and graceful shutdown. */
@@ -205,7 +273,9 @@ export class Broker {
     this.consumersPaused = false;
     for (const c of this.consumers) {
       if (!c.tag) {
-        await c.ch?.close().catch(() => undefined);
+        const old = c.ch;
+        c.ch = undefined; // closed on purpose: its close event must not start a second re-attach
+        await old?.close().catch(() => undefined);
         await this.attach(c);
       }
     }

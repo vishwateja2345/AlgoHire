@@ -12,7 +12,7 @@ import { messageSeconds, messagesTotal } from '../metrics';
 import { recordSpan } from '../spans';
 import type { Redis } from '../redis';
 import type { Broker } from './broker';
-import { announceConsumer } from './eventconfig';
+import { DOWNCAST_HEADER, announceConsumer } from './eventconfig';
 
 export interface HandlerContext {
   /** Transaction client when inbox=true (state change and dedupe commit together), otherwise the pool. */
@@ -108,6 +108,21 @@ export class ConsumerHost {
     return { env, wireVersion };
   }
 
+  private readonly bound = new WeakMap<QueueDef, Set<string>>();
+
+  /**
+   * A dual-published copy (see DOWNCAST_HEADER) of an event this queue also receives in its original version. The original is always
+   * published, so ignoring the copy loses nothing and keeps a lossy conversion from winning the inbox race.
+   */
+  private isRedundantCopy(spec: ConsumerSpec, msg: ConsumeMessage, type: string, wireVersion: number): boolean {
+    if (spec.raw || spec.queue.kind !== 'events') return false;
+    const from = Number((msg.properties.headers ?? {})[DOWNCAST_HEADER] ?? 0);
+    if (!(from > wireVersion)) return false;
+    let keys = this.bound.get(spec.queue);
+    if (!keys) this.bound.set(spec.queue, (keys = new Set(bindingKeys(spec.queue))));
+    return keys.has(registry.routingKey(type, from));
+  }
+
   private async onMessage(spec: ConsumerSpec, msg: ConsumeMessage, ch: Channel): Promise<void> {
     this.inflight++;
     const t0 = process.hrtime.bigint();
@@ -117,6 +132,11 @@ export class ConsumerHost {
     try {
       const parsed = this.parse(spec, msg);
       env = parsed.env;
+      if (this.isRedundantCopy(spec, msg, parsed.env.type, parsed.wireVersion)) {
+        ch.ack(msg);
+        messagesTotal.inc({ queue, outcome: 'skipped_downcast_copy' });
+        return;
+      }
       const e = env;
       let dup = false;
       await runWithContext({ traceId: e.traceId, causationId: e.id, examId: e.examId }, async () => {
