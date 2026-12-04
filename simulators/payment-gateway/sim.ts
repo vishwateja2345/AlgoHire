@@ -272,9 +272,22 @@ export class GatewaySim {
   async stats(): Promise<Record<string, unknown>> {
     const r = this.d.redis;
     const [orderIds, refundRefs, rawStats] = await Promise.all([r.smembers(this.k('orders')), r.smembers(this.k('refunds')), r.hgetall(this.k('stats'))]);
+    // pipelined: the simulator is shared by every scenario, so the order set only grows and one round trip per order would not scale
+    const hashes = async (keys: string[]): Promise<Array<Record<string, string>>> => {
+      const out: Array<Record<string, string>> = [];
+      for (let i = 0; i < keys.length; i += 500) {
+        const pipe = r.pipeline();
+        for (const key of keys.slice(i, i + 500)) pipe.hgetall(key);
+        for (const [err, h] of (await pipe.exec()) ?? []) {
+          if (err) throw err;
+          out.push(h as Record<string, string>);
+        }
+      }
+      return out;
+    };
     const orders: OrderRec[] = [];
-    for (const id of orderIds) {
-      const o = parseOrder(await r.hgetall(this.k(`order:${id}`)));
+    for (const h of await hashes(orderIds.map((id) => this.k(`order:${id}`)))) {
+      const o = parseOrder(h);
       if (o) orders.push(o);
     }
     const receipts: Record<string, { orders: string[]; captures: number; capturedPaise: number; refundedPaise: number }> = {};
@@ -289,8 +302,9 @@ export class GatewaySim {
     }
     const refunds: Record<string, unknown> = {};
     let refundedIssued = 0;
-    for (const ref of refundRefs) {
-      const h = await r.hgetall(this.k(`refund:${ref}`));
+    const refundHashes = await hashes(refundRefs.map((ref) => this.k(`refund:${ref}`)));
+    for (const [n, ref] of refundRefs.entries()) {
+      const h = refundHashes[n]!;
       if (!h.refundId) continue;
       const now = this.d.clock.nowMs(h.examId);
       const processed = now >= Number(h.dueMs);
