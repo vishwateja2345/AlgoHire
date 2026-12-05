@@ -1,0 +1,1 @@
+Marks are normalised across shifts, then sealed until the announced minute.

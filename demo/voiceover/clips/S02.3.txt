@@ -1,0 +1,1 @@
+A record and its announcement are saved together, so they never disagree.

@@ -1,0 +1,1 @@
+Each time, the worker restarts and the work carries on.

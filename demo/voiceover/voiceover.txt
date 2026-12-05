@@ -1,0 +1,41 @@
+PARIKSHAHUB · 3-MINUTE WALKTHROUGH · VOICE-OVER
+24 clips · 293 words · about 117 s of speech inside a 176 s picture
+
+Voice: calm, plain, a colleague explaining to a colleague. Not an announcer. No emphasis on adjectives.
+ElevenLabs: stability 55 to 65, similarity 70 to 80, style 0 to 15, speed 1.0. Generate each clip separately from voiceover/clips/ and name the files
+by clip id (S01.mp3, S02.1.mp3 ...); node mux.mjs places every clip on its picture. If a clip runs past its slot, regenerate it at speed 1.05 to 1.1.
+"ParikshaHub" is said "Pareeksha Hub" (the text already spells it that way). Plain words throughout: no service, queue or function names are spoken or shown.
+
+— TITLE —
+Pareeksha Hub: the platform behind a nine-lakh-candidate recruitment exam. How it’s built. One candidate’s journey. Then we break it.
+
+— ARCHITECTURE —
+Thirteen services behind one front door. Each owns its database.
+They never touch each other’s data. They only announce events.
+A record and its announcement are saved together, so they never disagree.
+If the same message arrives twice, it is acted on once.
+Slow work runs in the background: retried, then set aside after eight tries. Urgent cards go first.
+
+— ONE CANDIDATE —
+A candidate applies. The application and its announcement are saved together.
+He pays at the bank. A repeated callback still means one charge.
+Seat allocation is repeatable. Recompute it, and the results match.
+Replacement cards go first. A replaced card stops verifying at once.
+At the gate, a tablet scans the QR code. The answer never depends on other services.
+Thirty hubs upload sheets. Interrupted uploads resume; duplicates are ignored.
+Marks are normalised across shifts, then sealed until the announced minute.
+At the announced minute, the seal opens for everyone at once. Rank twenty-seven. Selected.
+The department receives a signed notification: delivered once, acknowledged, and any correction is a numbered revision.
+One timeline for the candidate, and every request can be followed across all services.
+
+— BREAK IT —
+Now we break it. Scenario four: issue six thousand admit cards, and kill the worker three times.
+Kill one: right after the run is planned.
+Kill two: after a batch is saved.
+Kill three: in the middle of a batch.
+Each time, the worker restarts and the work carries on.
+Six thousand of six thousand. One card each: no gaps, no duplicates.
+Then all eighty platform checks run against the live system. Every one holds.
+
+— CLOSE —
+Ten invariants. Twenty-two scenarios. One command runs them all. Nothing lost, nothing counted twice.

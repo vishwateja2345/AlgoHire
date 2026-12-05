@@ -22,6 +22,12 @@ loadtest/results/
 /web/tsconfig.cb.json
 /web/tsconfig.mine.json
 /web/tsconfig.rx.json
+# the demo video: recorded frames, renders and audio stay out of the repository (the scripts and tooling are tracked)
+/demo/work/
+/demo/out/
 # the curated load-test runs that docs/loadtest.md cites (ad-hoc output stays in loadtest/results/)
 !/docs/loadtest-results/*.log
 !/docs/scenario-runs/*.log
+/demo/audio/
+/demo/audio-scratch/
+/demo/render/fonts/

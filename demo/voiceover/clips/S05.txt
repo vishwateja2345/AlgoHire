@@ -1,0 +1,1 @@
+Ten invariants. Twenty-two scenarios. One command runs them all. Nothing lost, nothing counted twice.
