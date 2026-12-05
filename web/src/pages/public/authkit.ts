@@ -17,6 +17,7 @@ export const ROLE_NOTE: Record<string, string> = {
   controller: 'Centres, seat allocation and admit cards',
   finance: 'Fee payments, refunds and payment disputes',
   scanning_ops: 'Answer-sheet scanning and attendance',
+  centre: 'Scans admit cards at the exam centre door and marks candidates present',
   reviewer: 'Reads the answer sheets a machine could not',
   key_expert: 'Answer keys and objections',
   results_officer: 'Result preparation and publication',

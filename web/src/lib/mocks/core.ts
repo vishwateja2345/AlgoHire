@@ -174,6 +174,7 @@ const SERVICE_OF: Array<[RegExp, string]> = [
   [/^\/api\/v1\/exams\/[^/]+\/results\/(lookup|me|status|notifications|stats)(\/|$)/, 'lookup'],
   [/^\/api\/v1\/exams\/[^/]+\/cards\/(me\/status|status|lookup)(\/|$)/, 'lookup'],
   [/^\/api\/v1\/exams\/[^/]+\/timeline(\/|$)/, 'lookup'],
+  [/^\/api\/v1\/exams\/[^/]+\/checkin(\/|$)/, 'lookup'],
   [/^\/api\/v1\/exams\/[^/]+\/readmodel(\/|$)/, 'lookup'],
   [/^\/api\/v1\/verify(\/|$)/, 'lookup'],
   [/^\/api\/v1\/exams\/[^/]+\/applications(\/|$)/, 'applications'],

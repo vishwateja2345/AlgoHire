@@ -23,7 +23,7 @@ function errorText(e: unknown): string {
 
 const GROUPS: Array<{ title: string; match: (a: DemoAccount) => boolean }> = [
   { title: 'Candidate', match: (a) => a.role === 'candidate' },
-  { title: 'Officials’ desks', match: (a) => !['candidate', 'department', 'hub', 'centre', 'service'].includes(a.role) },
+  { title: 'Officials’ desks', match: (a) => !['candidate', 'department', 'hub', 'service'].includes(a.role) },
   { title: 'Recruiting departments', match: (a) => a.role === 'department' },
 ];
 

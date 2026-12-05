@@ -43,6 +43,7 @@ reg('GET', '/api/v1/auth/me', ANY, (c) => ({ id: c.session!.sub, role: c.session
 /* ------------------------------------------------------------------ exams */
 const examView = (e: MockExam) => ({
   id: e.id,
+  now: new Date(mockNow()).toISOString(),
   name: e.name,
   shortName: e.shortName,
   year: e.year,

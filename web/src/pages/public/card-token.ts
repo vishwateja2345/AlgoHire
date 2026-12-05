@@ -1,5 +1,5 @@
 const CARD_TOKEN = /^[A-Za-z0-9_-]{24}\.[A-Za-z0-9_-]{14}$/;
-const DEMO_TOKEN = /^(valid|replaced|withdrawn|unknown)-demo-token$/;
+const DEMO_TOKEN = /^(valid|replaced|withdrawn|unknown|wrongcentre|wrongshift)-demo-token$/;
 const LEGACY_DEMO_TOKEN = /^[a-f0-9]{22}\.[a-f0-9]{14}$/;
 
 /** Extract a token only. The scanner always opens the local verification route. */

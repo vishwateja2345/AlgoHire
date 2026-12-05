@@ -37,6 +37,7 @@ const Allocation = lazy(() => import('./pages/console/Allocation'));
 const CardsDesk = lazy(() => import('./pages/console/CardsDesk'));
 const Finance = lazy(() => import('./pages/console/Finance'));
 const Scanning = lazy(() => import('./pages/console/Scanning'));
+const Checkin = lazy(() => import('./pages/console/checkin/Checkin'));
 const Keys = lazy(() => import('./pages/console/Keys'));
 const ResultsDesk = lazy(() => import('./pages/console/ResultsDesk'));
 const Helpdesk = lazy(() => import('./pages/console/Helpdesk'));
@@ -127,6 +128,7 @@ export function App() {
                       <Route path="cards" element={<RequireRole roles={['controller', 'helpdesk']} desk="Admit card desk"><CardsDesk /></RequireRole>} />
                       <Route path="finance" element={<RequireRole roles={['finance']} desk="Finance desk"><Finance /></RequireRole>} />
                       <Route path="scanning" element={<RequireRole roles={['scanning_ops', 'reviewer']} desk="Scanning desk"><Scanning /></RequireRole>} />
+                      <Route path="checkin" element={<RequireRole roles={['centre', 'scanning_ops']} desk="Exam-day check-in"><Checkin /></RequireRole>} />
                       <Route path="keys" element={<RequireRole roles={['key_expert']} desk="Answer keys desk"><Keys /></RequireRole>} />
                       <Route path="results" element={<RequireRole roles={['results_officer']} desk="Results desk"><ResultsDesk /></RequireRole>} />
                       <Route path="helpdesk" element={<RequireRole roles={['helpdesk']} desk="Helpdesk"><Helpdesk /></RequireRole>} />

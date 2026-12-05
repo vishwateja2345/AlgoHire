@@ -507,6 +507,7 @@ const DESK_ICON: Record<string, IconName> = {
   '/console/scanning': 'scan',
   '/console/keys': 'key',
   '/console/results': 'award',
+  '/console/checkin': 'user-check',
   '/console/helpdesk': 'headset',
   '/console/notifications': 'megaphone',
 };
@@ -526,7 +527,7 @@ export function ConsoleShell() {
   return (
     <div className="cshell">
       <header className="ctop">
-        <Link to="/console" className="brand">
+        <Link to={homeFor(session?.role)} className="brand">
           <Emblem size={36} variant="light" />
           <span>
             <b>ParikshaHub</b>

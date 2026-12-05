@@ -15,12 +15,15 @@ function cameraError(error: unknown): string {
 
 const SCAN_INTERVAL_MS = 180;
 
-export default function VerifyCamera({ onCode, onClose, onChooseImage }: { onCode: (code: string) => boolean; onClose: () => void; onChooseImage: () => void }) {
+/** `keepOpen`: the camera stays on after a code is accepted (a desk checking one candidate after another); the caller ignores a card it has just read. */
+export default function VerifyCamera({ onCode, onClose, onChooseImage, keepOpen }: { onCode: (code: string) => boolean; onClose: () => void; onChooseImage: () => void; keepOpen?: boolean }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const guideRef = useRef<HTMLSpanElement>(null);
   const onCodeRef = useRef(onCode);
   onCodeRef.current = onCode;
+  const keepOpenRef = useRef(keepOpen);
+  keepOpenRef.current = keepOpen;
   const [ready, setReady] = useState(false);
   const [wrongCode, setWrongCode] = useState(false);
   const [error, setError] = useState('');
@@ -76,12 +79,13 @@ export default function VerifyCamera({ onCode, onClose, onChooseImage }: { onCod
             x: (videoWidth - width) / 2, y: (videoHeight - height) / 2, width, height,
           });
           if (code) {
-            if (onCodeRef.current(code)) {
+            const accepted = onCodeRef.current(code);
+            if (accepted && !keepOpenRef.current) {
               stop();
               return;
             }
             framesWithoutCode = 0;
-            setWrongCode(true);
+            setWrongCode(!accepted);
           } else if (++framesWithoutCode === 8) {
             setWrongCode(false);
           }
@@ -148,7 +152,7 @@ export default function VerifyCamera({ onCode, onClose, onChooseImage }: { onCod
               Scan the QR code printed on a ParikshaHub admit card.
             </Alert>
           ) : (
-            <p className="vfoot small" role="status">{ready ? 'Hold the admit card’s QR code inside the frame.' : 'Starting the camera…'}</p>
+            <p className="vfoot small" role="status">{ready ? `Hold the admit card’s QR code inside the frame.${keepOpen ? ' The camera stays on for the next candidate.' : ''}` : 'Starting the camera…'}</p>
           )}
         </>
       )}

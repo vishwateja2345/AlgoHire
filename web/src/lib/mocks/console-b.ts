@@ -276,9 +276,10 @@ reg('POST', `${EX}/attendance`, ['centre', ...STAFF_SCAN], (c) => {
     if (!centreN || ((n - 1) % 450) + 1 !== centreN) return void results.push({ rollNo: e.rollNo, result: 'REJECTED', reason: 'NOT_SEATED_AT_THIS_CENTRE' });
     const cur = w.attendance.get(e.rollNo);
     if (cur && cur.at >= t) return void results.push({ rollNo: e.rollNo, result: 'STALE', reason: 'OLDER_THAN_STORED' });
-    const was = cur?.status ?? 'PRESENT';
+    const was = cur?.status ?? 'PRESENT'; // everybody counts as present until marked absent: the counters below follow that
     w.attendance.set(e.rollNo, { status: e.status, at: t, seq: ++w.attSeq });
-    if (was !== e.status) {
+    if (!cur && was === e.status) results.push({ rollNo: e.rollNo, result: 'APPLIED' }); // the first record of a roll is a change, as on the server
+    else if (was !== e.status) {
       const k = w.counters;
       if (e.status === 'ABSENT') (k.present = Math.max(0, k.present - 1)), (k.absent += 1);
       else (k.absent = Math.max(0, k.absent - 1)), (k.present += 1);

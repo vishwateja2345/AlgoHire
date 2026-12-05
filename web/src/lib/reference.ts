@@ -87,6 +87,7 @@ export const DESKS: Desk[] = [
   { to: '/console/cards', label: 'Admit cards', roles: ['controller', 'admin', 'helpdesk'], hint: 'Release run, progress, card history' },
   { to: '/console/finance', label: 'Finance', roles: ['finance', 'admin'], hint: 'Ledger, disputes, reconciliation' },
   { to: '/console/scanning', label: 'Scanning', roles: ['scanning_ops', 'reviewer', 'admin'], hint: 'Hubs, attendance, review queue' },
+  { to: '/console/checkin', label: 'Exam-day check-in', roles: ['centre', 'scanning_ops', 'admin'], hint: 'Scan admit cards at an exam centre and mark candidates present' },
   { to: '/console/keys', label: 'Answer keys', roles: ['key_expert', 'admin'], hint: 'Key versions, objections' },
   { to: '/console/results', label: 'Results desk', roles: ['results_officer', 'admin'], hint: 'Normalisation, revisions, publication' },
   { to: '/console/helpdesk', label: 'Helpdesk', roles: ['helpdesk', 'admin'], hint: 'Candidate timeline and canned answers' },
@@ -107,6 +108,8 @@ export function homeFor(role?: string | null): string {
     case 'scanning_ops':
     case 'reviewer':
       return '/console/scanning';
+    case 'centre':
+      return '/console/checkin';
     case 'key_expert':
       return '/console/keys';
     case 'results_officer':

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../../../lib/api';
 import { fmtCount, fmtDur, fmtStamp } from '../../../lib/format';
 import { Btn, Field, Panel } from '../../../ui/comp';
@@ -244,6 +245,10 @@ export function AttendancePanel({ examId, summary, onReview, canApply }: { examI
       </div>
 
       <Panel title="Apply a centre’s attendance" dense>
+        <p className="muted" style={{ marginTop: 0 }}>
+          At the exam centre, attendance is recorded at the door by scanning each admit card.{' '}
+          <Link to={centre ? `/console/checkin?centre=${encodeURIComponent(centre)}` : '/console/checkin'}>Open exam-day check-in</Link>. Use this form for a centre that sends its attendance as a list.
+        </p>
         {canApply ? (
           <form
             className="form"

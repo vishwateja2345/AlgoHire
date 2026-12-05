@@ -9,6 +9,7 @@ import './mocks/dept'; // answers the department feed/delivery routes itself (co
 import './mocks/portal';
 import './mocks/console-a';
 import './mocks/ops';
+import './mocks/checkin';
 
 export async function mockFull<T>(path: string, o: ApiOptions): Promise<ApiResult<T>> {
   const out = await dispatch(path, o);
