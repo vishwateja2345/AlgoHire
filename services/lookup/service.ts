@@ -48,11 +48,17 @@ interface Entry {
 const parseEntry = (s: string): Entry => (s.charCodeAt(0) === 45 ? { kind: '-', hash: null, body: '' } : { kind: s[0] as 'R' | 'N', hash: s.slice(1, 65), body: s.slice(65) });
 
 const Q_ENTRY = `
-  select c.dob_hash, r.revision, r.doc
-    from (select $2::text as roll_no) q
+  select q.roll_no, c.dob_hash, r.revision, r.doc
+    from unnest($2::text[]) as q(roll_no)
     left join candidates c on c.exam_id = $1 and c.roll_no = q.roll_no
     left join result_rows r on r.exam_id = $1 and r.roll_no = q.roll_no and r.revision = any($3::int[])
-   order by r.revision`;
+   order by q.roll_no, r.revision`;
+
+interface EntryRequest {
+  roll: string;
+  resolve: (entry: string) => void;
+  reject: (error: unknown) => void;
+}
 
 /**
  * Read side of the lookup service: the publication gate, the result lookups (identity proof, caches, single-flight),
@@ -66,6 +72,7 @@ export class LookupService {
   private readonly rolls = new LruTtl<string | null>(50_000, 60_000);
   private readonly examNames = new LruTtl<string | null>(1_000, 60_000);
   private readonly flights = new SingleFlight();
+  private readonly pendingEntries = new Map<string, EntryRequest[]>();
   private readonly marked = new LruTtl<number>(1_000, 120_000);
   /** notice board JSON per exam, valid for 2 s and only while the set of visible revisions is the one it was built for */
   private readonly notices = new LruTtl<{ key: string; body: string }>(1_000, 2_000);
@@ -80,6 +87,7 @@ export class LookupService {
     this.bodies = new LruTtl<string>(envInt('LOOKUP_LRU_MAX', 50_000), this.bodyTtlMs);
     this.limiter = new RateLimiter(this.guard, {
       ipPerMin: envInt('LOOKUP_RATE_IP_PER_MIN', DEFAULT_RATES.ipPerMin),
+      checkinPerMin: envInt('LOOKUP_RATE_CHECKIN_PER_MIN', DEFAULT_RATES.checkinPerMin),
       failLimit: envInt('LOOKUP_RATE_FAIL_LIMIT', DEFAULT_RATES.failLimit),
       failWindowSec: envInt('LOOKUP_RATE_FAIL_WINDOW_SEC', DEFAULT_RATES.failWindowSec),
     });
@@ -216,8 +224,8 @@ export class LookupService {
   }
 
   /**
-   * Hot path: in-process LRU -> Redis GET -> ONE query (no cache anywhere while the gate is closed: callers only get here once a
-   * revision is visible). The cache key carries the visible revision set, so a correction or a withdrawal is picked up at once.
+   * Hot path: in-process LRU -> Redis GET -> a batched indexed query on a miss. Callers only get here after the gate opens.
+   * The cache key carries the visible revision set, so a correction or a withdrawal uses a different cache entry.
    */
   private async entry(examId: string, roll: string, g: GateView): Promise<Entry> {
     const key = `res:${examId}:${roll}:${g.vkey}`;
@@ -226,7 +234,7 @@ export class LookupService {
     const s = await this.flights.run(key, async () => {
       const cached = await this.guard.run((r) => r.get(key));
       if (cached) return cached;
-      const built = await this.buildEntry(examId, roll, g.vis);
+      const built = await this.queueEntry(examId, roll, g);
       const ttl = built.charCodeAt(0) === 45 ? 10 : 60;
       // resvk:<exam> records which visible-revision sets have cache entries (LOOK-1 inspects it); one refresh per set and ~20 s is enough
       const markKey = `${examId}:${g.vkey}`;
@@ -236,6 +244,10 @@ export class LookupService {
       void this.guard.run(async (r) => {
         if (mark) await r.multi().set(key, built, 'EX', ttl).zadd(`resvk:${examId}`, t + 80_000, g.vkey).expire(`resvk:${examId}`, 120).exec();
         else await r.set(key, built, 'EX', ttl);
+        return true;
+      }).then((cached) => {
+        // A circuit skip or timeout must not suppress the revision marker on the next successful cache fill.
+        if (mark && cached !== true && this.marked.get(markKey) === t) this.marked.delete(markKey);
       });
       return built;
     });
@@ -243,16 +255,61 @@ export class LookupService {
     return parseEntry(s);
   }
 
-  private async buildEntry(examId: string, roll: string, vis: GateRevision[]): Promise<string> {
-    const { rows } = await this.d.pool.query({ name: 'lk_entry', text: Q_ENTRY, values: [examId, roll, vis.map((v) => v.revision)] });
-    const hash: string | null = rows[0]?.dob_hash ?? null;
-    const docs = new Map<number, ResultDoc>();
-    for (const r of rows) if (r.revision !== null) docs.set(r.revision, r.doc as ResultDoc);
-    // the document comes from the HIGHEST visible revision; a candidate missing from it has no current result
-    const top = vis[vis.length - 1]!;
-    if (!docs.has(top.revision)) return hash === null ? '-' : `N${hash}`;
-    const entries = vis.filter((v) => docs.has(v.revision)).map((v) => ({ rev: v, doc: docs.get(v.revision)! }));
-    return `R${hash ?? ZERO_HASH}${JSON.stringify(buildLookupBody(roll, entries))}`;
+  /** Group same-exam cold misses for one visible revision set before acquiring a connection. */
+  private queueEntry(examId: string, roll: string, gate: GateView): Promise<string> {
+    const key = `${examId}:${gate.vkey}`;
+    return new Promise((resolve, reject) => {
+      const existing = this.pendingEntries.get(key);
+      if (existing) {
+        existing.push({ roll, resolve, reject });
+        return;
+      }
+      const batch = [{ roll, resolve, reject }];
+      this.pendingEntries.set(key, batch);
+      setImmediate(() => {
+        this.pendingEntries.delete(key);
+        void this.loadEntries(examId, gate.vis, batch);
+      });
+    });
+  }
+
+  private async loadEntries(examId: string, visible: GateRevision[], batch: EntryRequest[]): Promise<void> {
+    const revisions = visible.map((revision) => revision.revision);
+    const latest = revisions[revisions.length - 1]!;
+    // Bound each query and release its connection before reading the next chunk.
+    const batchSize = 64;
+    for (let offset = 0; offset < batch.length; offset += batchSize) {
+      const requests = batch.slice(offset, offset + batchSize);
+      try {
+        const { rows } = await this.d.pool.query<{ roll_no: string; dob_hash: string | null; revision: number | null; doc: ResultDoc | null }>({
+          name: 'lk_entries',
+          text: Q_ENTRY,
+          values: [examId, requests.map(({ roll }) => roll), revisions],
+        });
+        const byRoll = new Map<string, typeof rows>();
+        for (const row of rows) {
+          const matching = byRoll.get(row.roll_no);
+          if (matching) matching.push(row);
+          else byRoll.set(row.roll_no, [row]);
+        }
+        for (const request of requests) {
+          const matching = byRoll.get(request.roll) ?? [];
+          const hash = matching[0]?.dob_hash ?? null;
+          const documents = new Map(matching.map(({ revision, doc }) => [revision, doc]));
+          if (!documents.get(latest)) {
+            request.resolve(hash === null ? '-' : `N${hash}`);
+            continue;
+          }
+          const entries = visible.flatMap((rev) => {
+            const doc = documents.get(rev.revision);
+            return doc ? [{ rev, doc }] : [];
+          });
+          request.resolve(`R${hash ?? ZERO_HASH}${JSON.stringify(buildLookupBody(request.roll, entries))}`);
+        }
+      } catch (error) {
+        for (const request of requests) request.reject(error);
+      }
+    }
   }
 
   /* ------------------------------------------------------------------ QR verification */

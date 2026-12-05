@@ -4,6 +4,8 @@ import { LocalWindow, RedisGuard, hitWindowOnce } from './cache';
 export interface RateConfig {
   /** every public request of one client address counts, per minute */
   ipPerMin: number;
+  /** exam-day check-in: requests of one signed-in desk per minute (a desk scans a card every second or two at most) */
+  checkinPerMin: number;
   /** wrong identity proofs (unknown roll or wrong DOB) tolerated per roll number within `failWindowSec` */
   failLimit: number;
   failWindowSec: number;
@@ -11,7 +13,7 @@ export interface RateConfig {
 
 // Per-IP is only a coarse flood guard (offices and mobile carriers share addresses); brute-forcing a date of birth is stopped by the
 // per-roll failure lock below, which does not depend on how many addresses an attacker has.
-export const DEFAULT_RATES: RateConfig = { ipPerMin: 6000, failLimit: 10, failWindowSec: 300 };
+export const DEFAULT_RATES: RateConfig = { ipPerMin: 6000, checkinPerMin: 600, failLimit: 10, failWindowSec: 300 };
 
 /**
  * Edge protection for the public lookups.
@@ -35,6 +37,13 @@ export class RateLimiter {
     const key = `lk:ip:${ip}`;
     const n = (await this.guard.run((r) => hitWindowOnce(r, key, 60))) ?? this.local.hit(key, 60);
     return n <= this.cfg.ipPerMin;
+  }
+
+  /** The check-in desk of one signed-in account: counted per account, not per address (a gate may share one connection between desks). */
+  async allowCheckin(principal: string): Promise<boolean> {
+    const key = `lk:checkin:${principal}`;
+    const n = (await this.guard.run((r) => hitWindowOnce(r, key, 60))) ?? this.local.hit(key, 60);
+    return n <= this.cfg.checkinPerMin;
   }
 
   isLocked(examId: string, rollNo: string, now = Date.now()): boolean {

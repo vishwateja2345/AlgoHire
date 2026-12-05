@@ -25,7 +25,7 @@ export interface Harness {
   exam(): string;
   /** behaves like the kernel's ConsumerHost: inbox de-duplication + handler in ONE transaction. false = redelivered duplicate */
   deliver(queue: QueueDef, env: Envelope): Promise<boolean>;
-  call(method: 'GET' | 'POST', path: string, o?: { body?: unknown; role?: Role; sub?: string; service?: boolean; ip?: string }): Promise<{ status: number; body: any; headers: Headers; text: string }>;
+  call(method: 'GET' | 'POST', path: string, o?: { body?: unknown; role?: Role; sub?: string; centreId?: string; service?: boolean; ip?: string }): Promise<{ status: number; body: any; headers: Headers; text: string }>;
   close(): Promise<void>;
 }
 
@@ -77,7 +77,7 @@ export async function startHarness(opts: { redis?: boolean; env?: Record<string,
     async call(method, path, o = {}) {
       const headers: Record<string, string> = { 'content-type': 'application/json' };
       if (o.service) headers['x-service-token'] = cfg.serviceToken;
-      else if (o.role) headers.authorization = `Bearer ${signToken({ sub: o.sub ?? 'someone', role: o.role }, cfg.jwtSecret)}`;
+      else if (o.role) headers.authorization = `Bearer ${signToken({ sub: o.sub ?? 'someone', role: o.role, ...(o.centreId ? { centreId: o.centreId } : {}) }, cfg.jwtSecret)}`;
       if (o.ip) headers['x-forwarded-for'] = o.ip;
       const res = await fetch(base + path, { method, headers, body: o.body === undefined ? undefined : JSON.stringify(o.body) });
       const text = await res.text();

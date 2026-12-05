@@ -158,10 +158,15 @@ export async function invariants(d: ScanDeps, examId: string): Promise<{ service
   );
   checks.push({ id: 'SCAN-3', name: 'no READ sheet exists for a roll marked ABSENT without an open or resolved flag', ok: unflagged.length === 0, detail: { examples: unflagged.map((r) => r.roll_no) } });
 
-  // SCAN-4 every sheet.read we announced refers to a stored sheet (no phantom); looked at the newest announcements
+  // SCAN-4 every sheet.read we announced refers to a stored sheet (no phantom); looked at the newest announcements.
+  // Looked up by sheet id (primary key): comparing every announcement with every sheet as text was quadratic and took
+  // longer than the gateway waits for an invariants answer. A sheet id that is not even a uuid cannot be stored: a phantom.
   const phantom = await q<{ roll_no: string }>(
-    `select o.body->'payload'->>'rollNo' as roll_no from (select body from outbox where routing_key like 'sheet.read.v%' and body->>'examId' = $1 order by seq desc limit 5000) o
-      where not exists (select 1 from sheets s where s.exam_id = $1 and s.sheet_id::text = o.body->'payload'->>'sheetId' and s.status = 'READ' and s.responses is not null) limit 20`,
+    `select o.roll_no from (
+        select body->'payload'->>'rollNo' as roll_no,
+               case when body->'payload'->>'sheetId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (body->'payload'->>'sheetId')::uuid end as sheet_id
+          from outbox where routing_key like 'sheet.read.v%' and body->>'examId' = $1 order by seq desc limit 5000) o
+      where not exists (select 1 from sheets s where s.exam_id = $1 and s.sheet_id = o.sheet_id and s.status = 'READ' and s.responses is not null) limit 20`,
   );
   const announced = await q<{ n: number }>(`select count(*)::int as n from outbox where routing_key like 'sheet.read.v%' and body->>'examId' = $1`);
   checks.push({ id: 'SCAN-4', name: 'every announced sheet.read corresponds to a stored READ sheet (no phantom readings)', ok: phantom.length === 0, detail: { announcedInOutbox: announced[0]!.n, phantomExamples: phantom.map((r) => r.roll_no) } });

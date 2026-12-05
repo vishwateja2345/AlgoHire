@@ -60,7 +60,7 @@ describe('lookup: Redis is an accelerator, never a dependency', () => {
 });
 
 describe('lookup: rate limiting', () => {
-  const limiter = (cfg = { ipPerMin: 5, failLimit: 3, failWindowSec: 60 }) => new RateLimiter(new RedisGuard(null), cfg);
+  const limiter = (cfg = { ipPerMin: 5, checkinPerMin: 5, failLimit: 3, failWindowSec: 60 }) => new RateLimiter(new RedisGuard(null), cfg);
 
   it('allows an IP its budget per minute and then refuses (in-process fallback when Redis is unavailable)', async () => {
     const l = limiter();

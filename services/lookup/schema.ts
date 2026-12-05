@@ -103,6 +103,8 @@ export const cardVersions = pgTable(
     // the token carries no exam id and ids can repeat across exams (seeded data): a token is only unique within its exam
     primaryKey({ columns: [t.examId, t.token] }),
     index('card_versions_token_idx').on(t.token),
+    // exam-day check-in by roll number: one indexed read of the candidate's cards
+    index('card_versions_roll_idx').on(t.examId, t.rollNo),
     unique('card_versions_candidate_version_uq').on(t.examId, t.candidateId, t.version),
     uniqueIndex('card_versions_one_valid_per_candidate').on(t.examId, t.candidateId).where(sql`status = 'VALID'`),
     index('card_versions_invalidated_idx').on(t.examId).where(sql`invalidated_at IS NOT NULL`),

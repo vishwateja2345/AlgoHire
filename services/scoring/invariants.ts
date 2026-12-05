@@ -12,6 +12,7 @@ export interface InvariantCheck {
 }
 
 const SAMPLE = 200;
+const PUBLISHED_ITEMS = 10_000;
 
 /** Self-check of the scoring database, asserted by the scenario runner (ids are stable). */
 export async function scoringInvariants(db: Queryable, examId: string, sample = SAMPLE): Promise<{ service: 'scoring'; checks: InvariantCheck[] }> {
@@ -124,23 +125,30 @@ export async function scoringInvariants(db: Queryable, examId: string, sample = 
     detail: { sampled: sampled.length, totalMarks: cnt.n, rawMismatches: rawBad, normalisedMismatches: normBad, runsWithWrongStats: statsBad, examples },
   });
 
-  // SCORE-5 every marks.published item is a stored norm mark with the same values and trace, and appears once
+  // SCORE-5 every marks.published item is a stored norm mark with the same values and trace, and appears once.
+  // The event bodies are big (<= 500 sheets each): the routing key (not the body) selects them and each body is unpacked ONCE
+  // (materialised CTEs; unpacking it for every item took minutes and made this endpoint time out). The newest items are compared.
   const [pub] = await q(
-    `select count(*)::int as items,
+    `with ev as materialized (
+       select body->'payload'->>'normRunId' as norm_run_id, body->'payload'->'items' as items
+         from (select body from outbox where routing_key like 'marks.published.v%' and body->>'examId' = $1 order by seq desc limit 400) ob
+     ), it as materialized (
+       select ev.norm_run_id, i from ev cross join lateral jsonb_array_elements(ev.items) i limit ${PUBLISHED_ITEMS}
+     )
+     select count(*)::int as items, (select count(*)::int from ev) as events,
             count(*) filter (where nm.sheet_id is null)::int as missing,
-            count(*) filter (where nm.sheet_id is not null and (nm.raw_x100 <> (i->>'rawX100')::int or nm.normalised_x100 <> (i->>'normalisedX100')::int
-                                                              or r.image_key <> i->>'imageKey' or r.image_sha256 <> i->>'imageSha256'))::int as differing,
-            count(distinct (ob.body->'payload'->>'normRunId') || ':' || (i->>'sheetId'))::int as distinct_items
-       from (select body from outbox where body->>'type' = 'marks.published' and body->>'examId' = $1 order by seq desc limit 400) ob
-       cross join lateral jsonb_array_elements(ob.body->'payload'->'items') i
-       left join norm_marks nm on nm.norm_run_id = ob.body->'payload'->>'normRunId' and nm.sheet_id = i->>'sheetId'
+            count(*) filter (where nm.sheet_id is not null and (nm.raw_x100 <> (it.i->>'rawX100')::int or nm.normalised_x100 <> (it.i->>'normalisedX100')::int
+                                                              or r.image_key <> it.i->>'imageKey' or r.image_sha256 <> it.i->>'imageSha256'))::int as differing,
+            count(distinct it.norm_run_id || ':' || (it.i->>'sheetId'))::int as distinct_items
+       from it
+       left join norm_marks nm on nm.norm_run_id = it.norm_run_id and nm.sheet_id = it.i->>'sheetId'
        left join sheet_revisions r on r.exam_id = nm.exam_id and r.sheet_id = nm.sheet_id and r.rev = nm.sheet_rev`,
   );
   checks.push({
     id: 'SCORE-5',
     name: 'every marks.published item is a stored norm mark (same marks and trace) and is published once',
     ok: pub.missing === 0 && pub.differing === 0 && pub.items === pub.distinct_items,
-    detail: { items: pub.items, notInNormMarks: pub.missing, differing: pub.differing, duplicates: pub.items - pub.distinct_items },
+    detail: { events: pub.events, items: pub.items, itemCap: PUBLISHED_ITEMS, notInNormMarks: pub.missing, differing: pub.differing, duplicates: pub.items - pub.distinct_items },
   });
 
   // SCORE-6 saga bookkeeping: chunk counters match, finished runs have no pending chunk, ranges tile the id space

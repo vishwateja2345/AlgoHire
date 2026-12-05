@@ -1,0 +1,1 @@
+CREATE INDEX "card_versions_roll_idx" ON "card_versions" USING btree ("exam_id","roll_no");

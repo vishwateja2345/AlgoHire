@@ -1,4 +1,6 @@
 import type { Pool } from '@ph/kernel';
+import type { CardFacts, CardRow, CentreRow } from './checkin';
+import { cardFactsOf } from './checkin';
 import type { CardRowView, RunView } from './cardstatus';
 import type { TimelineRow, VersionView } from './explain';
 
@@ -70,6 +72,39 @@ export async function cardVersionsOf(pool: Pool, examId: string, candidateId: st
     centreName: r.centre_name,
     seatNo: r.seat_no === null ? null : Number(r.seat_no),
   }));
+}
+
+/* ------------------------------------------------------------------ exam-day check-in: one indexed read each, nothing cached */
+
+// only what a decision needs: the rest of `detail` (accommodations, address, run) never leaves the database
+const CHECKIN_COLS = `candidate_id, roll_no, version, status, reason, invalidated_at, superseded_at, detail->'centre' as centre, detail->'shift' as shift, detail->'seatNo' as seat_no`;
+
+export async function checkinCardByToken(pool: Pool, examId: string, token: string): Promise<CardFacts | null> {
+  const r = (await pool.query<CardRow>({ name: 'lk_checkin_token', text: `select ${CHECKIN_COLS} from card_versions where exam_id = $1 and token = $2`, values: [examId, token] })).rows[0];
+  return r ? cardFactsOf(r) : null;
+}
+
+/** The VALID card of a roll number: there is at most one per candidate (partial unique index). */
+export async function checkinCardByRoll(pool: Pool, examId: string, rollNo: string): Promise<CardFacts | null> {
+  const r = (
+    await pool.query<CardRow>({
+      name: 'lk_checkin_roll',
+      text: `select ${CHECKIN_COLS} from card_versions where exam_id = $1 and roll_no = $2 and status = 'VALID' order by version desc limit 1`,
+      values: [examId, rollNo],
+    })
+  ).rows[0];
+  return r ? cardFactsOf(r) : null;
+}
+
+export async function checkinCentre(pool: Pool, examId: string, centreId: string): Promise<CentreRow | null> {
+  const r = (
+    await pool.query<CentreRow>({
+      name: 'lk_checkin_centre',
+      text: `select c.centre_id, c.name, c.district, c.address, e.name as exam_name, e.shifts from centres c left join exams e on e.exam_id = c.exam_id where c.exam_id = $1 and c.centre_id = $2`,
+      values: [examId, centreId],
+    })
+  ).rows[0];
+  return r ?? null;
 }
 
 /** keys: the candidate uuid, 'roll:<rollNo>' (events that only carry a roll number) and '*' (exam-wide entries). */

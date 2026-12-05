@@ -77,6 +77,8 @@ export const GATEWAY_ROUTES: Array<{ match: RegExp; service: ServiceName }> = [
   { match: /^\/api\/v1\/exams\/[^/]+\/results\/(notifications|stats)(\/|$|\?)/, service: 'lookup' },
   { match: /^\/api\/v1\/exams\/[^/]+\/cards\/(me\/status|status|lookup)(\/|$|\?)/, service: 'lookup' },
   { match: /^\/api\/v1\/exams\/[^/]+\/timeline(\/|$|\?)/, service: 'lookup' },
+  // exam-day check-in: the card decision is read from the lookup read model (the roll call is under /attendance, which is scanning's)
+  { match: /^\/api\/v1\/exams\/[^/]+\/checkin(\/|$|\?)/, service: 'lookup' },
   { match: /^\/api\/v1\/exams\/[^/]+\/readmodel(\/|$|\?)/, service: 'lookup' },
   { match: /^\/api\/v1\/verify(\/|$)/, service: 'lookup' },
   { match: /^\/api\/v1\/exams\/[^/]+\/applications(\/|$)/, service: 'applications' },

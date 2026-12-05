@@ -6,6 +6,7 @@ import { BUCKET, MAX_CHUNK_BYTES } from './domain';
 import type { ScanDeps } from './deps';
 import { applyAttendance } from './attendance';
 import { coverage, invariants, summary } from './coverage';
+import { rollCall } from './rollcall';
 import { ResolveBody, claimItem, getItem, listItems, resolveItem } from './review';
 import { OffsetMismatchError, abortUpload, appendChunk, completeBatch, ensureBatch, getBatch, getUploadView, loadUpload, openUpload } from './uploads';
 
@@ -22,6 +23,12 @@ const Iso = z.string().refine((s) => !Number.isNaN(Date.parse(s)), 'ISO-8601 tim
 function hubAccess(c: Ctx, hubId: string): void {
   const p = c.principal!;
   if (p.role === 'hub' && p.hubId !== hubId) throw forbidden(`this token belongs to hub ${p.hubId ?? '(none)'}, not ${hubId}`);
+}
+
+/** A centre's own account reads and records its own centre only; operators may act for any centre. */
+function centreAccess(c: Ctx, centreId: string): void {
+  const p = c.principal!;
+  if (p.role === 'centre' && p.centreId !== centreId) throw forbidden(`this token belongs to centre ${p.centreId ?? '(none)'}, not ${centreId}`);
 }
 
 /** Infrastructure trouble is "retry later" (503), never a 500 that looks like a bug. */
@@ -222,8 +229,29 @@ export function routes(d: ScanDeps): RouteDef[] {
       handler: guard(async (c) => {
         const { examId } = c.params as { examId: string };
         const b = c.body as { centreId: string; entries: Array<{ rollNo: string; status: 'PRESENT' | 'ABSENT'; recordedAt: string }> };
-        if (c.principal!.role === 'centre' && c.principal!.centreId !== b.centreId) throw forbidden(`this token belongs to centre ${c.principal!.centreId ?? '(none)'}, not ${b.centreId}`);
+        centreAccess(c, b.centreId);
         return applyAttendance(d, examId, b);
+      }),
+    }),
+    route({
+      method: 'get',
+      path: '/api/v1/exams/:examId/attendance/roll-call',
+      summary: 'The roll of one centre: every seat with its attendance so far (exam-day check-in)',
+      description:
+        'Every ACTIVE seat of the centre with the roll number, seat number, shift and the attendance recorded for it: PRESENT, ABSENT or null (not marked yet), with the device time it was recorded. ' +
+        'Per-shift totals come with it. Only roll numbers and seat numbers leave this service, never a name or a photo. An attendance record counts only while it still describes the candidate\'s current seat. ' +
+        'A centre account may read its own centre only (403 otherwise); reviewers and scanning operations may read any. Optional `shift` limits the roll to one shift.',
+      tags: ['Scanning: attendance'],
+      auth: ['centre', 'scanning_ops', 'reviewer'],
+      params: z.object({ examId: ExamId }),
+      query: z.object({ centreId: z.string().min(1).max(32), shift: z.coerce.number().int().min(1).max(9).optional() }),
+      response: '{examId, centreId, shifts:[{shift, seats, present, absent, notMarked}], rows:[{rollNo, seatNo, shift, status: PRESENT|ABSENT|null, recordedAt}]}',
+      handler: guard(async (c) => {
+        const { examId } = c.params as { examId: string };
+        const q = c.query as { centreId: string; shift?: number };
+        centreAccess(c, q.centreId);
+        c.res.setHeader('cache-control', 'no-store');
+        return rollCall(d, examId, q.centreId, q.shift);
       }),
     }),
 

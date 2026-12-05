@@ -432,4 +432,46 @@ describe('scoring: final normalisation, staleness, spec corrections and what a c
     await expect(h.pool.query(`insert into scores (exam_id, sheet_id, key_version, raw_x100, correct, wrong, blank, bonus, outcome, sheet_rev, scored_at) values ($1, 'ghost', 1, 0, 0, 0, 0, 0, '', 1, now())`, [examId])).rejects.toThrow(/scores_sheet_revision_fk/);
     await expect(h.pool.query(`insert into scores (exam_id, sheet_id, key_version, raw_x100, correct, wrong, blank, bonus, outcome, sheet_rev, scored_at) select exam_id, sheet_id, 9, raw_x100, correct, wrong, blank, bonus, outcome, sheet_rev, scored_at from scores where sheet_id = $1 limit 1`, [s.sheetId])).rejects.toThrow(/scores_key_set_fk/);
   });
+
+  it('SCORE-5 compares the published batches with the stored marks in bounded time (big bodies are unpacked once, not per item) and still names a repeated, a diverging and an unknown item', async () => {
+    const examId = 'fin-j';
+    const w = await world(examId, 12);
+    await finalise(examId, 1);
+    const http = await h.startHttp(peersOk(1, 1));
+    try {
+      expect((await http.call('POST', `${P(examId)}/normalisation/runs`, officer, { final: true })).status).toBe(202);
+      await h.pump();
+    } finally {
+      http.close();
+    }
+    const score5 = async () => (await scoringInvariants(h.pool, examId)).checks.find((c) => c.id === 'SCORE-5')!;
+    // the provisional run of world() and the final one each published their sheets
+    const n = w.sheets.length;
+    expect(await score5()).toMatchObject({ ok: true, detail: { events: 2, items: 2 * n, notInNormMarks: 0, differing: 0, duplicates: 0 } });
+
+    const first = (await h.pool.query(`select exchange, routing_key as "routingKey", body from outbox where routing_key like 'marks.published.v%' and body->>'examId' = $1 order by seq limit 1`, [examId])).rows[0];
+    const items: Array<{ normalisedX100: number }> = first.body.payload.items;
+    const publish = (payload: object) =>
+      h.pool.query(`insert into outbox (id, exchange, routing_key, priority, body) values (gen_random_uuid(), $1, $2, 0, $3)`, [first.exchange, first.routingKey, JSON.stringify({ ...first.body, payload: { ...first.body.payload, ...payload } })]);
+
+    // the first batch published again, one value changed: its items are now published twice and one differs from the stored mark
+    await publish({ items: items.map((it, i) => (i === 0 ? { ...it, normalisedX100: it.normalisedX100 + 1 } : it)) });
+    expect(await score5()).toMatchObject({ ok: false, detail: { differing: 1, duplicates: items.length, notInNormMarks: 0 } });
+    // a batch of a normalisation run that never stored those marks
+    await publish({ normRunId: 'ghost-run' });
+    expect(await score5()).toMatchObject({ ok: false, detail: { notInNormMarks: items.length } });
+
+    // many large batches: the check reads the newest items only and stays far inside the 20 s the gateway grants it
+    await h.pool.query(
+      `insert into outbox (id, exchange, routing_key, priority, body)
+       select gen_random_uuid(), $2, $3, 0, jsonb_build_object('type', 'marks.published', 'examId', $1::text, 'payload', jsonb_build_object('normRunId', 'bulk-' || b,
+              'items', (select jsonb_agg(jsonb_build_object('sheetId', 'b' || b || '-' || n, 'rawX100', 0, 'normalisedX100', 0, 'imageKey', 'k', 'imageSha256', 'h', 'pad', repeat('x', 2000))) from generate_series(1, 500) n)))
+         from generate_series(1, 6) b`,
+      [examId, first.exchange, first.routingKey],
+    );
+    const started = Date.now();
+    const bulk = await score5();
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(bulk.detail).toMatchObject({ events: 10, items: 3000 + 4 * n });
+  });
 });

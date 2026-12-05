@@ -1,16 +1,19 @@
 import { z } from 'zod';
-import { STREAMED, Reply, badRequest, notFound, route } from '@ph/kernel';
+import { STREAMED, Reply, badRequest, forbidden, notFound, route } from '@ph/kernel';
 import type { Ctx, RouteDef, ServiceContext } from '@ph/kernel';
 import { buildCardStatus } from './cardstatus';
-import { candidateById, candidateByRoll, cardOfCandidate, cardVersionsOf, timelineRows } from './cardsview';
+import { candidateById, candidateByRoll, cardOfCandidate, cardVersionsOf, checkinCardByRoll, checkinCardByToken, checkinCentre, timelineRows } from './cardsview';
+import { MSG_CODE_NOT_RECOGNISED, MSG_ROLL_NOT_SEATED, centreBodyOf, decideByRoll, decideByToken } from './checkin';
+import type { CheckinBody } from './checkin';
 import { computeChecksum } from './checksum';
 import { enrichTimeline, explainCard } from './explain';
 import { lookupInvariants } from './invariants';
 import { readmodelStatus } from './readmodel';
 import { ledgerSource, rebuildExam } from './replay';
 import { explainMarksChange } from './resultdoc';
-import { checkDob, isCalendarDate, maskName, normaliseRoll } from './security';
+import { ROLL_RE as ROLL_FORMAT, checkDob, isCalendarDate, maskName, normaliseRoll } from './security';
 import { LookupService } from './service';
+import { verifyToken } from './tokens';
 import { EXAM_WIDE, rollKey } from './timelinemap';
 
 export type LookupCtx = Pick<ServiceContext, 'cfg' | 'log' | 'pool' | 'redis' | 'clock'>;
@@ -42,6 +45,22 @@ const checkedDob = (v: string): string => {
   if (!isCalendarDate(v)) throw badRequest('dob is not a valid calendar date (YYYY-MM-DD)');
   return v;
 };
+
+/** A desk of a centre works for that centre only; scanning operations and administrators may work for any. */
+function ownCentre(c: Ctx, centreId: string): void {
+  const p = c.principal!;
+  if (p.role === 'centre' && p.centreId !== centreId) throw forbidden(`this account belongs to centre ${p.centreId ?? '(none)'}, not ${centreId}`);
+}
+
+const CheckinVerifyBody = z
+  .object({
+    centreId: z.string().min(1).max(32).describe('The centre whose door this is'),
+    shift: z.number().int().min(1).max(9).optional().describe('The shift being checked in; when absent any shift of this centre is accepted'),
+    token: z.string().min(1).max(128).optional().describe('The token in the admit card QR code (the last part of its link)'),
+    rollNo: z.string().min(1).max(32).optional().describe('A roll number typed in for a card that cannot be scanned'),
+  })
+  .strict()
+  .refine((b) => (b.token === undefined) !== (b.rollNo === undefined), { message: 'send exactly one of token or rollNo' });
 
 const services = new WeakMap<object, LookupService>();
 export function serviceFor(ctx: LookupCtx): LookupService {
@@ -106,6 +125,64 @@ export function routes(ctx: LookupCtx): RouteDef[] {
       params: z.object({ token: z.string().min(1).max(128).describe('Token printed in the admit card QR code') }),
       response: 'VerifyBody: {valid, status: VALID|SUPERSEDED|WITHDRAWN|UNKNOWN, cardVersion?, examName?, centre?:{name,district}, shift?:{label,date,startTime}, issuedAt?, invalidatedAt?, reason?}',
       handler: async (c) => sendJson(c, 200, await svc.verify((c.params as { token: string }).token)),
+    }),
+
+    /* -------------------------------------------------------------- exam-day check-in */
+    route({
+      method: 'get',
+      path: '/api/v1/exams/:examId/checkin/centre/:centreId',
+      summary: 'The centre and the shifts a check-in desk works with',
+      description:
+        'What the check-in desk shows in its header: the centre (name, district, address) and the exam with its shifts, from this service\'s own read model. ' +
+        'A centre account may ask about its own centre only (403 otherwise); scanning operations and administrators may ask about any.',
+      tags: ['Lookup', 'Exam-day check-in'],
+      auth: ['centre', 'scanning_ops'],
+      params: z.object({ examId, centreId: z.string().min(1).max(32) }),
+      response: '{examId, centre:{id,name,district,address}, exam:{name, shifts:[{id,label,date,startTime,endTime}]}}',
+      handler: async (c) => {
+        const p = c.params as { examId: string; centreId: string };
+        ownCentre(c, p.centreId);
+        c.res.setHeader('cache-control', 'no-store');
+        const row = await checkinCentre(pool, p.examId, p.centreId);
+        if (!row) throw notFound('This centre is not known for this examination.', 'CENTRE_NOT_FOUND');
+        return centreBodyOf(p.examId, row);
+      },
+    }),
+    route({
+      method: 'post',
+      path: '/api/v1/exams/:examId/checkin/verify',
+      summary: 'May the holder of this admit card be admitted at this centre and shift?',
+      description:
+        'Exam-day check-in. Send the token read from the QR code, or a roll number for a card that cannot be scanned. The answer is always 200 with a decision: ' +
+        'ADMIT, WRONG_CENTRE, WRONG_SHIFT, REPLACED, WITHDRAWN or NOT_RECOGNISED (a refusal is an answer, not an error). It is read from the read model at the moment of the request and is never cached, ' +
+        'so a card replaced a second ago is already REPLACED. Marking the candidate present is a separate call to POST /api/v1/exams/:examId/attendance. ' +
+        'Privacy: the answer never contains a name, photo, date of birth, phone, e-mail or accommodations. A roll number and seat appear only for a card of the caller\'s own centre; ' +
+        'for a card of another centre the answer names that centre (as the printed card does) and nothing about its holder. In roll-number mode an unknown roll number, a card that is no longer valid and a roll number seated elsewhere all get the same answer. ' +
+        'A centre account may check in for its own centre only (403). Each account is limited to 600 requests a minute.',
+      tags: ['Lookup', 'Exam-day check-in'],
+      auth: ['centre', 'scanning_ops'],
+      params: examParams,
+      body: CheckinVerifyBody,
+      response:
+        'CheckinVerifyBody: {examId, decision: ADMIT|WRONG_CENTRE|WRONG_SHIFT|REPLACED|WITHDRAWN|NOT_RECOGNISED, admit, message, rollNo?, seatNo?, cardVersion?, centre?:{id?,name,district}, shift?:{id,label,date,startTime,endTime}, reason?, invalidatedAt?}',
+      handler: async (c) => {
+        const { examId: exam } = c.params as { examId: string };
+        const b = c.body as { centreId: string; shift?: number; token?: string; rollNo?: string };
+        ownCentre(c, b.centreId);
+        if (!(await svc.limiter.allowCheckin(c.principal!.sub))) return rateLimited(c);
+        c.res.setHeader('cache-control', 'no-store');
+        const q = { centreId: b.centreId, ...(b.shift === undefined ? {} : { shift: b.shift }) };
+        let body: CheckinBody;
+        if (b.token !== undefined) {
+          const claims = verifyToken(ctx.cfg.qrSecret, b.token);
+          // a forged token never reaches the database
+          body = claims ? decideByToken(exam, claims, await checkinCardByToken(pool, exam, b.token), q) : { examId: exam, decision: 'NOT_RECOGNISED', admit: false, message: MSG_CODE_NOT_RECOGNISED };
+        } else {
+          const roll = normaliseRoll(b.rollNo!);
+          body = ROLL_FORMAT.test(roll) ? decideByRoll(exam, await checkinCardByRoll(pool, exam, roll), q) : { examId: exam, decision: 'NOT_RECOGNISED', admit: false, message: MSG_ROLL_NOT_SEATED };
+        }
+        return body;
+      },
     }),
 
     /* -------------------------------------------------------------- admit card status */
@@ -220,7 +297,7 @@ export function routes(ctx: LookupCtx): RouteDef[] {
         'Before it: 425 {code:"NOT_YET_PUBLISHED", publishAt} and no result data at all. After it: the candidate\'s document from the highest visible revision, ' +
         'with the history of earlier visible revisions (reason, marks, rank, per-candidate change) and the explanation of what changed. ' +
         'Unknown roll number and wrong date of birth give the identical 404 (constant-time comparison). Rate limited per IP; repeated wrong proofs lock the roll number for a while. ' +
-        'Served from Redis / an in-process cache with one primary-key query on a miss; works with scoring, results, cards and payments stopped.',
+        'Served from Redis or an in-process cache. Concurrent cold misses for the same visible revision set share indexed database reads. Works with scoring, results, cards and payments stopped.',
       tags: ['Lookup', 'Results', 'Public'],
       auth: 'public',
       params: examParams,

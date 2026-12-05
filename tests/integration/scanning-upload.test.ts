@@ -365,4 +365,24 @@ describe('scanning: resumable, idempotent uploads (invariant 4: no sheet lost or
     expect(await outboxEvents(h, 'sheet.read', examId)).toHaveLength(1);
     expect(sha256(h.store.objects.get(`sheets/${primaryImageKey(examId, s.rollNo)}`)!)).toBe(s.sha);
   });
+
+  it('SCAN-4 names a sheet.read announced for a sheet that is not stored - a made-up sheet id as well as one that is not even a uuid - and passes for the real ones', async () => {
+    const examId = uniqueExam('phantom');
+    const sheets = rolls(4).map((r, i) => makeSheet(r, 1, i));
+    await newBatch(h, examId, 'D01', 'B1', sheets.length);
+    for (const s of sheets) await uploadSheet(h, { examId, hubId: 'D01', batchId: 'B1', sheet: s });
+    await runJobs(h, { examId });
+    const scan4 = async () => (await invariants(h.deps, examId)).checks.find((c) => c.id === 'SCAN-4')!;
+    expect(await scan4()).toMatchObject({ ok: true, detail: { announcedInOutbox: 4, phantomExamples: [] } });
+
+    const real = (await outboxEvents(h, 'sheet.read', examId))[0]!;
+    const announce = (payload: object) =>
+      h.deps.pool.query(`insert into outbox (id, exchange, routing_key, priority, body) values (gen_random_uuid(), 'ph.events', 'sheet.read.v1', 0, $1)`, [JSON.stringify({ ...real, payload: { ...real.payload, ...payload } })]);
+    await announce({ rollNo: 'GHOST-1', sheetId: sheetIdOf(examId, 'GHOST-1') });
+    await announce({ rollNo: 'GHOST-2', sheetId: 'not-a-uuid' });
+    const found = await scan4();
+    expect(found.ok).toBe(false);
+    expect(found.detail).toMatchObject({ announcedInOutbox: 6 });
+    expect((found.detail as { phantomExamples: string[] }).phantomExamples.sort()).toEqual(['GHOST-1', 'GHOST-2']);
+  });
 });

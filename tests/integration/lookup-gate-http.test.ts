@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { QUEUES, GATEWAY_ROUTES } from '@ph/contracts';
 import { createRedis } from '@ph/kernel';
 import { LookupService } from '../../services/lookup/service';
@@ -402,6 +402,52 @@ describe('result lookup: caching never holds anything while the gate is closed',
 });
 
 describe('result lookup: Redis is optional', () => {
+  it('batches simultaneous cold misses and keeps each result and identity proof tied to its roll number', async () => {
+    const count = 150;
+    const x = await seed(count);
+    h.clock.advance(HOUR, x);
+    const service = new LookupService({ pool: h.db.pool, redis: null, clock: h.clock, qrSecret: SECRET, log: h.svc.d.log });
+    const query = vi.spyOn(h.db.pool, 'query');
+    try {
+      const lookups = Array.from({ length: count }, (_, i) => {
+        const n = i + 1;
+        return service.lookupPublic(x, roll(n), dobOf(n), `10.8.1.${n}`);
+      });
+      const wrongDob = service.lookupPublic(x, roll(3), dobOf(4), '10.8.2.1');
+      const unknown = service.lookupPublic(x, roll(count + 1), dobOf(1), '10.8.2.2');
+      const answers = await Promise.all(lookups);
+      for (const [i, answer] of answers.entries()) {
+        expect(answer.kind).toBe('ok');
+        if (answer.kind === 'ok') expect(JSON.parse(answer.body)).toMatchObject({ rollNo: roll(i + 1), rank: i + 1 });
+      }
+      expect((await wrongDob).kind).toBe('not_found');
+      expect((await unknown).kind).toBe('not_found');
+      const batches = query.mock.calls.map(([arg]: readonly unknown[]) => arg).filter((arg) => typeof arg === 'object' && arg !== null && 'name' in arg && arg.name === 'lk_entries');
+      expect(batches).toHaveLength(3);
+    } finally {
+      query.mockRestore();
+    }
+  });
+
+  it('records the visible revision when a cache fill succeeds after a circuit skip', async () => {
+    const x = await seed(2);
+    h.clock.advance(HOUR, x);
+    const service = new LookupService({ ...h.svc.d });
+    const guard = vi.spyOn(service.guard, 'run');
+    guard.mockImplementationOnce(async () => undefined); // rate limiter falls back locally
+    guard.mockImplementationOnce(async () => undefined); // Redis miss
+    guard.mockImplementationOnce(async () => undefined); // Redis bypasses the write
+    try {
+      expect((await service.lookupPublic(x, roll(1), dobOf(1), '10.8.3.1')).kind).toBe('ok');
+      expect(await cacheKeys(x)).toEqual([]);
+      expect((await service.lookupPublic(x, roll(2), dobOf(2), '10.8.3.2')).kind).toBe('ok');
+      await until(async () => (await h.redis.zrange(`resvk:${x}`, 0, -1)).includes('1'));
+      expect(await h.redis.exists(`res:${x}:${roll(2)}:1`)).toBe(1);
+    } finally {
+      guard.mockRestore();
+    }
+  });
+
   it('with Redis unreachable the lookup still answers correctly from Postgres (and does not stall)', async () => {
     const x = await seed(2);
     h.clock.advance(HOUR, x);
