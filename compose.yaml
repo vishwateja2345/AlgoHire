@@ -105,7 +105,9 @@ services:
       <<: *env
       ROLE: all
       RABBITMQ_MGMT_URL: http://rabbitmq:15672
-      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-6000}
+      RATE_LIMIT_PER_MIN: ${RATE_LIMIT_PER_MIN:-6000}                  # one address that is not signed in, per minute
+      RATE_LIMIT_ACCOUNT_PER_MIN: ${RATE_LIMIT_ACCOUNT_PER_MIN:-6000}  # one signed-in account
+      RATE_LIMIT_MACHINE_PER_MIN: ${RATE_LIMIT_MACHINE_PER_MIN:-60000} # one scan hub or service account
     ports: ["8080:8080"]
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]

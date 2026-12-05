@@ -7,17 +7,25 @@ import path from 'node:path';
 import { createProxyMiddleware } from 'http-proxy-middleware';
 import { GATEWAY_ROUTES, HEADERS, serviceUrl } from '@ph/contracts';
 import type { ServiceName } from '@ph/contracts';
-import { hitWindow } from '@ph/kernel';
+import { hitWindow, principalFromHeader } from '@ph/kernel';
 import type { ServiceContext } from '@ph/kernel';
 
 /**
  * Edge: one public origin for the SPA and every API. The route table lives in the contracts so what
  * a service documents is exactly what clients call (no path rewriting). The gateway is stateless:
- * it adds trace ids, a coarse per-IP rate limit and nothing else - authorisation is enforced by the
+ * it adds trace ids, a coarse rate limit and nothing else - authorisation is enforced by the
  * services themselves (defence in depth), never trusted to the edge alone.
+ *
+ * The rate limit is per ADDRESS for a caller that is not signed in (login, registration, public lookups: nothing else identifies them)
+ * and per ACCOUNT for a caller whose token verifies. A college lab or an office is one address with hundreds of people in it, and the
+ * scan hubs of one agency may share an uplink: one budget per address would make them throttle each other. A token that does not
+ * verify is treated as no token, so it can never buy a bigger budget than an anonymous caller.
  */
 export function mountEdge(app: Express, ctx: ServiceContext): void {
+  // requests a minute: one address that is not signed in | one signed-in account | one scan hub or service account
   const limit = Number(process.env.RATE_LIMIT_PER_MIN ?? 6000);
+  const accountLimit = Number(process.env.RATE_LIMIT_ACCOUNT_PER_MIN ?? 6000);
+  const machineLimit = Number(process.env.RATE_LIMIT_MACHINE_PER_MIN ?? 60_000);
   const proxies = new Map<ServiceName, RequestHandler>();
   // How many reverse proxies (load balancer, Caddy) sit in front of this gateway and append to X-Forwarded-For. 0 = the TCP peer
   // IS the client. Whatever the client itself put in the header is never believed: it would let anyone pick their own address and
@@ -86,9 +94,14 @@ export function mountEdge(app: Express, ctx: ServiceContext): void {
     const hit = GATEWAY_ROUTES.find((r) => r.match.test(req.originalUrl.split('?')[0]!));
     if (!hit) return next();
     try {
-      const n = await hitWindow(ctx.redis, `ip:${req.ip}`, 60);
-      if (n > limit) {
-        res.status(429).json({ error: { code: 'RATE_LIMITED', message: 'too many requests from this address' } });
+      const who = principalFromHeader(req.headers.authorization, ctx.cfg.jwtSecret);
+      const key = who ? `acct:${who.sub}` : `ip:${req.ip}`;
+      const max = !who ? limit : who.role === 'hub' || who.role === 'service' ? machineLimit : accountLimit;
+      const n = await hitWindow(ctx.redis, key, 60);
+      if (n > max) {
+        // the counter is a fixed one-minute window: the caller may try again when the next one starts
+        res.setHeader('retry-after', String(60 - (Math.floor(Date.now() / 1000) % 60)));
+        res.status(429).json({ error: { code: 'RATE_LIMITED', message: who ? 'too many requests from this account' : 'too many requests from this address', retryable: true }, traceId: res.getHeader(HEADERS.traceId) });
         return;
       }
     } catch {
