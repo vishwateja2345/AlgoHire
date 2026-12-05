@@ -2,11 +2,14 @@ import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createLogger, createRedis, loadConfig, signToken } from '@ph/kernel';
 import type { Redis, ServiceContext } from '@ph/kernel';
-import { mountEdge } from '../../services/gateway/edge';
+import { APP_CSP, mountEdge } from '../../services/gateway/edge';
 
 /**
  * The edge counts a signed-in account against its own budget and everybody else against their address. A fake upstream answers 200 so
@@ -17,9 +20,13 @@ let redis: Redis;
 let upstream: Server;
 let edge: Server;
 let base: string;
+let distDir: string;
 const cfg = loadConfig('gateway', 0, { database: false });
 
 beforeAll(async () => {
+  distDir = mkdtempSync(path.join(tmpdir(), 'ph-edge-'));
+  writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><title>app</title>');
+  process.env.WEB_DIST = distDir;
   process.env.TRUSTED_PROXY_HOPS = '1';
   process.env.RATE_LIMIT_PER_MIN = '4';
   process.env.RATE_LIMIT_ACCOUNT_PER_MIN = '6';
@@ -43,11 +50,12 @@ afterAll(async () => {
   edge.close();
   upstream.close();
   redis.disconnect();
-  for (const k of ['TRUSTED_PROXY_HOPS', 'RATE_LIMIT_PER_MIN', 'RATE_LIMIT_ACCOUNT_PER_MIN', 'RATE_LIMIT_MACHINE_PER_MIN', 'SERVICE_URL_LOOKUP']) delete process.env[k];
+  for (const k of ['TRUSTED_PROXY_HOPS', 'RATE_LIMIT_PER_MIN', 'RATE_LIMIT_ACCOUNT_PER_MIN', 'RATE_LIMIT_MACHINE_PER_MIN', 'SERVICE_URL_LOOKUP', 'WEB_DIST']) delete process.env[k];
+  rmSync(distDir, { recursive: true, force: true });
 });
 
 const address = () => `10.${Math.floor(Math.random() * 250) + 1}.${Math.floor(Math.random() * 250) + 1}.${Math.floor(Math.random() * 250) + 1}`;
-const token = (role: 'candidate' | 'hub' | 'service', sub = randomUUID(), secret = cfg.jwtSecret) => signToken({ sub, role }, secret);
+const token = (role: 'candidate' | 'hub' | 'service', sub: string = randomUUID(), secret: string = cfg.jwtSecret) => signToken({ sub, role }, secret);
 const get = (ip: string, bearer?: string) => fetch(`${base}/api/v1/verify/abc`, { headers: { 'x-forwarded-for': ip, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) } });
 const statuses = async (n: number, ip: string, bearer?: string): Promise<number[]> => {
   const out: number[] = [];
@@ -64,7 +72,7 @@ describe('gateway edge: who is counted', () => {
     const wait = Number(refused.headers.get('retry-after'));
     expect(wait).toBeGreaterThanOrEqual(1);
     expect(wait).toBeLessThanOrEqual(60);
-    const body = await refused.json();
+    const body = (await refused.json()) as { error: Record<string, unknown> };
     expect(body.error).toMatchObject({ code: 'RATE_LIMITED', message: 'too many requests from this address', retryable: true });
     expect(await statuses(2, address())).toEqual([200, 200]); // another address is unaffected
   });
@@ -77,13 +85,13 @@ describe('gateway edge: who is counted', () => {
     expect(await statuses(6, ip, b)).toEqual([200, 200, 200, 200, 200, 200]);
     const over = await get(ip, a);
     expect(over.status).toBe(429);
-    expect((await over.json()).error.message).toBe('too many requests from this account');
+    expect(((await over.json()) as { error: { message: string } }).error.message).toBe('too many requests from this account');
     expect((await get(ip, b)).status).toBe(429); // an account is limited too, just not by its neighbours
   });
 
   it('a scan hub or service account has the larger machine budget', async () => {
     const ip = address();
-    const hub = token('hub', 'hub-H01');
+    const hub = token('hub', `hub-${randomUUID()}`);
     expect((await statuses(30, ip, hub)).every((s) => s === 200)).toBe(true);
     expect((await get(ip, hub)).status).toBe(429);
     const service = token('service');
@@ -95,5 +103,21 @@ describe('gateway edge: who is counted', () => {
     const forged = token('hub', 'hub-H01', 'not-the-secret-of-this-platform');
     expect(await statuses(6, ip, forged)).toEqual([200, 200, 200, 200, 429, 429]);
     expect(await statuses(6, address(), 'garbage')).toEqual([200, 200, 200, 200, 429, 429]);
+  });
+});
+
+describe('gateway edge: browser protections', () => {
+  it('the app shell carries a content security policy that allows only its own origin, and API answers do not carry the strict one', async () => {
+    const shell = await fetch(`${base}/portal/admit-card`);
+    expect(shell.status).toBe(200);
+    expect(shell.headers.get('content-security-policy')).toBe(APP_CSP);
+    expect(APP_CSP).toContain("script-src 'self'");
+    expect(APP_CSP).toContain("object-src 'none'");
+    expect(APP_CSP).toContain("frame-ancestors 'none'");
+    expect(APP_CSP).not.toMatch(/unsafe-eval|script-src[^;]*unsafe-inline|\*/);
+    // a PDF or JSON response keeps only the framing rule: a strict policy there can stop the browser's own PDF viewer
+    const api = await get(address());
+    expect(api.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
+    for (const [h, v] of [['x-frame-options', 'DENY'], ['referrer-policy', 'strict-origin-when-cross-origin'], ['permissions-policy', 'camera=(self), microphone=(), geolocation=(), payment=()']]) expect(shell.headers.get(h as string)).toBe(v);
   });
 });

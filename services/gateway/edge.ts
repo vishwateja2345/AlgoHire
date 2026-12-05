@@ -21,6 +21,25 @@ import type { ServiceContext } from '@ph/kernel';
  * scan hubs of one agency may share an uplink: one budget per address would make them throttle each other. A token that does not
  * verify is treated as no token, so it can never buy a bigger budget than an anonymous caller.
  */
+/**
+ * What the single-page app needs and nothing more: its own scripts, styles (React writes inline style attributes), fonts and
+ * requests; images from itself, data: and blob: (the verifier's QR, photo previews); no plugins, no other site's framing, no
+ * base-tag or form hijacking. Sent with the HTML document only: a strict policy on a PDF response can stop the browser's own viewer.
+ */
+export const APP_CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "media-src 'self' blob:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
 export function mountEdge(app: Express, ctx: ServiceContext): void {
   // requests a minute: one address that is not signed in | one signed-in account | one scan hub or service account
   const limit = Number(process.env.RATE_LIMIT_PER_MIN ?? 6000);
@@ -116,6 +135,7 @@ export function mountEdge(app: Express, ctx: ServiceContext): void {
     app.use(express.static(dist, { index: false, maxAge: '1h', setHeaders: (res, file) => file.endsWith('.html') && res.setHeader('cache-control', 'no-cache') }));
     app.get(/^\/(?!api\/|internal\/|healthz|readyz|metrics|_chaos).*/, (_req, res) => {
       res.setHeader('cache-control', 'no-cache');
+      res.setHeader('content-security-policy', APP_CSP);
       res.sendFile(path.join(dist, 'index.html'));
     });
     ctx.log.info({ dist }, 'serving web app');
