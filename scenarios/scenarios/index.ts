@@ -20,6 +20,7 @@ import { scenario18 } from './18-merit-rebuild';
 import { scenario19 } from './19-privacy-authorisation';
 import { scenario20 } from './20-rolling-outages';
 import { scenario21 } from './21-chaos-soak';
+import { scenario22 } from './22-exam-day-checkin';
 
 export const SCENARIOS: readonly Scenario[] = [
   scenario01,
@@ -43,4 +44,5 @@ export const SCENARIOS: readonly Scenario[] = [
   scenario19,
   scenario20,
   scenario21,
+  scenario22,
 ];
