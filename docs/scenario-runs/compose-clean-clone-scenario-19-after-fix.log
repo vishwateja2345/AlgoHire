@@ -1,0 +1,269 @@
+
+#19 Privacy and authorisation matrix: nobody sees or changes what is not theirs (every route x every role, A attacks B, helpdesk masking, departments, hubs, boundaries)
+  exam s19-7-r6v6 · seed 7 · scale tiny
+  > staff logins
+  > exam, departments, key, centres
+  > 3 organic candidates apply and pay
+  > 20 seeded applicants
+  > allocation
+  > admit cards
+  > objections filed and paid
+  > answer sheets
+  > key final, scoring, normalisation, staged revision
+  > read back the canaries
+    PASS  canaries are distinct per person and exist (name, phone, e-mail, DOB, photo, sheet, QR)
+  > discover the route tables
+    discovered 158 routes in 14 components from openapi (158 external, 0 internal)
+    PASS  the route tables were discovered for every service
+    PASS  every public route is in the reviewed allow-list (a new public endpoint needs a security review)
+    PASS  the allow-list names no route that does not exist or is no longer public
+    0 routes are shadowed by a more general gateway row and cannot be called from outside: 
+  > the result is sealed before the announced minute
+    PASS  before the minute: a correct roll + DOB gets 425 and no data
+    PASS  before the minute: an unknown roll gets the same 425 (no oracle for who exists)
+    PASS  before the minute: the candidate's own result endpoint answers 425, no data
+    PASS  before the minute: the public statistics answer 425
+    PASS  before the minute: the notice board is empty
+    PASS  before the minute: the public status reveals only the announced minute
+    PASS  before the minute: no merit list, merit entry or selection list, not even for the results desk or the helpdesk
+    PASS  before the minute: a department has no selection list and an empty feed
+    PASS  before the minute: the helpdesk timeline says "not published yet" and shows no marks
+    PASS  before the minute: the helpdesk is not shown the normalised marks of the unpublished final run
+    PASS  before the minute: a candidate's own marks view withholds the normalised marks of the unpublished final run
+    PASS  before the minute: the ledger does not hand the unpublished marks, rows or selections to the helpdesk
+  > A replaces her photo (with every override trick); only A's card changes and the old QR dies
+    PASS  A uploads a new photo while naming B (query, header): the photo is A's
+    PASS  B and C keep their own photos (nobody else's upload changed them)
+    PASS  the replaced card shows as invalid in its QR code (SUPERSEDED), and the new one is valid
+    PASS  B's card was not touched by A's photo change (still VALID, version 1)
+    PASS  A downloads the new card (PDF)
+  > the announced minute passes; the result goes live; departments and candidates are notified
+    PASS  every candidate is selected into exactly one department (the feeds can show real cross-department separation)
+  > anonymous against 140 protected routes
+    PASS  anonymous -> 401 UNAUTHORIZED on all 140 non-public routes
+    PASS  every 401 is a clean JSON envelope with a trace id and no internals
+  > forged, tampered, expired and malformed tokens
+    PASS  19 forged / tampered / malformed tokens are all rejected with 401
+    PASS  other authorisation header styles (Basic, lower-case scheme, bare token) never authenticate
+    PASS  a token in the query string or a cookie is ignored (only the Authorization header authenticates)
+    PASS  control: the genuine token is accepted on the same call
+    PASS  a token minted with a 1 s lifetime is rejected after it expires
+    PASS  extending the expiry of a signed token invalidates its signature
+  > role matrix: 140 routes x 12 roles
+    PASS  role candidate: denied (403 FORBIDDEN, role check) on all 119 routes outside its desk
+    PASS  role admin: passes every role check by design (no route is outside its desk)
+    PASS  role controller: denied (403 FORBIDDEN, role check) on all 109 routes outside its desk
+    PASS  role finance: denied (403 FORBIDDEN, role check) on all 120 routes outside its desk
+    PASS  role scanning_ops: denied (403 FORBIDDEN, role check) on all 109 routes outside its desk
+    PASS  role reviewer: denied (403 FORBIDDEN, role check) on all 131 routes outside its desk
+    PASS  role key_expert: denied (403 FORBIDDEN, role check) on all 122 routes outside its desk
+    PASS  role results_officer: denied (403 FORBIDDEN, role check) on all 92 routes outside its desk
+    PASS  role helpdesk: denied (403 FORBIDDEN, role check) on all 107 routes outside its desk
+    PASS  role department: denied (403 FORBIDDEN, role check) on all 135 routes outside its desk
+    PASS  role hub: denied (403 FORBIDDEN, role check) on all 132 routes outside its desk
+    PASS  role centre: denied (403 FORBIDDEN, role check) on all 136 routes outside its desk
+    PASS  every denial is the kernel's role check (the handler never started, nothing was executed)
+  > role matrix: the right role is let in (never 401/403 FORBIDDEN)
+    PASS  role candidate: admitted on its 14 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role admin: admitted on its 83 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role controller: admitted on its 15 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role finance: admitted on its 8 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role scanning_ops: admitted on its 13 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role reviewer: admitted on its 6 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role key_expert: admitted on its 6 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role results_officer: admitted on its 38 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role helpdesk: admitted on its 25 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role department: admitted on its 4 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role hub: admitted on its 3 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role centre: admitted on its 2 routes (no 401, no FORBIDDEN, no 5xx)
+    matrix: candidate 14✓/119✗ · admin 83✓/0✗ · controller 15✓/109✗ · finance 8✓/120✗ · scanning_ops 13✓/109✗ · reviewer 6✓/131✗ · key_expert 6✓/122✗ · results_officer 38✓/92✗ · helpdesk 25✓/107✗ · department 4✓/135✗ · hub 3✓/132✗ · centre 2✓/136✗
+  > candidate isolation: A attacks B (and every other candidate)
+    PASS  candidate A: every "me" endpoint (9) contains none of the other candidates' data
+    PASS  candidate A: the "me" endpoints answer for the caller (no 5xx, no foreign identity)
+    PASS  candidate B: every "me" endpoint (9) contains none of the other candidates' data
+    PASS  candidate B: the "me" endpoints answer for the caller (no 5xx, no foreign identity)
+    PASS  A: GET applications/<B id> -> denied
+    PASS  A: GET applications/<B roll> -> denied
+    PASS  A: GET applications/me?candidateId=<B id> -> her own application, never B's
+    PASS  A: GET applications/me with header x-candidate-id -> her own application, never B's
+    PASS  A: GET applications/lookup?rollNo=<B roll> (helpdesk only) -> denied
+    PASS  A: GET applications/export (admin only) -> denied
+    PASS  A: GET applications/summary (staff only) -> denied
+    PASS  A: POST applications/<B>/withdraw (controller only) -> 403, B stays COMPLETE
+    PASS  A: PUT applications/me naming B (candidateId, rollNo, status, photo, name) changes nothing of B's
+    PASS  A: the same PUT does not rewrite A's protected fields either (status, fee, roll number, photo)
+    PASS  prototype-pollution body is handled (4xx, never 5xx) and does not elevate anyone
+    PASS  A and B each download their own photo (bytes match the upload) and the two differ
+    PASS  A: applications/me/photo?candidateId=<B> -> never B's photo
+    PASS  A: applications/me/photo with x-candidate-id -> never B's photo
+    PASS  A: applications/<B id>/photo -> never B's photo
+    PASS  A: applications/<B roll>/photo -> never B's photo
+    PASS  A: applications/me/../<B id>/photo -> never B's photo
+    PASS  A: photos/<B id> -> never B's photo
+    PASS  A: photo object key as a path -> never B's photo
+    PASS  A: payments/me lists only A's own intents, ledger lines and obligations
+    PASS  A: B's payment intent (a real id) answers exactly like an id that does not exist (404, same body)
+    PASS  A: her own intent, with its ledger lines (the receipt), is readable
+    PASS  A: the finance ledger (even filtered to B) -> 403
+    PASS  A: payments summary, refunds and disputes (finance) -> 403
+    PASS  A: resolving B's payment as a dispute -> 403, B's payment stays CAPTURED
+    PASS  A: paying B's objection batch answers like a batch that does not exist (404 NO_OBLIGATION), nothing is created
+    PASS  A: POST payments/fee with a body naming B, amount 1 and status CAPTURED -> still A's own intent at the real fee, nothing for B
+    PASS  Idempotency-Key replay across candidates: B using A's key gets B's own intent, never A's stored response
+    PASS  B's money is untouched by A's attempts: still one CHARGE of the exam fee, no refund
+    PASS  A and B download different admit-card PDFs, each named after its own roll number
+    PASS  A: cards/me/download?candidateId=<B> -> never B's card
+    PASS  A: cards/me/download with x-candidate-id -> never B's card
+    PASS  A: cards/<B id>/download -> never B's card
+    PASS  A: cards/<B roll>/download -> never B's card
+    PASS  A: cards/candidates/<B id> (helpdesk/controller only) -> never B's card
+    PASS  A: cards/runs (ops only) -> never B's card
+    PASS  A: cards/me/status is A's card (her centre and seat, no one else's)
+    PASS  public card status by roll alone shows the state only: no centre, seat, shift, name or accommodations
+    PASS  card lookup: B's roll with A's DOB answers exactly like an unknown roll (identical 404)
+    PASS  card lookup with the right roll + DOB shows B's own seat and nothing personal beyond it
+    PASS  A: the inbox holds only notifications addressed to A
+    PASS  A: timeline/<B roll> (helpdesk only) -> 403
+    PASS  A: timeline/me?rollNo=<B> ignores the override: A's own timeline
+    PASS  A: objections/me lists only A's own batches and objections (B's reason text never appears)
+    PASS  A: POST objections naming B files it under A (B has no objection at question 11)
+    PASS  A: the expert lists (objections, decide, summary) -> 403
+    PASS  A: results/me is A's own result
+    PASS  results/lookup: B's roll with A's DOB answers exactly like an unknown roll (identical 404)
+    PASS  A: scoring/marks/<B roll>, results/merit/<B roll>, results/merit (staff only) -> 403
+    PASS  A: scoring/marks/me is A's own marks with the trace to A's own sheet image
+    PASS  A: her own answer-sheet image is served (PNG)
+    PASS  A: B's answer-sheet image answers exactly like a sheet that does not exist (404)
+    PASS  A: B's sheet by hash, and B's sheet status, are 404 (the status is identical to a missing sheet)
+    PASS  A: asking for a specific image hash is staff-only, even for her own sheet (404)
+    PASS  A: case, padding and traversal variants of B's roll number never return B's image
+    PASS  A: 4 neighbouring roll numbers (sequential guessing): every other candidate's sheet and sheet status is 404
+    PASS  A: ... and indistinguishable from roll numbers that do not exist
+    PASS  public lookups of neighbouring rolls with A's DOB are the same generic 404 as unknown rolls
+    PASS  register with role/deptId/hubId/centreId/id in the body creates a plain candidate with a fresh id
+    PASS  auth/me?id=<B> still answers with the caller (A)
+  > mass assignment on forms, submit, fee and withdraw; forged bank and vendor callbacks (candidate D)
+    PASS  D: PUT applications/me with candidateId, rollNo, status COMPLETE, feeStatus PAID, waived, photo and role in the body: only the form fields are taken
+    PASS  D: POST submit naming B submits D (a fresh roll number, B's roll untouched)
+    PASS  D: POST payments/fee naming B, amount 1 paise and status CAPTURED creates D's own EXAM_FEE intent at the real fee, still PENDING
+    PASS  D's payment is D's alone: B's payments are unchanged (one CAPTURED exam fee, nothing pending for D's order)
+    PASS  bank and vendor webhooks: no signature, wrong key, signature of another body, zeros, empty body -> 401 (18 attempts, 3 endpoints)
+    PASS  a correctly signed callback is accepted for processing (200: it is only a trigger)
+    PASS  ... but a signed claim of payment moves no money: D's intent is not CAPTURED, no CHARGE in the ledger, the application is not COMPLETE
+    PASS  a signed duplicate capture claim for B (new event id) leaves exactly one CHARGE and no refund
+    PASS  D: POST withdraw naming A withdraws D only
+    PASS  ... A's admit card is still valid in its QR code (nobody else's withdrawal touched it)
+    PASS  the object store answers anonymous GET/list of photos, sheets and cards with 403 (or is not reachable at all): files are served only by the owning service
+  > GET sweep: every readable route x every principal, bodies scanned for canaries
+    210 requests
+    PASS  no canary of another person, no secret, no internals in 210 responses (153 with data)
+    PASS  nothing read with a token is publicly cacheable: all 153 answers are `private` or `no-store` (a shared kiosk's "back" button shows the next person nothing)
+  > helpdesk: masked identities, nothing sensitive, nothing early
+    PASS  helpdesk: application lookup shows a masked name and masked phone, no DOB, e-mail or photo
+    PASS  helpdesk: timeline shows the masked name only and no accessibility need (C needs a ground-floor seat)
+    PASS  helpdesk: seat assignments carry only roll, centre, shift and seat (no accessibility flags, no candidate id)
+    PASS  helpdesk: the merit entry of a candidate shows no unmasked name
+    PASS  helpdesk: the ledger replay holds no name, DOB, phone, e-mail, photo or sheet hash of any candidate
+    PASS  helpdesk: a trace of the application carries no personal data either
+    PASS  helpdesk: answer sheets (image and status) are not theirs to see (403)
+    PASS  helpdesk: there is no way to fetch a candidate photo (403)
+    PASS  helpdesk: the bulk export of applicants is admin only (403)
+    PASS  helpdesk: the unreached-candidates list carries ids only, no phone numbers
+  > departments: each sees only its own posts; the verifier rejects forged, tampered and replayed signatures
+    PASS  department 1: its selection holds only posts of department 1
+    PASS  department 1: department 2's selection answers 404, exactly like a department that does not exist
+    PASS  department 1: department 2's feed answers 404, exactly like a department that does not exist
+    PASS  department 1: department 2's deliveries answers 404, exactly like a department that does not exist
+    PASS  department 1: department 2's feed cursor (afterSeq) cannot be used to page through foreign entries
+    PASS  department 1: its signed feed lists no foreign post and no candidate selected elsewhere
+    PASS  department 1: listing all departments, generating, rotating a secret and editing department 2 -> 403
+    PASS  department 1: setting its webhook while naming department 2 changes only department 1
+    PASS  department 1: webhook URLs aimed at cloud metadata, credentials, file:, gopher: or javascript: are refused (400)
+    PASS  a department token without a deptId claim sees nothing (404)
+    PASS  the platform's real signed notifications pass the department's own verifier (no failures, none unverified)
+    PASS  verifier: the genuine signed entry (pulled from the feed) is accepted
+    PASS  verifier: a body altered after signing is rejected (401 BAD_SIGNATURE)
+    PASS  verifier: a forged signature is rejected (401)
+    PASS  verifier: a signature made with another department's secret is rejected (401)
+    PASS  verifier: a changed timestamp invalidates the signature (401)
+    PASS  verifier: missing signature headers are rejected (401)
+    PASS  verifier: a timestamp without a signature is rejected (401)
+    PASS  verifier: a validly signed request replayed 10 minutes later is rejected (401 STALE_TIMESTAMP)
+    PASS  verifier: a fresh pull of the same entry is signed anew and accepted (the platform re-signs, nobody can reuse an old header)
+  > hubs touch only their own batches and uploads; centres only their own attendance
+    PASS  hub 2 can create a batch under its own hub id
+    PASS  hub 2 opens an upload session of its own
+    PASS  hub 1 reading, appending to or abandoning hub 2's upload -> 404, exactly like an upload that does not exist
+    PASS  control: hub 2 still sees its own upload (untouched by hub 1's attempts)
+    PASS  hub 1 listing, reading, creating, uploading to or completing hub 2's batches -> 403
+    PASS  a hub token without a hubId claim cannot act for any hub (403)
+    PASS  hub 1 re-using hub 2's batch id under its own hub id learns nothing of hub 2's sheets and does not touch hub 2's batch
+    PASS  a hub cannot post attendance, read sheets or open the review queue (403)
+    PASS  centre C-001 posting attendance for centre C-002 -> 403
+    PASS  centre C-001 marking a candidate seated at another centre is REJECTED per entry, nothing recorded
+    PASS  a centre token without a centreId claim cannot post attendance (403)
+    PASS  none of those attempts changed the attendance of any candidate
+    PASS  a centre cannot list assignments, read the scanning summary or fetch a sheet (403)
+  > boundaries: internal routes, service token, chaos endpoints, forwarded headers
+    PASS  0 /internal/* routes: not served through the gateway to anonymous, admin or candidate callers
+    PASS  /internal/* is a clean 404 at the gateway (not the web app, not an upstream answer)
+    PASS  the gateway's own /_chaos endpoints refuse an admin JWT and a wrong service token (401)
+    PASS  the service token presented at the public edge elevates nobody (proxied routes and operator API both refuse it)
+    local stack: it runs on the documented development secrets by design, so the "no default secrets" checks are skipped (they run against any other base URL)
+    PASS  direct calls to 0 internal routes: anonymous 401, user JWTs (even admin) 403, a wrong service token refused
+    PASS  direct /_chaos/* on service ports refuses a user JWT (needs the service token)
+    PASS  simulator control planes through the gateway are admin only (a candidate gets 403)
+    PASS  simulator control planes through the gateway: anonymous -> 401
+    PASS  login rate limit holds when every attempt claims a different X-Forwarded-For / X-Real-IP (16 attempts, limit 10)
+    PASS  login: wrong password for a real account and an unknown e-mail are indistinguishable
+    PASS  login: a real e-mail with a wrong password answers exactly like an unknown e-mail (no account enumeration)
+  > public surface: QR verify, lookups, rate limits, timing
+    PASS  QR verify (A): exactly {cardVersion, centre, examName, issuedAt, shift, status, valid}, centre {name, district}, shift {label, date, startTime}
+    PASS  QR verify (A): no name, roll number, DOB, phone, e-mail, photo, seat or candidate id anywhere in the body
+    PASS  QR verify (B): exactly {cardVersion, centre, examName, issuedAt, shift, status, valid}, centre {name, district}, shift {label, date, startTime}
+    PASS  QR verify (B): no name, roll number, DOB, phone, e-mail, photo, seat or candidate id anywhere in the body
+    PASS  QR verify (C): exactly {cardVersion, centre, examName, issuedAt, shift, status, valid}, centre {name, district}, shift {label, date, startTime}
+    PASS  QR verify (C): no name, roll number, DOB, phone, e-mail, photo, seat or candidate id anywhere in the body
+    PASS  QR verify of a SUPERSEDED card: still no personal data, keys ⊆ {valid, status, cardVersion, examName, centre, shift, issuedAt, invalidatedAt, reason}
+    PASS  QR verify: tampered, truncated, extended, swapped-signature and case-changed tokens -> {valid:false, status:UNKNOWN} only
+    PASS  QR verify: an oversized token is a 400 validation error, not a crash
+    PASS  results lookup: unknown roll and wrong DOB are byte-identical 404s (status, body, headers)
+    PASS  results lookup, cold: an unknown roll and a wrong DOB on a roll nobody asked for yet are in the same timing class (medians 4.5 ms vs 3.0 ms over 12/12 samples)
+    PASS  results lookup, warm: asked again and again, an unknown roll and a wrong DOB are in the same timing class (medians 3.9 ms vs 3.0 ms over 7/7 samples)
+    PASS  results lookup: malformed, injected and NoSQL-style proofs are 400s with a validation envelope (never 200, never 5xx)
+    PASS  results lookup: repeated wrong proofs for one roll are cut off with 429 + Retry-After (limit 10 per window; cut off after 10 wrong proofs)
+    PASS  the lock is per roll number (it applies to every public proof of that roll, an attacker cannot switch endpoint)
+    PASS  a locked roll is refused before the DOB is even evaluated (fail closed: 429, a lucky guess cannot slip through)
+    PASS  one roll being locked does not lock anybody else (A still gets her result)
+    PASS  the public state endpoints keep serving ordinary traffic (no false positives from a flood guard)
+  > identity confusion: one roll number in two exams, near-miss proofs, login timing, personal responses never publicly cacheable
+    second exam s19-7-r6v6-b: the stranger X holds roll SG26000001; A holds SG26000001 in s19-7-r6v6
+    PASS  X (a stranger from another exam) asking for the sheet image or status of A's roll number, or of his own roll number which may be the same string: 404, exactly like a sheet that does not exist
+    PASS  X's "me" endpoints inside A's exam hold nothing of A, B or C (no canary, no 5xx)
+    PASS  X's roll number with X's own date of birth is no key to the result of whoever holds that roll number in A's exam (404)
+    PASS  the other way round: A inside X's exam sees nothing of X
+    PASS  control: C's roll number and date of birth give C's result (this also warms the caches on the path)
+    PASS  C's result is served for none of 10 near-miss proofs (neighbouring dates, other formats, NUL byte, an array, a different roll): never 200, nothing of C in any answer
+    PASS  ... and the proofs that get as far as the identity check all fail with the identical generic 404
+    PASS  the failed attempts did not disturb the owner: C still gets her result
+    PASS  login: an unknown e-mail takes as long as a known one with a wrong password (medians 30 ms vs 30 ms): no account enumeration by timing
+    PASS  a public response that carries a candidate's personal data (a result, or the seat with the right date of birth) is `no-store`/`private`, never publicly cacheable
+  > hygiene: no internals in any error, no 5xx on hostile input, nothing exposed in headers
+    PASS  hostile path parameters (54 requests as admin): no 5xx
+    PASS  ... and no stack trace, SQL, driver error, file path or internal address in any of those answers
+    PASS  malformed and over-long URLs (bad percent-encoding, traversal, 5 KB segments): 4xx, never 5xx, no internals
+    PASS  hostile bodies on a public endpoint (truncated, wrong type, nested 5000 deep, 2 MB string...): 4xx, never 5xx, no internals
+    PASS  login and register shrug off malformed JSON, wrong types and oversize passwords (4xx, no internals)
+    PASS  unusual methods (TRACE, OPTIONS, PATCH, PROPFIND, CONNECT) never echo the request or crash (no 5xx, no TRACE 200 with the request echoed)
+    PASS  no response header identifies the framework, server or upstream (x-powered-by, server, via...)
+    PASS  every API answer (5 sampled: public, personal, an error, a 404) carries X-Content-Type-Options: nosniff
+    PASS  no header value contains an internal address, path or connection string
+    PASS  CORS: an arbitrary origin is never allowed to read personal endpoints (no reflected Origin, no wildcard with credentials)
+    PASS  personal JSON is never served as anything but application/json (no sniffable type)
+    PASS  operational endpoints (/metrics, /readyz) at the public origin reveal no personal data or secrets
+    83 routes executed as an allowed role; 0 routes shadowed at the gateway
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #19 Privacy and authorisation matrix: nobody sees or changes what is not theirs (every route x every role, A attacks B, helpdesk masking, departments, hubs, boundaries)  (64.5s, 227 checks, exam s19-7-r6v6)
+
+1/1 scenarios passed (seed 7, scale tiny)

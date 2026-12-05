@@ -77,6 +77,7 @@ import {
   wrongAlgToken,
 } from '../lib/hardening';
 import type { Needle, Person, RouteInfo, StaffRole } from '../lib/hardening';
+import { DEPT_SIM_PORT, simUrlForPlatform } from '../lib/pubworld';
 import type { Scenario, ScenarioCtx } from '../lib/runner';
 
 /* ------------------------------------------------------------------------------------------------ the reviewed public surface */
@@ -860,9 +861,11 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     const simCtl = stack.sim('department-endpoint');
     await simCtl.post('/_reset', {}).catch(() => undefined);
     await simCtl.configure({ secrets: world.deptSecrets });
-    const hook = await call(mine, 'PUT', '/api/v1/departments/me/webhook', { body: { examId, url: `${directBase('department-endpoint', base)}/hook/${d1}`, deptId: d2 } });
+    // the address the PLATFORM reaches the endpoint at (a container name inside compose, localhost for host processes), not the one this runner uses
+    const platformHook = `${await simUrlForPlatform('department-endpoint', DEPT_SIM_PORT)}/hook/${d1}`;
+    const hook = await call(mine, 'PUT', '/api/v1/departments/me/webhook', { body: { examId, url: platformHook, deptId: d2 } });
     const after = (await call(pr.results_officer, 'GET', `${E}/departments`)).json?.departments as Array<{ deptId: string; webhookUrl: string | null }>;
-    ctx.check('department 1: setting its webhook while naming department 2 changes only department 1', hook.status === 200 && after.find((d) => d.deptId === d2)?.webhookUrl === before.find((d) => d.deptId === d2)?.webhookUrl && after.find((d) => d.deptId === d1)?.webhookUrl === `${directBase('department-endpoint', base)}/hook/${d1}`, { status: hook.status });
+    ctx.check('department 1: setting its webhook while naming department 2 changes only department 1', hook.status === 200 && after.find((d) => d.deptId === d2)?.webhookUrl === before.find((d) => d.deptId === d2)?.webhookUrl && after.find((d) => d.deptId === d1)?.webhookUrl === platformHook, { status: hook.status });
     const evil = ['http://169.254.169.254/latest/meta-data/', 'http://user:pass@example.com/hook', 'file:///etc/passwd', 'gopher://localhost:6379/_flushall', 'http://metadata.google.internal/', 'javascript:alert(1)'];
     const evilRes = await Promise.all(evil.map((url) => call(mine, 'PUT', '/api/v1/departments/me/webhook', { body: { examId, url } })));
     ctx.check('department 1: webhook URLs aimed at cloud metadata, credentials, file:, gopher: or javascript: are refused (400)', evilRes.every((r) => r.status === 400 && r.json?.error?.code === 'INVALID_WEBHOOK_URL'), evilRes.map((r) => r.status));
