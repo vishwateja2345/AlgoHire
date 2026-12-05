@@ -2,6 +2,12 @@
 
 ParikshaHub runs the fictional Saptagiri State Recruitment Board exam, from online applications and fee payments to seat allocation, admit cards, sheet scanning, scoring, result revisions and department selections. The gateway serves the React app and the API. PostgreSQL keeps each service’s state, RabbitMQ connects services and workers, Redis supports read paths and rate limits, and SeaweedFS stores photos, PDFs and sheet images.
 
+## Watch the walkthrough
+
+[Watch on Google Drive (2:27)](https://drive.google.com/file/d/1PhAWEfcbao6sCSrrhP_X1dGwTDFY6nsv/view?usp=drivesdk). See the architecture, follow one candidate from application to result, and watch the admit-card worker recover after three terminations in scenario 4.
+
+[![ParikshaHub walkthrough preview](docs/walkthrough-preview.jpg)](https://drive.google.com/file/d/1PhAWEfcbao6sCSrrhP_X1dGwTDFY6nsv/view?usp=drivesdk)
+
 ## Start the demo
 
 Run this command from the repository root with Docker Compose available.
@@ -73,8 +79,6 @@ docker compose restart cards-worker
 For a load test of service capacity from a single client, raise both per-address rate limits on a dedicated local stack, or use `--target edge` (a private gateway with the limit lifted). See [Load test](docs/loadtest.md) for the method, the measured numbers and the extrapolation to 20 lakh lookups in the first hour, and [Operations](docs/operations.md) for how to read the results.
 
 ## Submission links and documentation
-
-**Walkthrough (2:28).** [Watch on Google Drive](https://drive.google.com/file/d/1PhAWEfcbao6sCSrrhP_X1dGwTDFY6nsv/view?usp=drivesdk) for the architecture, a candidate journey and the recorded scenario 4 run. [Download the MP4](https://github.com/vishwateja2345/AlgoHire/releases/download/assessment/ParikshaHub-Walkthrough.mp4).
 
 **Run the app locally.** Use the [Docker Compose quick start](#start-the-demo). The repository includes [deployment configuration](deploy/README.md).
 

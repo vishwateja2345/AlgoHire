@@ -1,10 +1,10 @@
 # Walkthrough video (3 minutes)
 
-[Watch the assessment walkthrough (2:28)](https://drive.google.com/file/d/1PhAWEfcbao6sCSrrhP_X1dGwTDFY6nsv/view?usp=drivesdk) or [download the MP4](https://github.com/vishwateja2345/AlgoHire/releases/download/assessment/ParikshaHub-Walkthrough.mp4).
+[Watch the assessment walkthrough on Google Drive (2:27)](https://drive.google.com/file/d/1PhAWEfcbao6sCSrrhP_X1dGwTDFY6nsv/view?usp=drivesdk).
 
 The walkthrough shows the architecture, follows one candidate from application to published result, and shows a recorded run of scenario 4. The card worker was killed three times. All cards were issued, and the run checked the platform invariants. The footage uses a synthetic exam and identifies when the exam clock moves or the recording is sped up. See the [recording notes](../demo/README.md#what-is-real-what-is-staged-what-is-sped-up) for details.
 
-The walkthrough is the first part of a longer local film. The second part tours the public pages and staff desks. The [event and queue catalogue](events.md) names the producers, consumers, versions and retry rules behind the steps shown.
+The [event and queue catalogue](events.md) names the producers, consumers, versions and retry rules behind the steps shown.
 
 ## The narration
 
