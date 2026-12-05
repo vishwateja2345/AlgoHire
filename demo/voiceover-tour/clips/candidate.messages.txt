@@ -1,0 +1,1 @@
+Every message sent to the candidate is kept here.

@@ -1,0 +1,1 @@
+Scoring reads every sheet, then normalises across shifts so no shift is luckier.

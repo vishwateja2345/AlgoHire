@@ -1,0 +1,1 @@
+A candidate can look up a result with a roll number and date of birth.

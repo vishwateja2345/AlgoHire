@@ -1,0 +1,259 @@
+1
+00:00:00,300 --> 00:00:05,640
+Every role has a desk. We sign in as each: the public, the candidate, and the officials.
+
+2
+00:00:07,800 --> 00:00:12,360
+The public portal: notices, results, and a way to verify any admit card.
+
+3
+00:00:13,300 --> 00:00:17,410
+Every official notice, newest first, each opening to its full text.
+
+4
+00:00:18,300 --> 00:00:23,300
+Help works without signing in: self-service tools, and the questions candidates ask most.
+
+5
+00:00:24,300 --> 00:00:27,600
+A candidate can look up a result with a roll number and date of birth.
+
+6
+00:00:28,300 --> 00:00:31,970
+Anyone can check that an admit card is genuine without signing in.
+
+7
+00:00:32,800 --> 00:00:37,350
+Registering is one form, once. The profile serves every exam.
+
+8
+00:00:38,300 --> 00:00:41,140
+One sign-in page with a demo account for every desk.
+
+9
+00:00:41,800 --> 00:00:43,660
+First, the candidate.
+
+10
+00:00:44,300 --> 00:00:47,350
+Pick the account, confirm, and the portal opens.
+
+11
+00:00:48,300 --> 00:00:51,980
+The dashboard shows where the candidate stands and what happens next.
+
+12
+00:00:52,800 --> 00:00:55,920
+The application, submitted with a roll number issued.
+
+13
+00:00:56,800 --> 00:00:59,280
+The fee is paid through the bank with a receipt.
+
+14
+00:01:00,300 --> 00:01:03,720
+The admit card carries a QR code that anyone can verify.
+
+15
+00:01:04,800 --> 00:01:08,880
+After the exam, the answer key is published with a window for objections.
+
+16
+00:01:09,800 --> 00:01:13,660
+And the result? The candidate's rank, score, and selection status.
+
+17
+00:01:14,300 --> 00:01:17,490
+Every message sent to the candidate is kept here.
+
+18
+00:01:18,300 --> 00:01:19,370
+Next, finance.
+
+19
+00:01:20,300 --> 00:01:23,160
+Finance sees every payment and settles every dispute.
+
+20
+00:01:23,800 --> 00:01:27,180
+Fees paid, fees waived, and the total amount collected.
+
+21
+00:01:27,800 --> 00:01:31,330
+Disputes appear only when the bank and its confirmation disagree.
+
+22
+00:01:32,300 --> 00:01:33,880
+The Controller of Examinations.
+
+23
+00:01:34,800 --> 00:01:39,080
+The controller runs the exam: centres, seats, and admit cards.
+
+24
+00:01:39,800 --> 00:01:44,670
+Allocation seats everyone in exactly one place, and can prove it by running again.
+
+25
+00:01:45,300 --> 00:01:49,320
+Multiple centres, thousands of seats, across different shifts.
+
+26
+00:01:50,300 --> 00:01:53,270
+Admit cards are issued in bulk, within seconds.
+
+27
+00:01:54,300 --> 00:01:55,450
+The exam centre.
+
+28
+00:01:56,300 --> 00:01:59,090
+A centre's own login opens the check-in desk.
+
+29
+00:01:59,800 --> 00:02:04,180
+At the gate, a tablet scans each admit card and marks the candidate present.
+
+30
+00:02:04,800 --> 00:02:06,880
+The attendance count updates live.
+
+31
+00:02:07,800 --> 00:02:09,160
+Scanning operations.
+
+32
+00:02:09,800 --> 00:02:13,860
+Scanning operations watches the hubs, attendance, and the review queue.
+
+33
+00:02:14,800 --> 00:02:18,720
+Scanning hubs send in the sheets, with every received sheet accounted for.
+
+34
+00:02:19,800 --> 00:02:23,400
+Attendance. Every candidate marked present or absent.
+
+35
+00:02:24,300 --> 00:02:25,310
+The sheet reviewer.
+
+36
+00:02:26,300 --> 00:02:29,370
+Unreadable sheets wait here for a person to transcribe.
+
+37
+00:02:30,300 --> 00:02:34,100
+Every sheet requiring manual review is tracked until resolved.
+
+38
+00:02:34,800 --> 00:02:35,980
+The subject expert.
+
+39
+00:02:36,800 --> 00:02:40,200
+Subject experts publish the answer key and decide objections.
+
+40
+00:02:40,800 --> 00:02:44,260
+The answer key is versioned, with questions mapped to each shift.
+
+41
+00:02:45,300 --> 00:02:49,550
+Every candidate objection is decided here, before the key is finalised.
+
+42
+00:02:50,300 --> 00:02:51,490
+The results officer.
+
+43
+00:02:52,300 --> 00:02:56,680
+The results officer scores, normalises, publishes, and informs.
+
+44
+00:02:57,300 --> 00:03:02,430
+Scoring reads every sheet, then normalises across shifts so no shift is luckier.
+
+45
+00:03:03,300 --> 00:03:07,060
+The merit list ranks every candidate with a cut-off for every post.
+
+46
+00:03:07,800 --> 00:03:12,050
+Publication is gated. The result stays sealed until the scheduled release time.
+
+47
+00:03:12,800 --> 00:03:15,050
+Any correction becomes a numbered revision.
+
+48
+00:03:15,800 --> 00:03:18,920
+Selections are made per post against its vacancies.
+
+49
+00:03:19,800 --> 00:03:24,700
+Then a campaign reaches every candidate, with delivery tracked for every message.
+
+50
+00:03:25,300 --> 00:03:26,550
+The recruiting department.
+
+51
+00:03:27,300 --> 00:03:30,150
+Departments see only their own selected candidates.
+
+52
+00:03:30,800 --> 00:03:33,570
+Selections are mapped to posts and available vacancies.
+
+53
+00:03:34,300 --> 00:03:38,670
+The list arrives as a signed notification, delivered once and acknowledged.
+
+54
+00:03:39,300 --> 00:03:40,100
+The helpdesk.
+
+55
+00:03:40,800 --> 00:03:44,820
+The helpdesk finds any candidate and sees their whole story.
+
+56
+00:03:45,800 --> 00:03:48,870
+Search by roll number, and the candidate's timeline opens.
+
+57
+00:03:49,800 --> 00:03:55,210
+Application, payment, seat, card, check-in, result. Every step, with its time.
+
+58
+00:03:56,300 --> 00:03:57,340
+The platform admin.
+
+59
+00:03:58,300 --> 00:04:03,210
+The admin runs the platform: the clock, simulators, and fault injection.
+
+60
+00:04:04,300 --> 00:04:09,110
+The control room shows the whole exam at a glance, with the status of every component.
+
+61
+00:04:09,800 --> 00:04:13,900
+Integrity checks run across the platform, validating every rule.
+
+62
+00:04:14,800 --> 00:04:19,050
+For rehearsals, the admin can move the exam clock and break things on purpose.
+
+63
+00:04:19,800 --> 00:04:25,050
+The exam in numbers: applicants, centres, attendance, and every sheet scored.
+
+64
+00:04:26,800 --> 00:04:33,570
+The platform: independent services, integrity checks all holding, failure scenarios all passing.
+
+65
+00:04:34,400 --> 00:04:39,550
+That is ParikshaHub. Every desk, every number, every rule checked.

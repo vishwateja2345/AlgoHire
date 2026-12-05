@@ -1,1 +1,1 @@
-Thirty hubs upload sheets. Interrupted uploads resume; duplicates are ignored.
+Scanning hubs upload sheets. Interrupted uploads resume. Duplicates are ignored.

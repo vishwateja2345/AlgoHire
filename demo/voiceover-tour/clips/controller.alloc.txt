@@ -1,0 +1,1 @@
+Allocation seats everyone in exactly one place, and can prove it by running again.

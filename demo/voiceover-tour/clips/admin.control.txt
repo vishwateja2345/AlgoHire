@@ -1,0 +1,1 @@
+The control room shows the whole exam at a glance, with the status of every component.

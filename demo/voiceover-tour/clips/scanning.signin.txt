@@ -1,0 +1,1 @@
+Scanning operations watches the hubs, attendance, and the review queue.

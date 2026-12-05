@@ -1,1 +1,1 @@
-Slow work runs in the background: retried, then set aside after eight tries. Urgent cards go first.
+Slow work runs in the background, retried, then set aside after the retry limit.

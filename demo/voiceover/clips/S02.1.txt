@@ -1,1 +1,1 @@
-Thirteen services behind one front door. Each owns its database.
+Multiple services, one front door. Each owns its database.

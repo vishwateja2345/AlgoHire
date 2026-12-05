@@ -1,1 +1,1 @@
-At the gate, a tablet scans the QR code. The answer never depends on other services.
+A tablet scans the QR code at the gate. It never waits on other services.

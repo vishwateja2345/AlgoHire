@@ -1,0 +1,1 @@
+Disputes appear only when the bank and its confirmation disagree.

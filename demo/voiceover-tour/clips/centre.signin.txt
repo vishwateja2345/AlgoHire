@@ -1,0 +1,1 @@
+A centre's own login opens the check-in desk.

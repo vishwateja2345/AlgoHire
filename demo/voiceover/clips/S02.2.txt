@@ -1,1 +1,1 @@
-They never touch each other’s data. They only announce events.
+They never touch each other's data. They only announce events.

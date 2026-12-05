@@ -1,1 +1,1 @@
-Then all eighty platform checks run against the live system. Every one holds.
+Then platform integrity checks run live. Every one holds.

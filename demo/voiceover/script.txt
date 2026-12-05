@@ -1,0 +1,177 @@
+Pareeksha Hub, built for examinations at scale. How it's built, one candidate's journey, then we break it.
+
+Multiple services, one front door. Each owns its database.
+
+They never touch each other's data. They only announce events.
+
+A record and its announcement are saved together, so they never disagree.
+
+If a message arrives twice, it's acted on once.
+
+Slow work runs in the background, retried, then set aside after the retry limit.
+
+A candidate applies. The application and its announcement are saved together.
+
+He pays. A repeated bank callback still means one charge.
+
+Seat allocation is repeatable. Recompute it and the results match.
+
+Replacement cards go first. A replaced card stops verifying instantly.
+
+A tablet scans the QR code at the gate. It never waits on other services.
+
+Scanning hubs upload sheets. Interrupted uploads resume. Duplicates are ignored.
+
+Marks are normalised across shifts, then sealed until the announced minute.
+
+At the announced minute, the seal opens for everyone at once. The candidate sees their rank and selection status.
+
+The department gets a signed notification, delivered once, acknowledged, with numbered revisions.
+
+One timeline for the candidate. Every request can be followed across all services.
+
+Now we break it. Thousands of cards, and we kill the worker at different stages.
+
+Kill one, right after the run is planned.
+
+Kill two, after a batch is saved.
+
+Kill three, in the middle of a batch.
+
+Each time, the worker restarts and the work carries on.
+
+Every card accounted for, no gaps, no duplicates.
+
+Then platform integrity checks run live. Every one holds.
+
+Multiple rules, multiple failure scenarios, one command. Nothing lost, nothing counted twice.
+
+Every role has a desk. We sign in as each: the public, the candidate, and the officials.
+
+The public portal: notices, results, and a way to verify any admit card.
+
+Every official notice, newest first, each opening to its full text.
+
+Help works without signing in: self-service tools, and the questions candidates ask most.
+
+A candidate can look up a result with a roll number and date of birth.
+
+Anyone can check that an admit card is genuine without signing in.
+
+Registering is one form, once. The profile serves every exam.
+
+One sign-in page with a demo account for every desk.
+
+First, the candidate.
+
+Pick the account, confirm, and the portal opens.
+
+The dashboard shows where the candidate stands and what happens next.
+
+The application, submitted with a roll number issued.
+
+The fee is paid through the bank with a receipt.
+
+The admit card carries a QR code that anyone can verify.
+
+After the exam, the answer key is published with a window for objections.
+
+And the result? The candidate's rank, score, and selection status.
+
+Every message sent to the candidate is kept here.
+
+Next, finance.
+
+Finance sees every payment and settles every dispute.
+
+Fees paid, fees waived, and the total amount collected.
+
+Disputes appear only when the bank and its confirmation disagree.
+
+The Controller of Examinations.
+
+The controller runs the exam: centres, seats, and admit cards.
+
+Allocation seats everyone in exactly one place, and can prove it by running again.
+
+Multiple centres, thousands of seats, across different shifts.
+
+Admit cards are issued in bulk, within seconds.
+
+The exam centre.
+
+A centre's own login opens the check-in desk.
+
+At the gate, a tablet scans each admit card and marks the candidate present.
+
+The attendance count updates live.
+
+Scanning operations.
+
+Scanning operations watches the hubs, attendance, and the review queue.
+
+Scanning hubs send in the sheets, with every received sheet accounted for.
+
+Attendance. Every candidate marked present or absent.
+
+The sheet reviewer.
+
+Unreadable sheets wait here for a person to transcribe.
+
+Every sheet requiring manual review is tracked until resolved.
+
+The subject expert.
+
+Subject experts publish the answer key and decide objections.
+
+The answer key is versioned, with questions mapped to each shift.
+
+Every candidate objection is decided here, before the key is finalised.
+
+The results officer.
+
+The results officer scores, normalises, publishes, and informs.
+
+Scoring reads every sheet, then normalises across shifts so no shift is luckier.
+
+The merit list ranks every candidate with a cut-off for every post.
+
+Publication is gated. The result stays sealed until the scheduled release time.
+
+Any correction becomes a numbered revision.
+
+Selections are made per post against its vacancies.
+
+Then a campaign reaches every candidate, with delivery tracked for every message.
+
+The recruiting department.
+
+Departments see only their own selected candidates.
+
+Selections are mapped to posts and available vacancies.
+
+The list arrives as a signed notification, delivered once and acknowledged.
+
+The helpdesk.
+
+The helpdesk finds any candidate and sees their whole story.
+
+Search by roll number, and the candidate's timeline opens.
+
+Application, payment, seat, card, check-in, result. Every step, with its time.
+
+The platform admin.
+
+The admin runs the platform: the clock, simulators, and fault injection.
+
+The control room shows the whole exam at a glance, with the status of every component.
+
+Integrity checks run across the platform, validating every rule.
+
+For rehearsals, the admin can move the exam clock and break things on purpose.
+
+The exam in numbers: applicants, centres, attendance, and every sheet scored.
+
+The platform: independent services, integrity checks all holding, failure scenarios all passing.
+
+That is Pareeksha Hub. Every desk, every number, every rule checked.

@@ -1,1 +1,1 @@
-The department receives a signed notification: delivered once, acknowledged, and any correction is a numbered revision.
+The department gets a signed notification, delivered once, acknowledged, with numbered revisions.

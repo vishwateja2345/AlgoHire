@@ -1,1 +1,1 @@
-He pays at the bank. A repeated callback still means one charge.
+He pays. A repeated bank callback still means one charge.

@@ -1,1 +1,1 @@
-Pareeksha Hub: the platform behind a nine-lakh-candidate recruitment exam. How it’s built. One candidate’s journey. Then we break it.
+Pareeksha Hub, built for examinations at scale. How it's built, one candidate's journey, then we break it.

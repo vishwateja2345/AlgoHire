@@ -1,0 +1,1 @@
+The dashboard shows where the candidate stands and what happens next.

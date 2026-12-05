@@ -1,1 +1,1 @@
-Replacement cards go first. A replaced card stops verifying at once.
+Replacement cards go first. A replaced card stops verifying instantly.

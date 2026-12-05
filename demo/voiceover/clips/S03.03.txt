@@ -1,1 +1,1 @@
-Seat allocation is repeatable. Recompute it, and the results match.
+Seat allocation is repeatable. Recompute it and the results match.
