@@ -4,8 +4,11 @@ import { openStudio } from './recorder.mjs';
 import { BASE } from './lib.mjs';
 import { shots as pre } from './shots/pre-exam.mjs';
 import { shots as day } from './shots/exam-day.mjs';
+import { shots as tourA } from './shots/tour-a.mjs';
+import { shots as tourB } from './shots/tour-b.mjs';
+import { shots as tourC } from './shots/tour-c.mjs';
 
-const ALL = { ...pre, ...day };
+const ALL = { ...pre, ...day, ...tourA, ...tourB, ...tourC };
 const names = process.argv.slice(2);
 if (!names.length) {
   console.log(Object.keys(ALL).join('\n'));

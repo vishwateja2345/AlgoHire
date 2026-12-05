@@ -1,0 +1,83 @@
+/* The words of every page are in ../../narration.js, under `helpdesk.<segment id>`. */
+export const chapter = {
+  id: 'helpdesk',
+  part: 'Helpdesk',
+  role: { name: 'Helpdesk', job: 'Answers candidates: finds them, and sees their whole story on one timeline.', email: 'helpdesk@ssrb.demo', art: 'help', tone: 'blue' },
+  segments: [
+    { id: 'card', kind: 'card' },
+    {
+      id: 'signin',
+      kind: 'signin',
+      shot: 't-login-helpdesk',
+      sync: { mark: 'role-button', word: 'helpdesk' },
+      layout: 'flip',
+      kicker: 'Helpdesk · Sign-in',
+      window: 'Sign-in page',
+      title: 'Choose, confirm, in',
+      steps: [
+        { label: 'Choose the desk', mark: 'role-button' },
+        { label: 'Confirm', mark: 'dialog' },
+        { label: 'The desk opens', mark: 'desk-title' },
+      ],
+      camera: [
+        { t: 0, view: { x: 1290, y: 640, w: 1200, h: 620 }, air: 1 },
+        { t: 'mark:dialog', lead: 0.12, dur: 0.35, view: 'mark:dialog', air: 1.25 },
+        { t: 'mark:desk-title', lead: 0.05, dur: 0.5, view: { x: 500, y: 560, w: 1700, h: 560 }, air: 1 },
+      ],
+      callouts: [{ mark: 'role-row', label: 'Sign in as Helpdesk', lead: 0, hold: 0.45 }],
+    },
+    {
+      id: 'search',
+      kind: 'desk',
+      shot: 't-help-search',
+      sync: { mark: 'timeline', word: 'opens' },
+      layout: 'split',
+      kicker: 'Helpdesk · Lookup',
+      window: 'Helpdesk',
+      title: 'One roll number, one timeline',
+      camera: [
+        { t: 0, view: { x: 540, y: 560, w: 1700, h: 330 }, air: 1 },
+        { t: 'mark:timeline', lead: 0.35, dur: 0.55, view: { x: 540, y: 380, w: 1260, h: 900 }, air: 1 },
+      ],
+      callouts: [
+        { mark: 'form', label: 'Roll number', at: 'word:roll', hold: 1, side: 'bottom' },
+        { mark: 'timeline', label: 'The candidate’s timeline', lead: 0, hold: 1.2, tone: 'navy' },
+      ],
+      facts: [
+        { value: 'SG26000001', size: 52, label: 'the roll number looked up', at: 'word:number' },
+        { value: 'V*** G***', size: 52, label: 'the name stays masked', at: 'word:opens' },
+      ],
+    },
+    {
+      id: 'timeline',
+      kind: 'desk',
+      shot: 'helpdesk-timeline',
+      from: 5.7,
+      layout: 'flip',
+      kicker: 'Helpdesk · Timeline',
+      window: 'Candidate timeline',
+      title: 'The whole story, on one timeline',
+      bullets: [
+        { text: 'Application · 17:25:01', at: 'word:Application' },
+        { text: 'Payment · 17:25:01', at: 'word:payment' },
+        { text: 'Seat · 17:25:07', at: 'word:seat' },
+        { text: 'Admit card · 17:25:08', at: 'word:card' },
+        { text: 'Check-in · 13:52:11', at: 'word:checkin' },
+        { text: 'Result · 10:00:00', at: 'word:result' },
+      ],
+      camera: [
+        { t: 0, view: { cx: 1172, cy: 1001, z: 2 } },
+        { t: 'word:Every', dur: 0.7, view: { x: 540, y: 300, w: 1300, h: 1100 }, air: 1 },
+        { t: 'word:with', dur: 1.0, view: { x: 540, y: 120, w: 1300, h: 1100 }, air: 1 },
+      ],
+      sfx: [
+        { t: 'word:Application', kind: 'tick', gain: 0.5 },
+        { t: 'word:payment', kind: 'tick', gain: 0.5 },
+        { t: 'word:seat', kind: 'tick', gain: 0.5 },
+        { t: 'word:card', kind: 'tick', gain: 0.5 },
+        { t: 'word:checkin', kind: 'tick', gain: 0.5 },
+        { t: 'word:result', kind: 'tick', gain: 0.5 },
+      ],
+    },
+  ],
+};

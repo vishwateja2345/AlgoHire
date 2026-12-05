@@ -1,0 +1,98 @@
+/* The words of every page are in ../../narration.js, under `admin.<segment id>`. */
+export const chapter = {
+  id: 'admin',
+  part: 'Platform admin',
+  role: { name: 'Platform admin', job: 'Runs the platform: the clock, simulators, fault injection and the integrity checks.', email: 'admin@ssrb.demo', art: 'keys', tone: 'sun' },
+  segments: [
+    { id: 'card', kind: 'card' },
+    {
+      id: 'signin',
+      kind: 'signin',
+      shot: 't-login-admin',
+      layout: 'split',
+      kicker: 'Admin · Sign-in',
+      window: 'Sign-in page',
+      title: 'Choose, confirm, in',
+      steps: [
+        { label: 'Choose the desk', mark: 'role-button' },
+        { label: 'Confirm', mark: 'dialog' },
+        { label: 'The desk opens', mark: 'desk-title' },
+      ],
+      camera: [
+        { t: 0, view: { x: 1290, y: 700, w: 1200, h: 560 }, air: 1 },
+        { t: 'mark:dialog', lead: 0.12, dur: 0.35, view: 'mark:dialog', air: 1.25 },
+        { t: 'mark:desk-title', lead: 0.3, dur: 0.5, view: { x: 500, y: 1180, w: 1500, h: 260 }, air: 1 },
+        { t: 'word:simulators', dur: 0.5, view: { x: 540, y: 330, w: 1250, h: 200 }, air: 1 },
+      ],
+      callouts: [{ mark: 'role-row', label: 'Sign in as Platform admin', lead: 0, hold: 0.45 }],
+    },
+    {
+      id: 'control',
+      kind: 'desk',
+      shot: 't-admin-control',
+      sync: { mark: 'health', word: 'status' },
+      layout: 'flip',
+      kicker: 'Admin · Control room',
+      window: 'Control room',
+      title: 'The whole exam, at a glance',
+      camera: [
+        { t: 0, view: { x: 540, y: 560, w: 1610, h: 780 }, air: 1 },
+        { t: 'mark:health', lead: 0.8, dur: 0.6, view: { x: 540, y: 380, w: 1700, h: 520 }, air: 1 },
+      ],
+      callouts: [
+        { mark: 'stages', label: 'The exam, stage by stage', at: 'word:whole', hold: 1.2 },
+        { mark: 'health', label: 'Status in one strip', at: 'word:status', hold: 1.4 },
+      ],
+      facts: [
+        { value: 1514, label: 'applications complete', at: 'word:exam' },
+        { value: 26, suffix: ' of 26', label: 'components running', tone: 'good', at: 'word:status' },
+        { value: 0, label: 'failed messages', tone: 'good', at: 'word:every' },
+      ],
+    },
+    {
+      id: 'integrity',
+      kind: 'desk',
+      shot: 't-admin-integrity',
+      sync: { mark: 'last-rule', word: 'rule' },
+      layout: 'wide',
+      kicker: 'Admin · Integrity',
+      window: 'Integrity checks',
+      title: 'Every rule, checked',
+      camera: [{ t: 0, view: { x: 520, y: 740, w: 2000, h: 700 }, air: 1 }],
+      callouts: [
+        { mark: 'verdict', label: 'Every rule holding', lead: 0, hold: 1.2, tone: 'green' },
+        { mark: 'last-rule', label: 'Last rule: holding', lead: 0, hold: 0.8, tone: 'green' },
+      ],
+      facts: [
+        { value: 80, label: 'checks run', tone: 'good', at: 'word:run' },
+        { value: 13, label: 'services covered', at: 'word:platform' },
+        { value: 10, label: 'rules, all holding', tone: 'good', at: 'word:every' },
+      ],
+    },
+    {
+      id: 'diagnostics',
+      kind: 'desk',
+      shot: 't-admin-clock',
+      sync: { mark: 'party', word: 'on' },
+      speed: 1.6,
+      layout: 'split',
+      kicker: 'Admin · Rehearsal',
+      window: 'Control room · Diagnostics',
+      title: 'Move the clock, break things',
+      camera: [
+        { t: 0, view: { x: 541, y: 1150, w: 1973, h: 290 }, air: 1.12 },
+        { t: 'word:the', dur: 0.5, view: { x: 1000, y: 380, w: 900, h: 260 }, air: 1 },
+        { t: 'word:exam', dur: 0.5, view: { x: 540, y: 560, w: 1950, h: 880 }, air: 1.12 },
+        { t: 'mark:switches', lead: 0.5, dur: 0.5, view: { x: 540, y: 600, w: 1950, h: 700 }, air: 1.12 },
+      ],
+      callouts: [
+        { mark: 'clock', label: 'The exam clock', lead: 0, hold: 0.7 },
+        { mark: 'switches', label: 'Make it misbehave', lead: 0.1, hold: 1.3 },
+      ],
+      facts: [
+        { value: '66 d 16 h', size: 52, label: 'the exam clock, ahead of real time', at: 'word:rehearsals' },
+        { value: 25, label: 'messages silently dropped, on purpose', at: 'word:purpose' },
+      ],
+    },
+  ],
+};

@@ -73,6 +73,8 @@ export class Shot {
     this.dir = path.join(FOOTAGE, name);
     this.frames = [];
     this.marks = [];
+    this.clicks = [];
+    this.typing = [];
     this.pending = new Set();
     this.t0 = null;
     this.offset = 0;
@@ -162,22 +164,25 @@ export class Shot {
     return box;
   }
 
-  /** glide to an element, rest a moment, press and release */
+  /** glide to an element, rest a moment, press and release (the press time is kept in shot.json `clicks`, so the film can sound it) */
   async click(locator, { fx = 0.5, fy = 0.5, ms = 650, rest = 220 } = {}) {
     await this.point(locator, { fx, fy, ms });
     await sleep(rest);
     await this.page.mouse.down();
+    this.clicks.push({ t: Math.round(this.now()), x: Math.round(this.pos.x * this.dsf), y: Math.round(this.pos.y * this.dsf) });
     await sleep(70);
     await this.page.mouse.up();
     return this;
   }
 
-  /** type into the focused field like a person (a little uneven) */
+  /** type into the focused field like a person (a little uneven); the span is kept in shot.json `typing` */
   async type(text, { base = 52 } = {}) {
+    const t0 = Math.round(this.now());
     for (const ch of text) {
       await this.page.keyboard.type(ch);
       await sleep(base + Math.round(Math.sin(ch.charCodeAt(0) * 12.9898) * 18 + 10));
     }
+    this.typing.push({ t0, t1: Math.round(this.now()), n: text.length });
     return this;
   }
 
@@ -201,7 +206,7 @@ export class Shot {
     const durationMs = this.frames.length ? Math.max(this.frames.at(-1)[0] + 40, Math.round(this.now())) : 0;
     writeFileSync(
       path.join(this.dir, 'shot.json'),
-      JSON.stringify({ name: this.name, width: this.viewport.width * this.dsf, height: this.viewport.height * this.dsf, durationMs, startEpochMs: Math.round(this.t0 ?? 0), frames: this.frames, marks: this.marks }),
+      JSON.stringify({ name: this.name, width: this.viewport.width * this.dsf, height: this.viewport.height * this.dsf, durationMs, startEpochMs: Math.round(this.t0 ?? 0), frames: this.frames, marks: this.marks, clicks: this.clicks, typing: this.typing }),
     );
     return { name: this.name, frames: this.frames.length, seconds: +(durationMs / 1000).toFixed(2) };
   }

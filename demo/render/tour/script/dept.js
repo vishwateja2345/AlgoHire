@@ -1,0 +1,82 @@
+/* The words of every page are in ../../narration.js, under `dept.<segment id>`. */
+export const chapter = {
+  id: 'dept',
+  part: 'Recruiting department',
+  role: { name: 'Recruiting department', job: 'Receives the signed list of selected candidates for its posts.', email: 'dept01@ssrb.demo', art: 'verify', tone: 'blue' },
+  segments: [
+    { id: 'card', kind: 'card' },
+    {
+      id: 'signin',
+      kind: 'signin',
+      shot: 't-login-dept',
+      sync: { mark: 'role-button', word: 'Departments' },
+      speed: 1.3,
+      layout: 'split',
+      kicker: 'Department · Sign-in',
+      window: 'Sign-in page',
+      title: 'Choose, confirm, in',
+      steps: [
+        { label: 'Choose the desk', mark: 'role-button' },
+        { label: 'Confirm', mark: 'dialog' },
+        { label: 'The desk opens', mark: 'desk-title' },
+      ],
+      camera: [
+        { t: 0, view: { x: 1290, y: 120, w: 1210, h: 1320 }, air: 1 },
+        { t: 'mark:role-button', lead: 0.45, dur: 0.4, view: 'mark:role-row', air: 1.3 },
+        { t: 'mark:dialog', lead: 0.1, dur: 0.35, view: 'mark:dialog', air: 1.25 },
+        { t: 'mark:desk-title', lead: 0.6, dur: 0.5, view: { x: 60, y: 480, w: 2440, h: 660 }, air: 1 },
+      ],
+      callouts: [{ mark: 'role-row', label: 'A login for each department', lead: 0, hold: 0.45 }],
+      facts: [{ value: 'Revenue', size: 60, label: 'only its own selected candidates', at: 'word:selected' }],
+    },
+    {
+      id: 'selection',
+      kind: 'desk',
+      shot: 't-dept-home',
+      sync: { mark: 'posts', word: 'posts' },
+      speed: 1.5,
+      layout: 'flip',
+      kicker: 'Revenue · Posts',
+      window: 'Department portal',
+      title: 'Mapped to posts and vacancies',
+      camera: [
+        { t: 0, view: { x: 700, y: 800, w: 1100, h: 330 }, air: 1 },
+        { t: 'mark:posts', lead: 0.45, dur: 0.5, view: { x: 60, y: 270, w: 1500, h: 800 }, air: 1 },
+      ],
+      callouts: [
+        { mark: 'posts', label: 'Field Inspector 6, Senior Clerk 1', lead: 0.1, hold: 0.85, side: 'bottom' },
+        { mark: 'list', label: '6 of 6 vacancies filled', at: 'word:available', hold: 1.0, tone: 'green' },
+      ],
+      facts: [
+        { value: 7, label: 'selected for Revenue', at: 'word:Selections' },
+        { value: 2, label: 'posts: Field Inspector, Senior Clerk', at: 'word:posts' },
+        { value: 7, suffix: ' of 7', label: 'vacancies filled', tone: 'good', at: 'word:vacancies' },
+      ],
+    },
+    {
+      id: 'notice',
+      kind: 'desk',
+      shot: 't-dept-verify',
+      sync: { mark: 'verdict', word: 'end:acknowledged' },
+      layout: 'split',
+      kicker: 'Revenue · Notification',
+      window: 'Notifications',
+      title: 'Signed, delivered, acknowledged',
+      camera: [
+        { t: 0, view: 'cover' },
+        { t: 'mark:notification', lead: 0.12, dur: 0.45, view: { x: 800, y: 360, w: 1700, h: 480 }, air: 1 },
+        { t: 'mark:fields', lead: 0.35, dur: 0.5, view: { x: 60, y: 260, w: 1400, h: 1150 }, air: 1 },
+        { t: 'mark:verdict', lead: 0.35, dur: 0.45, view: { x: 1290, y: 260, w: 1210, h: 580 }, air: 1.12 },
+      ],
+      callouts: [
+        { mark: 'delivery', label: 'Delivered, acknowledged', lead: 0, hold: 0.4 },
+        { mark: 'lists', label: 'Signed by the Board', at: 'word:signed', hold: 0.7 },
+        { mark: 'verdict', label: 'Worked example in the portal', lead: 0.25, hold: 0.8, tone: 'navy', align: 'right' },
+      ],
+      facts: [
+        { value: 1, label: 'notification, numbered 1 to 1, none missing', at: 'word:once' },
+        { value: 'All 1', size: 64, label: 'acknowledged by the department’s server', tone: 'good', at: 'word:acknowledged' },
+      ],
+    },
+  ],
+};
