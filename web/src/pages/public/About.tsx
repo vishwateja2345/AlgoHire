@@ -305,7 +305,7 @@ export default function About() {
               </h2>
               <Figures
                 rows={[
-                  ['Applicants', 'Around 9 lakh, the scale the platform is built for'],
+                  ['Applicants', 'Large recruitment examinations, from the first application to the published result'],
                   ['Centres', `450, with 200 to 1,200 seats each, in ${DISTRICTS.length} districts`],
                   ['Examination', `${nShifts} shifts over ${days} days, with a different paper in each`],
                   ['Paper', `${questions} questions in each shift`],
@@ -314,7 +314,7 @@ export default function About() {
                   ['Objection fee', `${objection} for each question, refunded if the objection is upheld`],
                 ]}
               />
-              <p className="muted small">Fee, shifts and paper size are read from the examination’s configuration; the scale figures are the Board’s planning numbers.</p>
+              <p className="muted small">Fee, shifts and paper size are read from the examination’s configuration; the centre figures are the Board’s planning numbers.</p>
               <p className="lede-p">
                 The examination moves through ten stages, in order. {NOW_STAGES[j.phase] ? 'The saffron outline marks where this examination stands today.' : 'The saffron outline will mark where the examination stands once applications open.'}
               </p>

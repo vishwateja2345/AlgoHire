@@ -12,6 +12,8 @@ import type { Manifest, MeritItem, MeritPage, PostSelection, RollHistory, RollHi
 type View = 'merit' | 'posts' | 'roll';
 
 const where = (s: MeritItem['selection']): string => (s ? (s.postTitle ?? 'A post') : '');
+/** a post's title already names its department ("Revenue: Field Inspector"): the heading says it once */
+const postLine = (deptName: string, title: string): string => (title.startsWith(`${deptName}:`) ? title : `${deptName}: ${title}`);
 
 /* ------------------------------------------------------------------ merit list */
 function MeritList({ path, rev, all }: { path: (s: string) => string | null; rev: Manifest; all: Manifest[] }) {
@@ -210,9 +212,7 @@ function Posts({ path, rev }: { path: (s: string) => string | null; rev: Manifes
       {chosen ? (
         <section className="rd-cands" aria-label={`Selected for ${chosen.title}`}>
           <header>
-            <h4 className="cm-h">
-              {chosen.deptName}: {chosen.title}
-            </h4>
+            <h4 className="cm-h">{postLine(chosen.deptName, chosen.title)}</h4>
             <span className="muted">
               {fmtCount(filled(chosen))} selected of {fmtCount(chosen.vacancies)} vacancies
             </span>
