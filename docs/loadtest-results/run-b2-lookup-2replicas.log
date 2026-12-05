@@ -1,0 +1,62 @@
+machine: Apple M5, 10 cores, 16 GB, darwin 27.0.0, node v20.18.1; load average at start 32.3 / 34.7 / 36.2
+exam s12-1-oq26: results LIVE, announced minute 2026-12-04T20:08:29.000Z, exam clock offset 3581 s
+candidate pool: 1500 (applications export); hot set 30, cold 1470; mix: 80% hot, 18% cold (round robin), 2% wrong DOB; mix seed 698066
+1 extra lookup replica(s) started next to the running one: http://127.0.0.1:18337
+target: lookup (http://localhost:8110, http://127.0.0.1:18337: 2 replicas, round robin); lookup metrics http://localhost:8110
+load generator: 3 processes, 512 keep-alive connections, open loop; dependency probes beside the load: redis, postgres
+idle CPU of the processes under test (3 s, no load from here): lookup#1 0.027 cores, lookup#2 0.044 cores
+
+PHASE ramp: open loop, 3 s warm-up then 100, 200, 400, 600, 800, 1000, 1200, 1600, 2000, 2400, 3000 lookups/s for 8 s each
+  100/s                      offered   100/s  launched   100.1/s  goodput   100.1/s  p50    69.6 p95  1190.5 p99  1615.2 max  4114.8 ms  errors 0% {"200":781,"404":20}
+                             hot p50/p99 44.3/1555.3 (634)  cold 190.6/1983.5 (147, 147 distinct of 147)  wrong-DOB 404 359.6/1710.8 (20)
+                             cpu cores: lookup#1 0.1, lookup#2 0.1, generator 0.2 (3 proc); cpu ms/request: lookup#1 0.46, lookup#2 0.48, lookup 0.94; event-loop lag p99 ms: lookup#1 48.1, lookup#2 62.9; load 30.2 -> 32.1
+                             dependency round trip p50/p99/max ms beside the load: redis 17.7/1246.7/1246.7, postgres 23.3/1120.7/1120.7
+  200/s                      offered   200/s  launched   199.9/s  goodput   199.9/s  p50   527.2 p95  3640.9 p99  4402.4 max  5981.1 ms  errors 0% {"200":1569,"404":30}
+                             hot p50/p99 470/4174.5 (1270)  cold 862.6/5106 (299, 299 distinct of 299)  wrong-DOB 404 1315/5632.5 (30)
+                             cpu cores: lookup#1 0.1, lookup#2 0.1, generator 0.2 (3 proc); cpu ms/request: lookup#1 0.44, lookup#2 0.5, lookup 0.94; event-loop lag p99 ms: lookup#1 48.2, lookup#2 56.3; load 31.7 -> 34.7
+                             dependency round trip p50/p99/max ms beside the load: redis 29.3/1740.2/1740.2, postgres 24.6/1869.2/1869.2
+  400/s                      offered   400/s  launched   400.1/s  goodput   400.1/s  p50    26.7 p95   274.4 p99   443.8 max   690.1 ms  errors 0% {"200":3140,"404":61}
+                             hot p50/p99 18.5/348.2 (2550)  cold 64.1/501.8 (590, 590 distinct of 590)  wrong-DOB 404 85.4/690.1 (61)
+                             cpu cores: lookup#1 0.2, lookup#2 0.2, generator 0.3 (3 proc); cpu ms/request: lookup#1 0.44, lookup#2 0.4, lookup 0.83; event-loop lag p99 ms: lookup#1 63.4, lookup#2 56.1; load 34.4 -> 34.1
+                             dependency round trip p50/p99/max ms beside the load: redis 14.8/385.2/385.2, postgres 12.8/299.9/369.9
+  600/s                      offered   600/s  launched     600/s  goodput     600/s  p50    43.3 p95   342.5 p99   723.5 max  1202.6 ms  errors 0% {"200":4716,"404":84}
+                             hot p50/p99 35/500 (3811)  cold 85/1010.5 (905, 905 distinct of 905)  wrong-DOB 404 123.7/1202.6 (84)
+                             cpu cores: lookup#1 0.2, lookup#2 0.2, generator 0.3 (3 proc); cpu ms/request: lookup#1 0.35, lookup#2 0.31, lookup 0.66; event-loop lag p99 ms: lookup#1 72.4, lookup#2 76.7; load 33.9 -> 34
+                             dependency round trip p50/p99/max ms beside the load: redis 10.5/153.5/218.1, postgres 9.5/213/420.8
+  800/s                      offered   800/s  launched   799.9/s  goodput   799.9/s  p50  2952.4 p95  5081.8 p99  6830.9 max  7659.6 ms  errors 0% {"200":6271,"404":128}
+                             hot p50/p99 2672.1/5462.2 (5101)  cold 3605.1/7521.4 (1170, 1170 distinct of 1170)  wrong-DOB 404 3669.2/7540.7 (128)
+                             cpu cores: lookup#1 0.1, lookup#2 0.1, generator 0.2 (3 proc); cpu ms/request: lookup#1 0.25, lookup#2 0.21, lookup 0.46; event-loop lag p99 ms: lookup#1 148.9, lookup#2 140.2; load 33.5 -> 31.9
+                             dependency round trip p50/p99/max ms beside the load: redis 21.9/1378/1378, postgres 20.8/937.8/1341.6
+  1000/s                     offered  1000/s  launched  1000.1/s  goodput  1000.1/s  p50   200.3 p95  1454.2 p99  2006.9 max  2619.2 ms  errors 0% {"200":7844,"404":157}
+                             hot p50/p99 173.4/1776 (6446)  cold 357.7/2282 (1398, 1398 distinct of 1398)  wrong-DOB 404 304.2/2375.3 (157)
+                             cpu cores: lookup#1 0.3, lookup#2 0.2, generator 0.3 (3 proc); cpu ms/request: lookup#1 0.26, lookup#2 0.2, lookup 0.46; event-loop lag p99 ms: lookup#1 191.5, lookup#2 218.1; load 31 -> 31
+                             dependency round trip p50/p99/max ms beside the load: redis 19.4/427.3/427.3, postgres 15/987.4/987.4
+  1200/s                     offered  1200/s  launched    1200/s  goodput  1199.9/s  p50   252.8 p95    1248 p99  1602.7 max  2071.3 ms  errors 0% {"200":9411,"400":1,"404":188}
+                             hot p50/p99 213.9/1424.8 (7703)  cold 446.6/1814.3 (1708, 1470 distinct of 1708)  wrong-DOB 404 415.4/1931.9 (188)
+                             cpu cores: lookup#1 0.2, lookup#2 0.2, generator 0.2 (3 proc); cpu ms/request: lookup#1 0.21, lookup#2 0.22, lookup 0.43; event-loop lag p99 ms: lookup#1 201.9, lookup#2 190.4; load 31 -> 30.1
+                             dependency round trip p50/p99/max ms beside the load: redis 24.2/276.7/333.4, postgres 17.5/502.6/630.1
+  1600/s                     offered  1600/s  launched  1600.1/s  goodput  1600.1/s  p50    98.2 p95   711.2 p99   968.5 max  1418.9 ms  errors 0% {"200":12513,"404":288}
+                             hot p50/p99 88.7/821.3 (10170)  cold 161.5/1208 (2343, 1470 distinct of 2343)  wrong-DOB 404 165.8/1297.5 (288)
+                             cpu cores: lookup#1 0.3, lookup#2 0.3, generator 0.3 (3 proc); cpu ms/request: lookup#1 0.19, lookup#2 0.19, lookup 0.39; event-loop lag p99 ms: lookup#1 160.2, lookup#2 259.5; load 30.1 -> 30.6
+                             dependency round trip p50/p99/max ms beside the load: redis 10.9/167.8/225.8, postgres 8.7/125.2/143.1
+  2000/s                     offered  2000/s  launched  1999.9/s  goodput  1806.5/s  p50  2946.1 p95  4524.7 p99  4852.1 max  5428.1 ms  errors 9.7% {"200":14145,"400":2,"404":307} transport 1545 shed 1545
+                             hot p50/p99 2803.9/4767.3 (11564)  cold 3160.8/5102.8 (2581, 1470 distinct of 2581)  wrong-DOB 404 3363/5224.7 (307)
+                             cpu cores: lookup#1 0.3, lookup#2 0.3, generator 0.3 (3 proc); cpu ms/request: lookup#1 0.19, lookup#2 0.17, lookup 0.37; event-loop lag p99 ms: lookup#1 320.9, lookup#2 271.1; load 30.6 -> 33.7
+                             dependency round trip p50/p99/max ms beside the load: redis 34/1681.5/1681.5, postgres 30.9/460.3/706.9
+  2400/s                     offered  2400/s  launched    2400/s  goodput    2400/s  p50   439.1 p95  1536.3 p99  1841.1 max  3280.2 ms  errors 0% {"200":18813,"404":387}
+                             hot p50/p99 408/1774 (15388)  cold 656.5/2832 (3425, 1470 distinct of 3425)  wrong-DOB 404 598.3/2593.1 (387)
+                             cpu cores: lookup#1 0.4, lookup#2 0.3, generator 0.4 (3 proc); cpu ms/request: lookup#1 0.19, lookup#2 0.16, lookup 0.35; event-loop lag p99 ms: lookup#1 345.2, lookup#2 283.1; load 33.1 -> 35.1
+                             dependency round trip p50/p99/max ms beside the load: redis 13.2/403.4/483, postgres 12.8/298.8/363.1
+  3000/s                     offered  3000/s  launched    3000/s  goodput  1916.1/s  p50  3509.3 p95    4802 p99  5294.9 max  5795.5 ms  errors 36.1% {"200":15015,"400":1,"404":314} transport 8670 shed 8670
+                             hot p50/p99 3456.6/5250.4 (12250)  cold 3788.3/5628.9 (2765, 1470 distinct of 2765)  wrong-DOB 404 3759.4/5500.8 (314)
+                             cpu cores: lookup#1 0.2, lookup#2 0.2, generator 0.3 (3 proc); cpu ms/request: lookup#1 0.18, lookup#2 0.17, lookup 0.35; event-loop lag p99 ms: lookup#1 360.2, lookup#2 382.5; load 35.1 -> 35.7
+                             dependency round trip p50/p99/max ms beside the load: redis 14.6/756.6/800.6, postgres 13/388.7/665.4
+
+baseline step: 100/s (p95 1190.5 ms, p99 1615.2 ms)
+first degraded step: 3000/s: only 63.9% of the requests were answered (a queue is building); 36.1% errors ({"200":15015,"400":1,"404":314}, 0 timeouts, 8670 transport errors); p95 4802 ms is 4x the baseline 1190.5 ms; goodput fell to 1916.1/s from 2400/s
+highest rate meeting the SLO (errors <= 0.1%, p99 <= 1000 ms): 1600/s
+limiting component: redis: its round trip p99 was 756.6 ms beside the load (p50 14.6 ms) while the busiest Node process used only 0.2 cores; the machine hosting it was oversubscribed (load average 35.7 on 10 cores) (at 3000/s: lookup#1 0.2 cores, lookup#2 0.2 cores, load generator 0.3 cores in 3 process(es), round trip p99 redis 756.6 ms, postgres 388.7 ms, event-loop lag p99 lookup#2 382.5 ms, load average 35.7)
+cost of a lookup at 2400/s: 0.35 ms of lookup CPU per request (net of idle) -> one core of the lookup service = about 2857/s; 20 lakh in the first hour = 555.6/s on average = 0.2 cores, a 6x peak (3333.3/s) = 1.2 cores
+
+no early answer, no late "not yet", no wrong or leaking document in the whole run
+report: loadtest/results/run-b2-lookup-2replicas.json

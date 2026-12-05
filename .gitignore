@@ -22,3 +22,5 @@ loadtest/results/
 /web/tsconfig.cb.json
 /web/tsconfig.mine.json
 /web/tsconfig.rx.json
+# the curated load-test runs that docs/loadtest.md cites (ad-hoc output stays in loadtest/results/)
+!/docs/loadtest-results/*.log

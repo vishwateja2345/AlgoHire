@@ -1,0 +1,65 @@
+name: ci
+
+# Every push and pull request: the types, the unit tests, the web build, then the property and integration tests against real
+# Postgres, Redis, RabbitMQ and an S3-compatible store, and finally the container image. The scenarios (docs/solution.md section 7)
+# drive a running platform and are run on demand: `make scenarios`.
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Types, unit tests, web build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - run: npm run build -w web
+
+  integration:
+    name: Property and integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      # only the stores and the broker: the tests start the code under test themselves
+      - run: docker compose up -d --wait postgres redis rabbitmq seaweedfs
+      - name: Wait for the object store
+        run: |
+          for i in $(seq 1 30); do
+            curl -s -o /dev/null http://localhost:8333 && exit 0
+            sleep 2
+          done
+          echo "the object store did not answer" >&2
+          exit 1
+      - run: npm run test:property
+      - run: npm run test:integration
+      - name: Container logs after a failure
+        if: failure()
+        run: docker compose logs --tail=200
+
+  image:
+    name: Container image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build --target runtime -t parikshahub/app:ci .

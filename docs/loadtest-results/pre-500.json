@@ -1,0 +1,134 @@
+{
+  "at": "2026-12-04T20:22:59.182Z",
+  "label": "pre-500",
+  "exam": "s12-1-oq26",
+  "fixtureBuilt": false,
+  "candidates": 1500,
+  "poolSize": 1500,
+  "mix": {
+    "hot": 0.8,
+    "hotSet": 30,
+    "cold": 1470,
+    "wrongDob": 0.02
+  },
+  "target": "lookup",
+  "targetUrl": "http://localhost:8110",
+  "machine": {
+    "cpus": 10,
+    "model": "Apple M5",
+    "memGb": 16,
+    "platform": "darwin 27.0.0",
+    "node": "v20.18.1",
+    "loadAverageAtStart": [
+      28.4765625,
+      29.322265625,
+      31.7978515625
+    ]
+  },
+  "options": {
+    "rates": [
+      50,
+      100,
+      200,
+      400,
+      800,
+      1200,
+      1600,
+      2400,
+      3200
+    ],
+    "seconds": 8,
+    "warmupSeconds": 3,
+    "flushCache": true,
+    "maxInflight": 6000,
+    "sockets": 512,
+    "workers": 3,
+    "seed": 7,
+    "mixSeed": 759911
+  },
+  "steps": [
+    {
+      "name": "pre-minute (425 expected)",
+      "phase": "pre",
+      "rate": 500,
+      "seconds": 8,
+      "planned": 4000,
+      "launched": 3999,
+      "shed": 0,
+      "retried": 0,
+      "answered": 3999,
+      "status": {
+        "425": 3999
+      },
+      "transportErrors": 0,
+      "timeouts": 0,
+      "problems": 0,
+      "errors": 0,
+      "errorRate": 0,
+      "completionRatio": 1,
+      "goodputRps": 499.9,
+      "launchRps": 499.9,
+      "meanLagMs": 3,
+      "maxLagMs": 109.5,
+      "generatorLimited": false,
+      "p50": 58.3,
+      "p95": 244.1,
+      "p99": 380.5,
+      "max": 583.8,
+      "byKind": {
+        "hot": {
+          "n": 3210,
+          "p50": 59,
+          "p95": 247.2,
+          "p99": 379.7
+        },
+        "cold": {
+          "n": 708,
+          "p50": 57.2,
+          "p95": 237.1,
+          "p99": 380.7
+        },
+        "wrong": {
+          "n": 81,
+          "p50": 50.1,
+          "p95": 195.7,
+          "p99": 349.7
+        }
+      },
+      "distinctCold": 0,
+      "coldRequests": 0,
+      "cpuCores": {
+        "lookup": 0.3
+      },
+      "cpuMsPerRequest": {
+        "lookup": 0.61
+      },
+      "loopLagP99Ms": {
+        "lookup": 177.1
+      },
+      "generatorCores": 0.4,
+      "generatorProcesses": 3,
+      "rtt": {
+        "redis": {
+          "n": 66,
+          "p50": 44.9,
+          "p99": 537,
+          "max": 537
+        },
+        "postgres": {
+          "n": 105,
+          "p50": 20,
+          "p99": 184.9,
+          "max": 215.8
+        }
+      },
+      "loadavg": 28.5,
+      "loadavgBefore": 28.3,
+      "problemSamples": []
+    }
+  ],
+  "idleCores": {
+    "lookup": 0.034
+  },
+  "violations": []
+}

@@ -28,6 +28,15 @@ The overlay keeps `DEMO_MODE` and `CHAOS_ENABLED` off unless the environment fil
 
 The demo keeps the simulators, fault injection and demo logins switched on because reviewers need them (`DEMO_MODE=true`, `CHAOS_ENABLED=true`). Fault injection and the exam clock are only reachable with an `admin` token; the admin demo password is published, so treat the public instance as disposable: do not put real data on it, and rebuild it (`docker compose down -v && docker compose up -d --build`) after a review window. For anything real, set `DEMO_MODE=false` and `CHAOS_ENABLED=false`, change every credential and remove the demo accounts.
 
+**Production mode refuses unsafe configuration.** With `DEMO_MODE` off, every process checks its secrets before it opens a connection and exits with a non-zero status, naming each offender, if `JWT_SECRET`, `SERVICE_TOKEN`, `QR_SECRET` or `WEBHOOK_SECRET` is still the published development value or shorter than 16 characters. A forgotten secret therefore shows up as a container that will not start, never as an instance whose administrator tokens anyone who has read the repository can sign. Check it with `docker compose logs gateway | head`. The compose overlay already fails earlier, while the file is interpolated, if `DOMAIN` or a secret is missing.
+
+## Data stores and backups
+
+* **Postgres** holds every service's state, in one database and one role per service. Back it up with `pg_dump` per database (or a volume snapshot taken while it is quiet). After restoring a volume run `infra/postgres-permissions.sql` (see `docs/operations.md`) to reapply the isolation rules.
+* **Object storage** holds admit-card PDFs, photos and sheet images. Back up the `seaweedfs` volume with the database taken at the same time: a row without its object, or an object without its row, is what the integrity checks look for.
+* **Redis** holds caches, the exam clock offsets, locks and rate counters. It runs with the append-only file and no RDB snapshots (a background save of a large dataset stalled the lookup under load); only the clock offsets and locks matter after a restart and the append-only file restores them. Treat everything else in it as disposable.
+* **RabbitMQ** queues are durable and publishers wait for the broker's confirmation, so messages not yet consumed survive a broker restart. If the broker's volume is lost, the messages that were still waiting are lost with it. The ledger service keeps every event ever announced, and the lookup read model can be rebuilt from it (`docs/services/lookup.md`); the other services' state is in their own databases and does not depend on the broker.
+
 ## Other platforms
 
 Any host that can run Docker Compose works (a VPS, a cloud VM, a home server behind a tunnel). Managed container platforms need the same pieces: one image (`parikshahub/app`) started with different commands (see `compose.yaml`), PostgreSQL 16, Redis 7, RabbitMQ 3.13 and an S3-compatible store; the compose file is the executable description of that topology.

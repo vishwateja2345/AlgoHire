@@ -24,3 +24,4 @@ web/tsconfig.mine.json
 web/tsconfig.rx.json
 .env
 **/.env
+**/.scratch

@@ -1,0 +1,24 @@
+machine: Apple M5, 10 cores, 16 GB, darwin 27.0.0, node v20.18.1; load average at start 33.5 / 32.8 / 33.9
+exam s12-1-oq26: results LIVE, announced minute 2026-12-04T20:08:29.000Z, exam clock offset 3581 s
+candidate pool: 1500 (applications export); hot set 30, cold 1470; mix: 80% hot, 18% cold (round robin), 2% wrong DOB; mix seed 420901
+target: lookup (http://localhost:8110); lookup metrics http://localhost:8110
+load generator: 3 processes, 512 keep-alive connections, open loop; dependency probes beside the load: redis, postgres
+idle CPU of the processes under test (3 s, no load from here): lookup 0.076 cores
+
+PHASE pre-minute: 500 lookups/s for 8 s, exam clock 2026-12-04T20:06:59.422Z (the minute is 2026-12-04T20:08:29.000Z)
+  pre-minute (425 expected)  offered   500/s  launched   499.9/s  goodput   499.9/s  p50   117.8 p95    1333 p99  1595.1 max  2041.3 ms  errors 0% {"425":3999}
+                             hot p50/p99 117.6/1592.1 (3236)  cold 115.5/1611.7 (699, 0 distinct of 0)  wrong-DOB 404 200.6/1576.7 (64)
+                             cpu cores: lookup 0.3, generator 0.4 (3 proc); cpu ms/request: lookup 0.41; event-loop lag p99 ms: lookup 152.4; load 33.8 -> 36.1
+                             dependency round trip p50/p99/max ms beside the load: redis 35.9/772.7/772.7, postgres 15.5/1328.8/1328.8
+  every answer before the minute was a bare 425: yes
+
+PHASE the minute: 600 lookups/s through the minute (clock set 4 s before it, 9 s of load, tolerance for a late 425 500 ms)
+  the minute (425 then 200)  offered   600/s  launched     600/s  goodput     600/s  p50    21.6 p95   358.5 p99   553.9 max   904.1 ms  errors 0% {"200":3652,"404":58,"425":1690}
+                             hot p50/p99 16.8/394.4 (4339)  cold 55.1/644.3 (966, 966 distinct of 966)  wrong-DOB 404 27.1/904.1 (95)
+                             cpu cores: lookup 0.3, generator 0.3 (3 proc); cpu ms/request: lookup 0.42; event-loop lag p99 ms: lookup 164.5; load 36.1 -> 34.1
+                             dependency round trip p50/p99/max ms beside the load: redis 7.6/157.2/201.9, postgres 8.6/145.3/401.3
+  1690 x 425 then 3710 results; early answers 0, late 425s 0; first result started -197 ms after the minute, last "not yet" started -156.6 ms after it
+
+
+no early answer, no late "not yet", no wrong or leaking document in the whole run
+report: loadtest/results/run-p1-pre-minute.json
