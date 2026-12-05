@@ -1,0 +1,75 @@
+
+> parikshahub@1.0.0 scenario
+> tsx scenarios/cli.ts run 22 --seed 3 --scale medium
+
+
+#22 Exam-day check-in: a card is checked at the door, the candidate is marked present, and a desk that was offline converges
+  exam s22-3-4q3s · seed 3 · scale medium
+  > create exam s22-3-4q3s and seed 1500 applicants
+    exam s22-3-4q3s: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 1500 applicants (seed 3, 3 districts, needs 0, waivers 0)
+  > generate 3 centres in 3 districts and allocate
+    3 centres in 3 districts, capacity 1590 for 1500 candidates
+    allocation FULL APPLIED: 1500 seated in 51 ms (wall 312 ms)
+  > load seats and centres
+  > wait until the scanning service knows the 1500 seats
+  > release the admit cards and wait until all 1500 are issued
+    cards issued 0/1500 (queued 0)
+    PASS  the busiest desk (a centre and a shift) is big enough to play every part
+    desk C-003 shift 1: 248 seated = A 98 (card), B 49 (typed), Z 2 (offline device), E, F, W 97; other centre C-001
+  > read the live card of everybody who plays a part
+    PASS  every one of them holds exactly one issued card
+  > a genuine card, by QR code and by typed roll number, is admitted with what the printed card shows
+    PASS  40 candidates: the card and the roll number give the same ADMIT, with their own roll number, seat, centre and shift
+    PASS  checking is not recording: nobody is marked after checking
+  > the right card at the wrong shift, and a card of another centre, are refused with no more than the card shows
+    PASS  WRONG_SHIFT names the card’s own shift and the holder’s seat (the holder is seated here)
+    PASS  WRONG_CENTRE shows the centre printed on that card and NOTHING of the holder: no roll number, no seat, no card version
+  > a code nobody issued, a roll nobody holds, a roll of another centre: each gets one identical answer (nothing to enumerate)
+    PASS  a forged, cut, random, fixture or tampered code: the same NOT_RECOGNISED, no other field
+    PASS  an unknown roll and the roll of another centre are told apart by nobody: one NOT_RECOGNISED answer
+  > the admitted candidates are recorded present; a second scan of the same card only refreshes the time
+    PASS  everybody admitted is a new present record
+    PASS  the same card scanned again is admitted again
+    PASS  ... and recording it again changes nothing but the time (UPDATED)
+    PASS  the roll of the desk: seats / present / absent / not marked
+    PASS  the roll shows the device time of the latest record of each
+  > E uploads a new photo: the OLD card is refused as REPLACED, the NEW card is admitted, the old one never again
+    PASS  the new photo is accepted as version 2
+    PASS  REPLACED says why, when, and (at E’s own centre) whose seat it was
+    PASS  ... but at ANOTHER centre the same old card shows no roll number and no seat
+    PASS  the new card admits with its own version
+    PASS  the roll number reaches the CURRENT card
+    PASS  the old card is still refused after the new one was admitted
+  > F withdraws: the card is refused as WITHDRAWN and the seat leaves the roll
+    PASS  the withdrawal is accepted
+    PASS  WITHDRAWN is not admitted and names the holder only by roll number and seat
+    PASS  the roll number of a withdrawn candidate is answered exactly like an unknown roll
+    PASS  the roll lost one seat
+  > an offline device sends its entries late, out of order, duplicated, for a roll of another centre and for a roll nobody holds
+    PASS  158 attendance verdicts so far equal the last-write-wins model
+    PASS  the faults really were injected: stale, refreshed and rejected entries
+    PASS  every seat of the roll is where the model says (status and device time)
+  > closing the shift records everyone not checked in as absent, once; a later arrival flips to present, an older one does not
+    PASS  exactly W is still waiting
+    PASS  every waiting seat became an absent record
+    PASS  closing it again changes nothing (UPDATED, never a second record)
+    PASS  nobody is waiting; the present stay present
+    PASS  a latecomer’s card is still admitted after the shift was closed
+    PASS  ... and the later device time flips ABSENT to PRESENT
+    PASS  an arrival timed BEFORE the close does not undo it (STALE)
+    PASS  the closing roll: present / absent / not marked
+    PASS  all 354 attendance verdicts of the day equal the model
+    PASS  the final roll equals the model, seat by seat
+  > every answer carries only what the card shows; checking never changed the roll
+    PASS  110 answers: only the fields of the card (roll number and seat only for a candidate seated here), no person data
+    PASS  NOT_RECOGNISED and WRONG_CENTRE never carry a roll number or a seat
+    PASS  thirty more checks changed nothing on the roll
+  > who may use the door: a centre its own, staff who run it, nobody else; malformed requests are refused
+    PASS  19 calls: each role gets the answer its role is due
+    PASS  malformed requests are 400
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #22 Exam-day check-in: a card is checked at the door, the candidate is marked present, and a desk that was offline converges  (9.6s, 42 checks, exam s22-3-4q3s)
+
+1/1 scenarios passed (seed 3, scale medium)

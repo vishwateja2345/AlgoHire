@@ -16,6 +16,8 @@ Reads, except rebuild (idempotent: same history, same checksum); no `Idempotency
 | Route (`/api/v1/…`) | Caller | Behaviour; codes |
 |---|---|---|
 | `GET verify/:token` | public | always 200 `VALID/SUPERSEDED/WITHDRAWN/UNKNOWN`; bad signature = unprojected = `UNKNOWN`; no personal data |
+| `POST exams/:e/checkin/verify` | centre (own), scanning_ops | exam-day door check: body `{centreId, shift?}` plus either `token` or `rollNo`; always 200 with `decision` `ADMIT/WRONG_CENTRE/WRONG_SHIFT/REPLACED/WITHDRAWN/NOT_RECOGNISED`; never cached, so a card replaced a second ago is already `REPLACED`; 403 for another centre's desk; 429 above 600 a minute per account (`LOOKUP_RATE_CHECKIN_PER_MIN`) |
+| `GET exams/:e/checkin/centre/:centreId` | centre (own), scanning_ops | the desk's header: centre name, district, address, exam name and shifts; 404 `CENTRE_NOT_FOUND` |
 | `GET exams/:e/cards/me/status`, `…/results/me`, `…/timeline/me` | candidate | own data; results 425/404 |
 | `GET …/cards/status`, `POST …/cards/lookup` | public | roll alone: no seat; valid DOB adds seat; unknown roll and wrong DOB: identical 404; 429; prefer POST (DOB out of logs) |
 | `GET …/results/status`, `…/notifications`, `…/stats` | public | `NOT_ANNOUNCED/ANNOUNCED/LIVE`; visible revisions (`[]` early); stats: 425 early, one PK read; caches 1 s / 2 s / 5 s |
@@ -23,6 +25,10 @@ Reads, except rebuild (idempotent: same history, same checksum); no `Idempotency
 | `GET …/timeline/:rollNo` | helpdesk | masked name; 404 |
 | `GET …/readmodel/status`, `…/checksum`; `GET /internal/exams/:e/invariants` | results_officer; invariants: service token | counts, checksum; LOOK-1..8 |
 | `POST …/readmodel/rebuild` | admin | 409 `REBUILD_IN_PROGRESS`, 503 `LEDGER_UNAVAILABLE` |
+
+**Exam-day check-in** ([`checkin.ts`](../../services/lookup/checkin.ts), pure; reads in [`cardsview.ts`](../../services/lookup/cardsview.ts)). An invigilator scans the QR code of an admit card (or types the roll number of a card that cannot be scanned); the answer is read from `card_versions` in one indexed query (`card_versions_roll_idx` for the roll-number mode), so it is as current as the last `card.invalidated` the read model has seen and it works while every other service is down. Marking the candidate present is a separate, existing call (`POST attendance` in scanning), made with the device time of the scan, so a desk that was offline can send its scans hours later and the latest device time still wins (scenario 15).
+
+Privacy decision (invariant 10): the answer carries a decision, a sentence, the shift and the card's centre, and a roll number and seat **only for a card of the caller's own centre**; for another centre's card it names that centre, as the printed card in the invigilator's hand does, and nothing about its holder. No name, photo, date of birth, phone, e-mail or accommodations are ever loaded by the query. In roll-number mode an unknown roll number, a card that is no longer valid and a roll number seated elsewhere get one identical answer, so the endpoint cannot be used to find out who is where. A forged or tampered token never reaches the database. The decision is checked by a property test over random cards and desks (`tests/unit/lookup-checkin.test.ts`): it admits exactly when the card is valid, for this centre and for the chosen shift, and no answer ever contains a field outside the allow-list.
 
 ## 3. Events and jobs
 
@@ -52,7 +58,7 @@ Reads, except rebuild (idempotent: same history, same checksum); no `Idempotency
 | Redis down | `RedisGuard` (250 ms timeout, 3 s breaker) falls through to Postgres; limiters go per-process; the exam clock keeps its last offset (kernel `RedisClock`, polled every 250 ms) |
 | Postgres down | gate list stale ≤ 10 min (unit-tested); cached lookups should keep serving, misses 5xx (not killed live) |
 | rebuild | ledger down: 503 before deleting anything; mid-replay failure rolls back; exclusive per-exam lock: live handlers wait, readers keep serving |
-| overload | prefetch caps, 30-connection pool, single-flight misses, per-IP and failed-proof limits (10 failures lock a roll) |
+| overload | prefetch caps, 30-connection pool, single-flight per roll, cold reads batched up to 64 rolls for the same visible revision set, per-IP and failed-proof limits (10 failures lock a roll) |
 
 ## 6. Invariant checks
 
@@ -85,7 +91,7 @@ Env: kernel `ROLE` (`api|worker|all`, default `all`), `DATABASE_URL`, `REDIS_URL
 
 Scaling: N replicas of `ROLE=all` are safe by design (tests run parallel handlers against one database, not several processes): HTTP is stateless apart from TTL caches; writes are guarded by the inbox, per-exam advisory locks (card handlers), the conditional READY UPDATE and Redis-held limiter counters.
 
-At scale: 20 lakh lookups/hour is 556 req/s on average, below one process's measured rate. Expected to break first (reasoned, not measured): ingesting 9 lakh `result.rows`, the READY-time stats query, rebuild, the burst at the minute. Lookup sends no notifications.
+At scale: 20 lakh lookups/hour is 556 req/s on average, below one process's rate on a quiet machine (section 7). On the shared laptop under load average 24–36 one process met p99 ≤ 1 s up to 200–600 req/s, limited by the round trips of Redis and Postgres, not by its own CPU (0.2–0.4 cores): method, numbers and extrapolation in [the load test](../loadtest.md). Expected to break first (reasoned, not measured): ingesting 9 lakh `result.rows`, the READY-time stats query, rebuild, the burst at the minute. Lookup sends no notifications.
 
 Watch: `ph_messages_total{queue,outcome}`, `ph_http_request_seconds{route,status}`, `ph_outbox_published_total`; depth and DLQ of `q.lookup.*`; `readmodel/status` (`received < count` after the minute); failing invariants; 425/429/5xx rates.
 

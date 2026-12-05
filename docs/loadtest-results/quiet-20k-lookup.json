@@ -1,0 +1,575 @@
+{
+  "at": "2026-12-05T08:51:21.243Z",
+  "label": "quiet-20k",
+  "exam": "lt-7-60dr9",
+  "fixtureBuilt": true,
+  "candidates": 20000,
+  "poolSize": 20000,
+  "mix": {
+    "hot": 0.8,
+    "hotSet": 400,
+    "cold": 19600,
+    "wrongDob": 0.02
+  },
+  "target": "lookup",
+  "targetUrl": "http://localhost:8110",
+  "machine": {
+    "cpus": 10,
+    "model": "Apple M5",
+    "memGb": 16,
+    "platform": "darwin 27.0.0",
+    "node": "v20.18.1",
+    "loadAverageAtStart": [
+      9.37060546875,
+      12.59765625,
+      10.09765625
+    ]
+  },
+  "options": {
+    "rates": [
+      400,
+      800,
+      1600,
+      2400,
+      3200,
+      4800
+    ],
+    "seconds": 8,
+    "warmupSeconds": 3,
+    "flushCache": true,
+    "maxInflight": 6000,
+    "sockets": 512,
+    "workers": 3,
+    "replicas": 1,
+    "seed": 7,
+    "mixSeed": 184432
+  },
+  "steps": [
+    {
+      "name": "400/s",
+      "phase": "ramp",
+      "rate": 400,
+      "seconds": 8,
+      "planned": 3200,
+      "launched": 3201,
+      "shed": 0,
+      "retried": 0,
+      "answered": 3201,
+      "status": {
+        "200": 3134,
+        "404": 67
+      },
+      "codes": {},
+      "transportErrors": 0,
+      "timeouts": 0,
+      "problems": 0,
+      "errors": 0,
+      "errorRate": 0,
+      "completionRatio": 1,
+      "goodputRps": 400.1,
+      "launchRps": 400.1,
+      "meanLagMs": 0.6,
+      "maxLagMs": 11.5,
+      "generatorLimited": false,
+      "p50": 1.6,
+      "p95": 3.3,
+      "p99": 5.6,
+      "max": 58.2,
+      "byKind": {
+        "hot": {
+          "n": 2580,
+          "p50": 1.4,
+          "p95": 2.8,
+          "p99": 5
+        },
+        "cold": {
+          "n": 554,
+          "p50": 2.3,
+          "p95": 4.2,
+          "p99": 6.6
+        },
+        "wrong": {
+          "n": 67,
+          "p50": 2.8,
+          "p95": 4.9,
+          "p99": 58.2
+        }
+      },
+      "distinctCold": 554,
+      "coldRequests": 554,
+      "cpuCores": {
+        "lookup": 0.1
+      },
+      "cpuMsPerRequest": {
+        "lookup": 0.37
+      },
+      "loopLagP99Ms": {
+        "lookup": 11.3
+      },
+      "generatorCores": 0.2,
+      "generatorProcesses": 3,
+      "rtt": {
+        "redis": {
+          "n": 166,
+          "p50": 0.4,
+          "p99": 1.4,
+          "max": 1.9
+        },
+        "postgres": {
+          "n": 166,
+          "p50": 0.4,
+          "p99": 1.7,
+          "max": 5.1
+        }
+      },
+      "restarted": [],
+      "loadavg": 12.6,
+      "loadavgBefore": 13.9,
+      "problemSamples": []
+    },
+    {
+      "name": "800/s",
+      "phase": "ramp",
+      "rate": 800,
+      "seconds": 8,
+      "planned": 6400,
+      "launched": 6399,
+      "shed": 0,
+      "retried": 0,
+      "answered": 6399,
+      "status": {
+        "200": 6255,
+        "404": 144
+      },
+      "codes": {},
+      "transportErrors": 0,
+      "timeouts": 0,
+      "problems": 0,
+      "errors": 0,
+      "errorRate": 0,
+      "completionRatio": 1,
+      "goodputRps": 799.9,
+      "launchRps": 799.9,
+      "meanLagMs": 0.6,
+      "maxLagMs": 2.3,
+      "generatorLimited": false,
+      "p50": 1.3,
+      "p95": 2.4,
+      "p99": 3.7,
+      "max": 13.6,
+      "byKind": {
+        "hot": {
+          "n": 5083,
+          "p50": 1.1,
+          "p95": 2,
+          "p99": 3.1
+        },
+        "cold": {
+          "n": 1172,
+          "p50": 1.8,
+          "p95": 2.9,
+          "p99": 5.6
+        },
+        "wrong": {
+          "n": 144,
+          "p50": 2.2,
+          "p95": 3.2,
+          "p99": 5.2
+        }
+      },
+      "distinctCold": 1172,
+      "coldRequests": 1172,
+      "cpuCores": {
+        "lookup": 0.2
+      },
+      "cpuMsPerRequest": {
+        "lookup": 0.25
+      },
+      "loopLagP99Ms": {
+        "lookup": 11.1
+      },
+      "generatorCores": 0.2,
+      "generatorProcesses": 3,
+      "rtt": {
+        "redis": {
+          "n": 167,
+          "p50": 0.3,
+          "p99": 2.5,
+          "max": 2.5
+        },
+        "postgres": {
+          "n": 167,
+          "p50": 0.3,
+          "p99": 2.3,
+          "max": 2.6
+        }
+      },
+      "restarted": [],
+      "loadavg": 10.9,
+      "loadavgBefore": 12.6,
+      "problemSamples": []
+    },
+    {
+      "name": "1600/s",
+      "phase": "ramp",
+      "rate": 1600,
+      "seconds": 8,
+      "planned": 12800,
+      "launched": 12801,
+      "shed": 0,
+      "retried": 0,
+      "answered": 12801,
+      "status": {
+        "200": 12558,
+        "404": 243
+      },
+      "codes": {},
+      "transportErrors": 0,
+      "timeouts": 0,
+      "problems": 0,
+      "errors": 0,
+      "errorRate": 0,
+      "completionRatio": 1,
+      "goodputRps": 1600.1,
+      "launchRps": 1600.1,
+      "meanLagMs": 0.7,
+      "maxLagMs": 49.8,
+      "generatorLimited": false,
+      "p50": 1.1,
+      "p95": 2.1,
+      "p99": 10,
+      "max": 85.3,
+      "byKind": {
+        "hot": {
+          "n": 10304,
+          "p50": 1,
+          "p95": 1.8,
+          "p99": 8
+        },
+        "cold": {
+          "n": 2254,
+          "p50": 1.6,
+          "p95": 2.7,
+          "p99": 16.2
+        },
+        "wrong": {
+          "n": 243,
+          "p50": 1.9,
+          "p95": 3.5,
+          "p99": 31.4
+        }
+      },
+      "distinctCold": 2254,
+      "coldRequests": 2254,
+      "cpuCores": {
+        "lookup": 0.3
+      },
+      "cpuMsPerRequest": {
+        "lookup": 0.18
+      },
+      "loopLagP99Ms": {
+        "lookup": 11.1
+      },
+      "generatorCores": 0.2,
+      "generatorProcesses": 3,
+      "rtt": {
+        "redis": {
+          "n": 167,
+          "p50": 0.3,
+          "p99": 2.9,
+          "max": 11.9
+        },
+        "postgres": {
+          "n": 167,
+          "p50": 0.3,
+          "p99": 2.9,
+          "max": 10.8
+        }
+      },
+      "restarted": [],
+      "loadavg": 9.9,
+      "loadavgBefore": 10.9,
+      "problemSamples": []
+    },
+    {
+      "name": "2400/s",
+      "phase": "ramp",
+      "rate": 2400,
+      "seconds": 8,
+      "planned": 19200,
+      "launched": 19200,
+      "shed": 0,
+      "retried": 701,
+      "answered": 18706,
+      "status": {
+        "200": 18337,
+        "404": 369
+      },
+      "codes": {},
+      "transportErrors": 494,
+      "timeouts": 0,
+      "problems": 0,
+      "errors": 494,
+      "errorRate": 0.025729166666666668,
+      "completionRatio": 0.9742708333333333,
+      "goodputRps": 2338.3,
+      "launchRps": 2400,
+      "meanLagMs": 1.7,
+      "maxLagMs": 94.4,
+      "generatorLimited": false,
+      "p50": 1.3,
+      "p95": 29.9,
+      "p99": 462.6,
+      "max": 775,
+      "byKind": {
+        "hot": {
+          "n": 15020,
+          "p50": 1.2,
+          "p95": 24,
+          "p99": 423.9
+        },
+        "cold": {
+          "n": 3317,
+          "p50": 1.7,
+          "p95": 50.8,
+          "p99": 493.9
+        },
+        "wrong": {
+          "n": 369,
+          "p50": 2.1,
+          "p95": 50.4,
+          "p99": 521.2
+        }
+      },
+      "distinctCold": 3414,
+      "coldRequests": 3414,
+      "cpuCores": {
+        "lookup": 0.4
+      },
+      "cpuMsPerRequest": {
+        "lookup": 0.19
+      },
+      "loopLagP99Ms": {
+        "lookup": 19.4
+      },
+      "generatorCores": 0.4,
+      "generatorProcesses": 3,
+      "rtt": {
+        "redis": {
+          "n": 164,
+          "p50": 0.4,
+          "p99": 22.9,
+          "max": 59.2
+        },
+        "postgres": {
+          "n": 164,
+          "p50": 0.4,
+          "p99": 14.3,
+          "max": 54.3
+        }
+      },
+      "restarted": [],
+      "loadavg": 9.4,
+      "loadavgBefore": 9.9,
+      "problemSamples": [
+        "transport: ECONNRESET",
+        "transport: ECONNRESET",
+        "transport: ECONNRESET",
+        "transport: ECONNRESET",
+        "transport: ECONNRESET"
+      ]
+    },
+    {
+      "name": "3200/s",
+      "phase": "ramp",
+      "rate": 3200,
+      "seconds": 8,
+      "planned": 25600,
+      "launched": 25599,
+      "shed": 0,
+      "retried": 0,
+      "answered": 25599,
+      "status": {
+        "200": 25049,
+        "404": 550
+      },
+      "codes": {},
+      "transportErrors": 0,
+      "timeouts": 0,
+      "problems": 0,
+      "errors": 0,
+      "errorRate": 0,
+      "completionRatio": 1,
+      "goodputRps": 3199.9,
+      "launchRps": 3199.9,
+      "meanLagMs": 0.7,
+      "maxLagMs": 17.9,
+      "generatorLimited": false,
+      "p50": 1.4,
+      "p95": 4.3,
+      "p99": 55.6,
+      "max": 130.4,
+      "byKind": {
+        "hot": {
+          "n": 20528,
+          "p50": 1.2,
+          "p95": 3.4,
+          "p99": 50.6
+        },
+        "cold": {
+          "n": 4521,
+          "p50": 2,
+          "p95": 6.3,
+          "p99": 92.3
+        },
+        "wrong": {
+          "n": 550,
+          "p50": 2.5,
+          "p95": 5.3,
+          "p99": 89.8
+        }
+      },
+      "distinctCold": 4521,
+      "coldRequests": 4521,
+      "cpuCores": {
+        "lookup": 0.6
+      },
+      "cpuMsPerRequest": {
+        "lookup": 0.18
+      },
+      "loopLagP99Ms": {
+        "lookup": 15.9
+      },
+      "generatorCores": 0.3,
+      "generatorProcesses": 3,
+      "rtt": {
+        "redis": {
+          "n": 166,
+          "p50": 0.4,
+          "p99": 15,
+          "max": 23.3
+        },
+        "postgres": {
+          "n": 166,
+          "p50": 0.4,
+          "p99": 8,
+          "max": 14.7
+        }
+      },
+      "restarted": [],
+      "loadavg": 8.6,
+      "loadavgBefore": 9.4,
+      "problemSamples": []
+    },
+    {
+      "name": "4800/s",
+      "phase": "ramp",
+      "rate": 4800,
+      "seconds": 8,
+      "planned": 38400,
+      "launched": 38400,
+      "shed": 0,
+      "retried": 0,
+      "answered": 38400,
+      "status": {
+        "200": 37678,
+        "404": 722
+      },
+      "codes": {},
+      "transportErrors": 0,
+      "timeouts": 0,
+      "problems": 0,
+      "errors": 0,
+      "errorRate": 0,
+      "completionRatio": 1,
+      "goodputRps": 4800,
+      "launchRps": 4800,
+      "meanLagMs": 0.7,
+      "maxLagMs": 11.6,
+      "generatorLimited": false,
+      "p50": 1.9,
+      "p95": 137.6,
+      "p99": 227.2,
+      "max": 1173,
+      "byKind": {
+        "hot": {
+          "n": 30828,
+          "p50": 1.7,
+          "p95": 115.8,
+          "p99": 176.8
+        },
+        "cold": {
+          "n": 6850,
+          "p50": 2.8,
+          "p95": 214.1,
+          "p99": 272.3
+        },
+        "wrong": {
+          "n": 722,
+          "p50": 3.3,
+          "p95": 233.8,
+          "p99": 301.7
+        }
+      },
+      "distinctCold": 6850,
+      "coldRequests": 6850,
+      "cpuCores": {
+        "lookup": 0.8
+      },
+      "cpuMsPerRequest": {
+        "lookup": 0.17
+      },
+      "loopLagP99Ms": {
+        "lookup": 35.9
+      },
+      "generatorCores": 0.5,
+      "generatorProcesses": 3,
+      "rtt": {
+        "redis": {
+          "n": 167,
+          "p50": 0.4,
+          "p99": 8.3,
+          "max": 19.6
+        },
+        "postgres": {
+          "n": 167,
+          "p50": 0.4,
+          "p99": 6.2,
+          "max": 8.3
+        }
+      },
+      "restarted": [],
+      "loadavg": 9.4,
+      "loadavgBefore": 8.6,
+      "problemSamples": []
+    }
+  ],
+  "idleCores": {
+    "lookup": 0.006
+  },
+  "knee": {
+    "baseline": {
+      "rate": 400,
+      "p95": 3.3,
+      "p99": 5.6
+    },
+    "firstDegraded": {
+      "rate": 4800,
+      "reasons": [
+        "p95 137.6 ms is 41.7x the baseline 3.3 ms"
+      ]
+    },
+    "maxGoodRate": 3200,
+    "limiting": "a dependency not measured here (Redis or Postgres: compare `docker stats`), no Node process saturated",
+    "detail": "at 4800/s: lookup 0.8 cores, load generator 0.5 cores in 3 process(es), round trip p99 redis 8.3 ms, postgres 6.2 ms, event-loop lag p99 lookup 35.9 ms, load average 9.4"
+  },
+  "capacityHint": {
+    "atRate": 4800,
+    "cpuMsPerRequest": 0.17,
+    "perCore": 5882,
+    "averageRps": 555.6,
+    "averageCores": 0.1,
+    "peak6xCores": 0.6
+  },
+  "violations": []
+}

@@ -73,6 +73,7 @@ Test runs, Apple M5 (16 GB), Postgres, RabbitMQ, Redis in Docker; service, three
 
 | What | Result |
 |---|---|
+| **20,000 targets, real pipeline** (5 Dec, the fixture of the load test: publication, planner, both vendor simulators, receipts, escalation) | window scaled to 40 s: 3,600 SMS (100/s cap) and 16,400 WhatsApp planned; planning done 12 s after publication; **all 20,000 reached, 74 s after publication** (the 34 s beyond the window are the receipt time-outs); 83 SMS and 15 WhatsApp sends got no receipt (2.3% and 0.1%, the vendors' configured drop rates) and were reached another way; no open alert |
 | 1 lakh targets, no broker | ingest 8.9–21.7k rows/s; plan 3.2–6.7k notifications/s, first send 0.3–0.6 s; reconciler 3.1–7.7k escalations/s; 9 lakh extrapolated: plan 135–281 s |
 | 600 targets, 5 s window, 3 replicas | SMS 94/s idle, 58–82/s loaded, vendor peak ≤ 100/s, 429s 5–32; fallbacks = drops (9–18; one starved run +16 late receipts); 0 duplicates |
 | 1,500 targets, 2 s window | SMS 97/s; WhatsApp 280–293/s idle, 62–148/s loaded (one CPU-bound process) |

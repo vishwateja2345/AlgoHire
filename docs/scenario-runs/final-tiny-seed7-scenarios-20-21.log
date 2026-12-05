@@ -1,0 +1,264 @@
+
+> parikshahub@1.0.0 scenario
+> tsx scenarios/cli.ts run 20 21 --seed 7 --scale tiny --json local/.copilot/session-state/e7bf9682-e33f-4c99-bc2e-0ca834efc758/files/runs/scenarios-batch3.json
+
+
+#20 Rolling outages and back-pressure: every component away in turn, the rest cope; slow or stopped consumers make work wait safely; lookups survive with every upstream service stopped
+  exam s20-7-f4u5 · seed 7 · scale tiny
+    components are taken away by: dev-stack
+  > the exam: departments, answer key, centres, 24 seeded applicants, 3 organic candidates who have not paid
+    PASS  baseline: no dead letters for this exam, every component healthy
+  > round 1: payments stopped; the bank's callbacks bounce and queue; they settle after the restart
+    PASS  R clicking "pay" while payments is down gets the clean envelope (502/503, trace id, retry hint): nothing was created
+    bank callbacks during the outage: sent 2, failed 2, still queued at the bank 2
+    PASS  while payments is down the paid application is not complete yet (nothing was told to applications), and P's own application is still readable
+    PASS  payments stopped: payments away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  payments stopped: the control room lists exactly payments as down while they are, and the rest as up
+    PASS  payments stopped: the client's own trace id is echoed in the refusal (header and body)
+    payments stopped: payments back and healthy 0.4 s after being started
+    PASS  R's retry with the same Idempotency-Key makes one intent, and a replay returns that same intent
+    PASS  P: exactly one CHARGE of the fee, no refund (ledger), exactly one capture at the bank (its ground truth), and the two agree
+    PASS  P: exactly one payment.captured event in the history
+    PASS  Q: exactly one CHARGE of the fee, no refund (ledger), exactly one capture at the bank (its ground truth), and the two agree
+    PASS  Q: exactly one payment.captured event in the history
+    PASS  R: exactly one CHARGE of the fee, no refund (ledger), exactly one capture at the bank (its ground truth), and the two agree
+    PASS  R: exactly one payment.captured event in the history
+  > round 2: allocation stopped (a run is refused cleanly); then admitcards + lookup stopped while the run publishes (back-pressure)
+    PASS  asking for an allocation run while allocation is down gets the clean envelope
+    PASS  allocation stopped: allocation away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  allocation stopped: the control room lists exactly allocation as down while they are, and the rest as up
+    PASS  allocation stopped: the client's own trace id is echoed in the refusal (header and body)
+    allocation stopped: allocation back and healthy 0.4 s after being started
+    PASS  the allocation run COMPLETED (1 s) while two of its consumers were stopped: its publisher was not blocked
+    waiting in the queues: q.admitcards.inputs 1 message(s), 0 consumers · q.lookup.timeline 1 message(s), 0 consumers
+    PASS  admitcards + lookup stopped while allocation publishes: admitcards + lookup away for 11.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (234 probes through the gateway)
+    PASS  admitcards + lookup stopped while allocation publishes: the control room lists exactly admitcards + lookup as down while they are, and the rest as up
+    PASS  admitcards + lookup stopped while allocation publishes: the client's own trace id is echoed in the refusal (header and body)
+    admitcards + lookup stopped while allocation publishes: admitcards + lookup back and healthy 0.4 s after being started
+    PASS  the queues of the stopped consumers grew while they were away (depth > 0, no consumer), nothing was refused or dropped
+    PASS  after the restart both queues drained to zero
+    PASS  memory of the publisher stayed bounded (87 MB -> 53 MB)
+    PASS  every applicant holds a seat
+    PASS  no centre and shift holds more candidates than it has seats; nobody holds two seats
+    PASS  the stopped consumers caught up from their queues: for 27 sampled candidates both the admit card service and the lookup timeline hold exactly the seat the allocation gave
+  > round 3: admit cards issued; P replaces her photo while admitcards is stopped; the old QR stays valid until the replacement lands
+    PASS  P replaces her photo while admitcards is down: the applications service answers 200 at once (its publisher is not held up)
+    PASS  the read models keep answering while admitcards is down: status READY (version 1), the QR verifies VALID (the replacement has not landed yet, so the old card is still the card)
+    PASS  downloading the PDF (served by admitcards) is refused with the clean envelope
+    PASS  admitcards stopped: admitcards away for 11.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (234 probes through the gateway)
+    PASS  admitcards stopped: the control room lists exactly admitcards as down while they are, and the rest as up
+    PASS  admitcards stopped: the client's own trace id is echoed in the refusal (header and body)
+    admitcards stopped: admitcards back and healthy 0.4 s after being started
+    PASS  after the restart: P has exactly two card versions (1 SUPERSEDED, 2 ISSUED), the old QR is invalid (SUPERSEDED), the new one VALID
+    PASS  Q's card did not move: still version 1, same token, still VALID
+  > the answer sheets of every candidate are generated (deterministically from the seed) and the oracle's candidate list is read from the export
+    PASS  the export lists every applicant (seeded and organic)
+  > round 4: scanning stopped while a hub is uploading; the hub retries and the upload completes after the restart
+    PASS  while scanning is down the hub job is still RUNNING (retrying), not failed, not finished
+    PASS  scanning stopped mid-upload: scanning away for 8.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (156 probes through the gateway)
+    PASS  scanning stopped mid-upload: the control room lists exactly scanning as down while they are, and the rest as up
+    PASS  scanning stopped mid-upload: the client's own trace id is echoed in the refusal (header and body)
+    scanning stopped mid-upload: scanning back and healthy 0.4 s after being started
+    PASS  the upload finished after the restart: DONE, every sheet stored exactly once (14 new + 0 already stored of 14), 10 retries rode out the outage
+    PASS  scanning holds exactly the first half of the sheets (none lost, none twice)
+  > round 5: scoring paused (a stopped consumer) while the second hub floods in: the work waits in the queue, the publisher is not blocked, memory stays bounded
+    PASS  the second hub finished its upload at full speed while scoring was paused (no back-pressure reached the publisher)
+    q.scoring.sheets holds 13 message(s) with 0 consumers while scoring is paused
+    PASS  scoring paused: scoring away for 11.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (247 probes through the gateway)
+    PASS  scoring paused: the control room lists exactly scoring as down while they are, and the rest as up
+    PASS  scoring paused: the client's own trace id is echoed in the refusal (header and body)
+    scoring paused: scoring back and healthy 0.0 s after being started
+    PASS  the work waited safely: q.scoring.sheets grew to 13+0 with no consumer
+    PASS  memory of the publisher (scanning) stayed bounded (108 MB -> 66 MB)
+    PASS  the broker raised no memory or disk alarm and blocked no publisher (246 of 3174 MB)
+    PASS  after the resume q.scoring.sheets drained to zero
+  > round 6: keys stopped at the moment the key is finalised
+    PASS  finalising the key while keys is down gets the clean envelope; no half-final key exists
+    PASS  scoring (up) does not believe the key is final
+    PASS  keys stopped: keys away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  keys stopped: the control room lists exactly keys as down while they are, and the rest as up
+    PASS  keys stopped: the client's own trace id is echoed in the refusal (header and body)
+    keys stopped: keys back and healthy 0.4 s after being started
+    PASS  scored exactly once and correctly: for 27 candidates the platform holds one score at key version 1 and it equals the oracle's raw marks (correct, wrong, +1/-0.25)
+  > round 7: the result is staged; it goes live at the announced minute while notifications is paused and the SMS vendor is down
+    PASS  before the announced minute the sealed result answers 425 and shows no data
+    PASS  the minute came and went with notifications paused and the SMS vendor down: every lookup (27) is the oracle's answer, publication was not held up by anything downstream
+    q.notifications.results holds 1 message(s), 0 consumers
+    PASS  the vendor is down and nothing slipped through it (accepted 14352 -> 14352); 20 send(s) wait in the queues
+    throttled SMS vendor (3/s, 300 ms): 19 refusals (429) so far, accepted 14355; reads answered in 10 ms
+    PASS  while the vendor throttles, publication and reading are not held up: status, public lookup and the candidate's inbox all answer 200 at once
+    PASS  the throttled sends waited in the broker (a retry tier or the send queue held work) instead of being dropped
+    PASS  every sampled candidate (27) has exactly one result notification and it was REACHED (invariant 9: at least one channel)
+    PASS  the vendors' own reports: no notification was delivered twice on a channel (27 deliveries for 27 notifications), though every send was refused for a while
+  > round 8: EVERY upstream component stopped at once; lookups, card status, QR checks and the candidates' own views keep answering
+    PASS  public result lookup, every candidate (27) with every upstream service stopped: the oracle's marks, rank and selection, 24 ms in all
+    PASS  results/status is LIVE, the statistics answer and the notice board lists the revision
+    PASS  admit card status (public, and with the date of birth: the right seat and centre) and the QR check (VALID, right centre, no personal data) answer for 27 candidates
+    PASS  the candidates' own views (results/me, cards/me/status, timeline/me) answer for 27 signed-in candidates with their tokens, although identity is away
+    PASS  the helpdesk timeline (lookup read model) answers: "why did my marks change" is served from history
+    PASS  while the lookup tier answers, the stopped services answer the clean envelope (no hang, no raw proxy error)
+    PASS  every upstream service stopped (12 of 13): identity + applications + payments + allocation + admitcards + scanning + keys + scoring + results + notifications + departments + ledger away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (52 probes through the gateway)
+    PASS  every upstream service stopped (12 of 13): the control room lists exactly identity + applications + payments + allocation + admitcards + scanning + keys + scoring + results + notifications + departments + ledger as down while they are, and the rest as up
+    PASS  every upstream service stopped (12 of 13): the client's own trace id is echoed in the refusal (header and body)
+    every upstream service stopped (12 of 13): identity + applications + payments + allocation + admitcards + scanning + keys + scoring + results + notifications + departments + ledger back and healthy 1.3 s after being started
+  > round 9: identity, applications, departments, ledger, results, lookup: each stopped on its own, probes on every component
+    PASS  with identity away nobody can sign in (clean envelope) but the tokens already issued keep working everywhere
+    PASS  identity stopped: identity away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  identity stopped: the control room lists exactly identity as down while they are, and the rest as up
+    PASS  identity stopped: the client's own trace id is echoed in the refusal (header and body)
+    identity stopped: identity back and healthy 0.4 s after being started
+    PASS  applications stopped: applications away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  applications stopped: the control room lists exactly applications as down while they are, and the rest as up
+    PASS  applications stopped: the client's own trace id is echoed in the refusal (header and body)
+    applications stopped: applications back and healthy 0.4 s after being started
+    PASS  departments stopped: departments away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  departments stopped: the control room lists exactly departments as down while they are, and the rest as up
+    PASS  departments stopped: the client's own trace id is echoed in the refusal (header and body)
+    departments stopped: departments back and healthy 0.4 s after being started
+    PASS  ledger stopped: ledger away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  ledger stopped: the control room lists exactly ledger as down while they are, and the rest as up
+    PASS  ledger stopped: the client's own trace id is echoed in the refusal (header and body)
+    ledger stopped: ledger back and healthy 0.4 s after being started
+    PASS  results stopped: results away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  results stopped: the control room lists exactly results as down while they are, and the rest as up
+    PASS  results stopped: the client's own trace id is echoed in the refusal (header and body)
+    results stopped: results back and healthy 0.4 s after being started
+    PASS  with lookup away the public lookup refuses cleanly while the results desk (results service) is unaffected
+    PASS  lookup stopped: lookup away for 5.0 s: its routes answer a clean 502/503 envelope (trace id, retry hint), every other component keeps serving, no 5xx storm (104 probes through the gateway)
+    PASS  lookup stopped: the control room lists exactly lookup as down while they are, and the rest as up
+    PASS  lookup stopped: the client's own trace id is echoed in the refusal (header and body)
+    lookup stopped: lookup back and healthy 0.4 s after being started
+  > round 10: the gateway restarted; the platform behind it is untouched
+    gateway restart: 10 refused, 4 served, 0 other answers in 1426 ms
+    PASS  every upstream component is healthy with the same process identity after the gateway restart
+    PASS  the gateway returned with a new process identity and clients saw only retryable refusals or successful responses
+    PASS  everything is as it was: the result is still LIVE
+    PASS  no dead letters for this exam after ten outages
+    PASS  the platform is settled after ten outages: every queue is empty
+    PASS  history: exactly three payment.captured (P, Q, R), one result.published, one campaign.completed
+    PASS  no component's memory ran away over the whole scenario (allocation 40->52 MB, scanning 38->53 MB, scoring 59->52 MB, notifications 39->52 MB)
+    hold floor 5 s per outage; 2026-12-05T09:53:50.389Z
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #20 Rolling outages and back-pressure: every component away in turn, the rest cope; slow or stopped consumers make work wait safely; lookups survive with every upstream service stopped  (199.1s, 100 checks, exam s20-7-f4u5)
+
+#21 Randomised chaos soak: a seeded schedule of applicant actions and random faults, then every invariant and the independent oracles (money against the bank, seats, cards, sheets scored once, results)
+  exam s21-7-jegk · seed 7 · scale tiny
+    schedule of seed 7 (replay: --seed 7): 65 operations, 14 faults, 9 organic + 16 seeded candidates, parallelism 6; "!" a fault, "|" a barrier
+    #000 e1 ! fault        fault {"kind":"sim","sim":"payment-gateway","patch":{"statusLagSec":20},"ms":3461,"at":0}
+    #001 e1   cand:3       form {"waiver":false,"districts":["D02","D03","D01"],"ground":false,"variant":"retry"}
+    #002 e1   cand:1       form {"waiver":true,"districts":["D03","D01","D02"],"ground":false,"variant":"waiver"}
+    #003 e1   cand:3       submit {"variant":"retry"}
+    #004 e1   cand:0       form {"waiver":false,"districts":["D02","D01","D03"],"ground":true,"variant":"pay"}
+    #005 e1   cand:6       form {"waiver":false,"districts":["D03","D01","D02"],"ground":false,"variant":"triple"}
+    #006 e1   cand:3       submit2 {"variant":"retry"}
+    #007 e1   cand:3       click {"mode":"new","variant":"retry"}
+    #008 e1   cand:0       submit {"variant":"pay"}
+    #009 e1   cand:4       submit {"variant":"pay"}
+    #010 e1   cand:2       photo {"r":12,"g":65,"b":252,"variant":"pay"}
+    #011 e1   cand:3       bank {"outcome":"fail","variant":"retry"}
+    #012 e1 ! fault        fault {"kind":"pause","svc":"payments","ms":1486,"at":11}
+    #013 e1   cand:5       submit {"variant":"retry"}
+    #014 e1 ! fault        fault {"kind":"sim","sim":"payment-gateway","patch":{"createTimeoutCount":1,"createTimeoutMs":6000},"ms":1773,"at":12}
+    #015 e1   cand:1       photo {"r":141,"g":136,"b":235,"variant":"waiver"}
+    #016 e1   cand:6       submit {"variant":"triple"}
+    #017 e1   cand:1       submit {"variant":"waiver"}
+    #018 e1   cand:6       submit2 {"variant":"triple"}
+    #019 e1   cand:5       click {"mode":"new","variant":"retry"}
+    #020 e1   cand:3       click {"mode":"new","variant":"retry"}
+    #021 e1 ! fault        fault {"kind":"sim","sim":"payment-gateway","patch":{"statusLagSec":20},"ms":1506,"at":18}
+    #022 e1   cand:3       bank {"outcome":"success","variant":"retry"}
+    #023 e1   cand:2       submit {"variant":"pay"}
+    #024 e1   cand:4       click {"mode":"new","variant":"pay"}
+    #025 e1   cand:0       submit2 {"variant":"pay"}
+    #026 e1   cand:0       click {"mode":"new","variant":"pay"}
+    #027 e1   cand:5       bank {"outcome":"fail","variant":"retry"}
+    #028 e1   cand:4       bank {"outcome":"success","variant":"pay"}
+    #029 e1   cand:6       click {"mode":"triple","variant":"triple"}
+    #030 e1   cand:0       bank {"outcome":"success","variant":"pay"}
+    #031 e1   cand:2       click {"mode":"new","variant":"pay"}
+    #032 e1   cand:6       bank {"outcome":"success","variant":"triple"}
+    #033 e1   cand:6       bank {"outcome":"success","variant":"triple"}
+    #034 e1   cand:5       click {"mode":"new","variant":"retry"}
+    #035 e1   cand:5       bank {"outcome":"success","variant":"retry"}
+    #036 e1 ! fault        fault {"kind":"sim","sim":"payment-gateway","patch":{"callbacksPerCapture":2,"duplicateDelaySec":3600},"ms":1836,"at":32}
+    #037 e1   cand:2       bank {"outcome":"success","variant":"pay"}
+    #038 e1 ! fault        fault {"kind":"sim","sim":"payment-gateway","patch":{"latencyMs":1200},"ms":2429,"at":33}
+    #039 e1 | barrier      money
+    #040 e2   reissue:0    photo2 {"pick":46,"r":46,"g":35,"b":97}
+    #041 e2   cand:7       form {"waiver":false,"districts":["D03","D01","D02"],"ground":false,"variant":"pay","late":true}
+    #042 e2   cand:7       submit {"variant":"pay","late":true}
+    #043 e2   cand:7       submit2 {"variant":"pay","late":true}
+    #044 e2   alloc        alloc:full
+    #045 e2   cards        cards:release
+    #046 e2   alloc        alloc:full {"again":true}
+    #047 e2   cand:7       click {"mode":"new","variant":"pay","late":true}
+    #048 e2 ! fault        fault {"kind":"pause","svc":"lookup","ms":1239,"at":8}
+    #049 e2   alloc        alloc:topup
+    #050 e2   cand:7       bank {"outcome":"success","variant":"pay","late":true}
+    #051 e2 ! fault        fault {"kind":"pause","svc":"allocation","ms":1234,"at":10}
+    #052 e2   reissue:1    photo2 {"pick":112,"r":4,"g":2,"b":126}
+    #053 e2   cards        cards:release {"again":true}
+    #054 e2   cand:8       form {"waiver":true,"districts":["D02","D03","D01"],"ground":false,"variant":"waiver","late":true}
+    #055 e2 ! fault        fault {"kind":"pause","svc":"admitcards","ms":2024,"at":13}
+    #056 e2   alloc        alloc:cancel {"slot":97}
+    #057 e2   cand:8       submit {"variant":"waiver","late":true}
+    #058 e2 | barrier      seats
+    #059 e3   hub:1        upload {"batch":1,"mode":"plain"}
+    #060 e3   obj:0        objection {"k":0}
+    #061 e3   hub:2        upload {"batch":2,"mode":"cut"}
+    #062 e3 ! fault        fault {"kind":"pause","svc":"keys","ms":1882,"at":3}
+    #063 e3   obj:2        objection {"k":2}
+    #064 e3   centre:3     attendance {"slot":3,"posts":1,"dupShare":26}
+    #065 e3 ! fault        fault {"kind":"crash","svc":"scoring","at":5}
+    #066 e3   obj:1        objection {"k":1}
+    #067 e3   centre:1     attendance {"slot":1,"posts":2,"dupShare":10}
+    #068 e3   centre:2     attendance {"slot":2,"posts":2,"dupShare":19}
+    #069 e3 ! fault        fault {"kind":"clock","sec":218,"at":8}
+    #070 e3   keys         keyrev {"changes":3,"drop":1}
+    #071 e3   hub:3        upload {"batch":3,"mode":"twice"}
+    #072 e3   centre:0     attendance {"slot":0,"posts":3,"dupShare":5}
+    #073 e3 | barrier      sheets
+    #074 e4   look:1       results:lookups {"k":1}
+    #075 e4   results      results:stage
+    #076 e4 ! fault        fault {"kind":"sim","sim":"sms-vendor","patch":{"dropRate":0.15},"ms":2477,"at":2}
+    #077 e4   results      results:golive
+    #078 e4 ! fault        fault {"kind":"sim","sim":"sms-vendor","patch":{"latencyMs":800},"ms":2745,"at":3}
+    #079 e4   look:2       results:lookups {"k":2}
+    #080 e4   look:0       results:lookups {"k":0}
+    #081 e4   results      results:campaign
+    #082 e4 | barrier      results
+    epoch 1: 33 operations and 6 faults, at most 6 operations at once
+    PASS  money: all 7 early applicants who paid at the bank or were waived are COMPLETE
+    PASS  epoch 1: money: for 7 organic applicants the ledger's net charge equals the bank's own ground truth, is exactly one fee (or a waiver) for payers and nothing for the rest, one payment.captured per payer
+    epoch 2: 15 operations and 3 faults, at most 6 operations at once
+    #46 the repeated FULL run was refused as designed (409 ALLOCATION_WOULD_CHANGE): applicants joined since the first one; seats are not rewritten
+    PASS  epoch 2 (early and late applicants together): money: for 9 organic applicants the ledger's net charge equals the bank's own ground truth, is exactly one fee (or a waiver) for payers and nothing for the rest, one payment.captured per payer
+    PASS  seats: the oracle audit of 25 seats for 25 completed applicants finds no violation (one seat each, capacity never exceeded, accessibility needs met, nobody unseated while a usable seat exists, nobody seated who did not complete)
+    PASS  seats: the cancellation of C-002 moved exactly its own candidates (everybody else kept the identical centre, shift and seat) and nobody ended in a cancelled centre
+    PASS  seats: FULL runs on identical input gave identical output (1 runs, 1 distinct inputs)
+    PASS  cards: 25 sampled seated candidates hold exactly one valid card for the seat they hold now; every replaced or withdrawn version is invalid in its QR
+    epoch 3: 25 seated candidates in 2 centres, 2 no-shows, 23 sheets to come
+    epoch 3: 11 operations and 3 faults, at most 6 operations at once
+    PASS  sheets: all 23 present candidates' sheets are stored, read and scored at the final key v2 (coverage complete)
+    PASS  sheets: exactly 23 sheets are stored (duplicate uploads and resumed uploads created none), and attendance totals agree with the model (23 present, 2 absent)
+    PASS  sheets: for 23 sampled candidates exactly one score per key version, the score at the final key equals the oracle (+1 / -0.25 / dropped / multi-answer) and traces to the uploaded image (invariants 4 and 5)
+    PASS  sheets: the 2 no-shows have no sheet and are not scored
+    PASS  objections: 3 captured objection batches (6 questions) are all decided once, 3 upheld exactly where the contested answer changed between the key they were filed against and the final one
+    PASS  objections: money: for 3 batches the ledger's charge and refunds equal the bank's own captures and refunds, one fee per question in, one fee back per upheld objection
+    epoch 4: 6 operations and 2 faults, at most 6 operations at once
+    PASS  results: 23 public lookups equal the oracle's marks, rank and selection (normalisation over the 23 present candidates)
+    PASS  results: the notification campaign completed
+    PASS  results: every sampled candidate has exactly one result notification and it was reached (invariant 9)
+    PASS  results: the vendors' own reports show nobody was sent the same notification twice on a channel (23 deliveries)
+    killed and replaced by the supervisor: scoring (new process after 1.6 s of waiting)
+    PASS  the weather was real: 14 of the 14 planned faults were applied (a component paused or killed, a simulator misbehaving, the clock moved)
+    PASS  no operation was refused, failed or threw unexpectedly (0 anomalies)
+    PASS  the platform is settled after the last step: every queue is empty
+    PASS  no dead letters for this exam
+    PASS  all 80 platform invariants hold
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #21 Randomised chaos soak: a seeded schedule of applicant actions and random faults, then every invariant and the independent oracles (money against the bank, seats, cards, sheets scored once, results)  (85.7s, 23 checks, exam s21-7-jegk)
+
+2/2 scenarios passed (seed 7, scale tiny)

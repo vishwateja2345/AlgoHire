@@ -4,13 +4,17 @@ ParikshaHub runs the fictional Saptagiri State Recruitment Board exam, from onli
 
 ## Start the demo
 
-From the repository root, with Docker Compose available, run:
+Run this command from the repository root with Docker Compose available.
 
 ```sh
 docker compose up -d --build && docker compose wait seed
 ```
 
 Open [ParikshaHub](http://localhost:8080/?exam=ssrb-demo). The demo starts with an open examination and synthetic applications. The candidate account can submit a new application and pay through the simulator. For a separate exam with published results, run scenario 12 and use the exam ID printed in its report.
+
+The public [admit card verifier](http://localhost:8080/verify) accepts a camera scan, a QR image or a pasted link or code. Camera access requires browser permission and an HTTPS or localhost address. The browser reads the QR on the device and sends the verification code to the public lookup API.
+
+For testing links from a second device, set `PUBLIC_BASE_URL` to the HTTPS address that device can reach before generating the cards. The printed QR links use the address configured when the PDF was issued.
 
 If startup fails, inspect `docker compose ps -a` and `docker compose logs seed gateway`. Use `docker compose down` to stop the stack and keep its data.
 
@@ -33,6 +37,10 @@ Use these accounts on the local simulator. Use the staff sign-in option for offi
 | Scanning hub | `hub01@ssrb.demo` | `demo-hub-2026` |
 | Exam centre | `centre001@ssrb.demo` | `demo-centre-2026` |
 
+### Exam day at a centre
+
+The exam centre account opens the **Exam-day check-in** desk (`/console/checkin`), the screen an invigilator uses at the door. Scan the QR code on an admit card with the camera, open a QR image, or type the roll number of a card that cannot be scanned: the desk says whether to admit the holder (right centre, right shift, card still valid) and records the candidate present. A replaced or withdrawn card is refused the moment the platform has seen the replacement, a card for another centre or shift says so, and nothing about the holder beyond the roll number and seat is shown. A desk that loses its connection keeps its check-ins on the device with the time they happened and sends them when the connection returns; at the end of a shift the candidates not checked in are recorded absent. To try it: sign in as `centre001@ssrb.demo`, then open the candidate's admit card (`candidate@ssrb.demo`, roll `SG26000001`, centre C-001, Shift 2) and scan or paste it. Scenario 22 runs this end to end, with the faults, against the live system.
+
 ## Verify and operate
 
 ```sh
@@ -40,11 +48,21 @@ docker compose run --rm --build tests
 docker compose run --rm --build scenario list
 docker compose run --rm scenario run 4 --seed 7 --scale tiny
 docker compose run --rm scenario run 12 --seed 7 --scale tiny
-docker compose run --rm --build scenario-tests
-docker compose run --rm --build loadtest --exam <published-exam-id>
+docker compose run --rm --build loadtest --exam <published-exam-id> --target gateway --phases ramp --rates 25,100,250,500
+make loadtest exam=<published-exam-id>        # result lookup load test: open-loop ramp, knee and limiting component (docs/loadtest.md)
 ```
 
-The scenario runner prints a separate exam ID for each run and exits nonzero on failure. Fault scenarios change the local demo clock, workers or vendor settings. Run them serially on a dedicated stack. The benchmark writes its JSON report to `loadtest/results/`.
+The scenario runner prints a separate exam ID for each run and exits nonzero on failure. Fault scenarios change the local demo clock, workers or vendor settings. Run them serially on a dedicated stack. The benchmark writes its JSON report to `loadtest/results/`; scenario 12 leaves a published exam behind that can serve as its fixture.
+
+Run scenario 17 from the Compose host so it can stop and restart the v1 consumer and verify version retirement. The host runner also works for `run all`.
+
+```sh
+npm ci
+SCENARIO_PROCESS_CONTROL=compose npm run scenario -- run 17 --seed 7 --scale tiny
+make scenario-tests
+```
+
+When using a custom gateway URL for scenario 12, set `REDIS_URL` to the same stack's Redis instance so the runner can verify cache visibility before and after release.
 
 ```sh
 docker compose up -d --no-recreate --scale cards-worker=3 cards-worker
@@ -52,14 +70,18 @@ docker compose logs -f --tail=100 cards-worker
 docker compose restart cards-worker
 ```
 
-For a load test of service capacity from a single client, raise both per-address rate limits on a dedicated local stack. See [Operations](docs/operations.md) for the command and how to interpret the results.
+For a load test of service capacity from a single client, raise both per-address rate limits on a dedicated local stack, or use `--target edge` (a private gateway with the limit lifted). See [Load test](docs/loadtest.md) for the method, the measured numbers and the extrapolation to 20 lakh lookups in the first hour, and [Operations](docs/operations.md) for how to read the results.
 
 ## Submission links and documentation
 
 Public deployment and walkthrough video links are pending. The deployment configuration is documented in [Public deployment](deploy/README.md).
 
 - [Solution and decisions](docs/solution.md)
+- [Per-service documents](docs/services/): one for each of the twelve domain services (boundary, API, events, failure behaviour, measured numbers); the gateway and the ledger are described in the solution document, section 4.2
+- [Three-minute walkthrough: plan and script](docs/walkthrough.md)
 - [Public and department API](docs/openapi.yaml)
 - [Event and queue catalogue](docs/events.md)
 - [Operations and capacity](docs/operations.md)
+- [Result lookup load test](docs/loadtest.md)
+- [Scenario run logs](docs/scenario-runs/): the final pass of all twenty-two scenarios, and the larger runs of scenarios 15 and 22
 - [Developer guide](docs/dev-guide.md)

@@ -71,7 +71,9 @@ Emits `result.revision_staged`, `result.rows` (≤ 500 rows), `result.published`
 
 ## 7. Measured numbers
 
-Throwaway script: Apple M5 (10 cores, 16 GB), Postgres 16 in Docker, one Node 20 process, shared machine; synthetic marks, 80 posts × 40 vacancies; scoring, scanning, ledger faked; relay off.
+Apple M5 (10 cores, 16 GB), Postgres 16 in Docker, one Node 20 process; synthetic marks, scoring, scanning and ledger faked; relay off. The first table is from a throwaway script on a shared machine at load average 25–45 (80 posts × 40 vacancies); it is not kept. The store step is now a test anyone can run:
+
+`RESULTS_SCALE=1 npx vitest run --project integration tests/integration/results-bulkload.test.ts --reporter=verbose` (`RESULTS_SCALE_N` sets the size, default 900,000). On 5 Dec at load average about 5: **900,000 merit rows stored in 14.4 s (62,600 rows/s), 3,200 selections in 0.5 s, one selection foreign-key probe 0.5 ms**, and the test fails if that probe stops being an index lookup (the defect described under "Unanalysed tables" below). The 75 s "store" figure below was the same step on the loaded machine.
 
 | Candidates | Stage job (store / pages) | Re-hash | Publish | Drop | Rebuild | Peak RSS |
 |---|---|---|---|---|---|---|

@@ -1,0 +1,326 @@
+
+> parikshahub@1.0.0 scenario
+> tsx scenarios/cli.ts run 4 6 11 12 14 17 --seed 7 --scale tiny --json local/.copilot/session-state/e7bf9682-e33f-4c99-bc2e-0ca834efc758/files/runs/scenarios-batch2.json
+
+
+#04 Admit cards for the whole exam while a worker is SIGKILLed halfway: no gaps, no duplicates
+  exam s04-7-aetx · seed 7 · scale tiny
+  > build the world: 6000 seated candidates, admit card inputs in place
+    exam s04-7-aetx: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 6000 applicants (seed w951332102, 3 districts, needs 0.03, waivers 0.08)
+    8 centres in 3 districts, capacity 6360 for 6000 candidates
+    allocation FULL APPLIED: 6000 seated in 1197 ms (wall 1258 ms)
+  > release the admit cards (bulk run in the background)
+  > kill #1: SIGKILL after the planner committed its plan and before it acknowledged the job
+  > kill #2: SIGKILL after a render chunk was committed and before it was acknowledged
+  > kill #3: kill -9 in the middle of a render chunk
+    kills: kill #1 landed at 0/6000 done; kill #2 landed at 2800/6000 done; kill #3 landed at 4300/6000 done
+    PASS  kill #1: SIGKILL after the planner committed its plan and before it acknowledged the job: the worker was replaced by a new process while the run was incomplete
+    PASS  kill #2: SIGKILL after a render chunk was committed and before it was acknowledged: the worker was replaced by a new process while the run was incomplete
+    PASS  kill #3: kill -9 in the middle of a render chunk: the worker was replaced by a new process while the run was incomplete
+  > wait for the run to finish
+    cards issued 5500/6000 (queued 500)
+    run run-ac2265f8: 6000/6000 done in 18s including three restarts (325 cards/s overall, run avg 348.31/s)
+    PASS  the run planned a card for every candidate
+    PASS  the run finished with every card done
+    PASS  N cards ISSUED, none queued, none replaced or withdrawn (no duplicates)
+    PASS  nothing is parked as permanently failed
+  > ledger history: exactly one card.queued and one card.issued per candidate
+    PASS  ledger: exactly N card.issued items (a redelivered chunk issued nothing twice)
+    PASS  ledger: N distinct (candidate, version) pairs, each issued once, all version 1
+    PASS  ledger: card.queued ordinals are exactly 1..6000 (no gap, no repeat)
+    PASS  ledger: cards.run_completed announced exactly once
+  > lookup read model: every card READY and every token VALID
+  > check 200 candidates: one valid card, QR verifies, the PDF downloads
+    PASS  every sampled candidate has exactly one card: version 1, ISSUED, live
+    PASS  every sampled token is distinct
+    PASS  the public QR check says VALID for every sampled card (version 1)
+    PASS  the QR check carries no personal data (no name, roll number, photo, date of birth)
+    PASS  every sampled PDF exists in object storage and downloads (200, application/pdf, %PDF, recorded size)
+    PASS  each download is the candidate's own card (ETag = the token of their card)
+    PASS  a candidate cannot read another candidate's card history or token
+    PASS  the card worker process was replaced three times during the run (four distinct processes)
+    card process now: admitcards@test-host:83998:b8b78ce3-2fd
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #04 Admit cards for the whole exam while a worker is SIGKILLed halfway: no gaps, no duplicates  (24.6s, 20 checks, exam s04-7-aetx)
+
+#06 Thousands poll and download admit cards while generation runs: they see their place, nothing errors
+  exam s06-7-axu4 · seed 7 · scale tiny
+    the crowd polls the lookup service directly (http://localhost:8110), each poller from its own source address; downloads go through the gateway
+  > build the world: 1500 seated candidates, admit card inputs in place
+    exam s06-7-axu4: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 1500 applicants (seed w956644888, 3 districts, needs 0.03, waivers 0.08)
+    8 centres in 3 districts, capacity 1590 for 1500 candidates
+    allocation FULL APPLIED: 1500 seated in 79 ms (wall 314 ms)
+  > mint 600 candidate sessions (one source address each)
+  > baseline: status page latency while nothing is happening
+    PASS  before the release every status page answers NOT_RELEASED
+  > generation runs while 600 candidates poll (every ~8s)
+    cards issued 0/1500 (queued 0)
+  > every poller sees its own card READY
+    generation: 1500/1500 in 4s under load (336 cards/s, run avg 404.75/s)
+    status page    : 605 requests, p50 2 ms, p95 8 ms, p99 42 ms, max 53 ms, 0 retried after a connection error/502 ({}), 0 errors   (idle baseline p50 4 ms, p95 12 ms)
+    download       : 29 requests, p50 13 ms, p95 121 ms, p99 163 ms, max 163 ms, 0 retried after a connection error/502 ({}), 0 errors
+    public (DOB)   : 127 requests, p50 3 ms, p95 12 ms, p99 28 ms, max 84 ms, 0 retried after a connection error/502 ({}), 0 errors
+    public (no DOB): 127 requests, p50 2 ms, p95 10 ms, p99 21 ms, max 26 ms, 0 retried after a connection error/502 ({}), 0 errors
+    observed states: {"NOT_RELEASED":26,"download:409":5,"QUEUED":128,"READY":600,"GENERATING":2}
+    PASS  nothing fell over: 888 requests, no 5xx / 429 / timeout / connection error left after the browser's own retries (0 needed one)
+    PASS  the status page stayed responsive during generation (p95 8 ms <= 3000 ms = max(3000, 10 x idle p95 12); max 53 ms < 15 s)
+    PASS  queue positions: the ordinal is the candidate's rank by roll number
+    PASS  queue positions: people ahead = max(0, ordinal - done), exactly as documented
+    PASS  queue positions: 0 <= ETA <= people ahead, and ETA is 0 when nobody is ahead
+    PASS  a candidate never moves backwards (NOT_RELEASED -> QUEUED -> GENERATING -> READY)
+    PASS  the number of people ahead never grows for a candidate once the run is planned
+    PASS  the public check without a date of birth never reveals the seat, shift, centre or the download link
+    PASS  candidates really saw a queue position while waiting (130 of 600)
+    PASS  every poller ended up with its card READY
+    PASS  the run planned a card for every candidate and finished them all
+    PASS  N cards ISSUED, none queued or replaced
+    PASS  every READY status carries version 1, centre, shift, seat and the download link
+  > ready: 120 candidates download their PDF and their QR verifies
+    PASS  the PDFs download (200, %PDF, recorded size, ETag = token) and every QR check says VALID
+    PASS  the lookup read model holds N READY cards and N VALID tokens
+  > the admit card service is stopped: status pages and the QR check keep answering
+    PASS  status pages answer READY from the read model while the admit card service is down
+    PASS  the QR check still answers VALID (the lookup service does not depend on the card service)
+    PASS  the download says the service is unavailable (503): it never pretends and never hangs
+    generation trajectory (s: done): 0:0  1:200  2:800  3:1000  4:1500  5:1500  6:1500  7:1500  8:1500  9:1500  10:1500  11:1500  12:1500
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #06 Thousands poll and download admit cards while generation runs: they see their place, nothing errors  (17.0s, 20 checks, exam s06-7-axu4)
+
+#11 A scoring worker crashes halfway through re-scoring: no sheet scored twice, none missed
+  exam s11-7-baxk · seed 7 · scale tiny
+  > create exam s11-7-baxk and seed 1100 applicants
+    exam s11-7-baxk: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 1100 applicants (seed 7, 3 districts, needs 0, waivers 0)
+  > generate 3 centres in 3 districts and allocate
+    3 centres in 3 districts, capacity 1164 for 1100 candidates
+    allocation FULL APPLIED: 1100 seated in 40 ms (wall 313 ms)
+  > load seats and centres
+  > wait until the scanning service knows the 1100 seats
+  > everybody is marked present
+    PASS  every seat accepted its attendance entry
+  > the hubs upload 1100 sheets
+    PASS  every hub stored all its sheets and declared its batches complete
+  > wait until 1100 stored sheets are read by the OMR workers
+    ingest + OMR reading: 1100 sheets in 7.4s = 149.4 sheets/s
+  > publish the provisional key: the first scoring pass
+  > wait for the re-score run of key v1
+    PASS  the first pass scored every sheet (no sheet unscored)
+  > wait for the provisional normalisation run of key v1
+    the first scoring pass was cut into 2 chunk(s): the re-score of the revised key will be too
+  > the revised key is published and the scoring worker is killed 1 time(s) while it re-scores 1100 sheets
+    PASS  the revision is version 2
+    scoring-worker was killed and came back (1)
+    PASS  the worker really was killed (a new process instance took over) at least once while the run was in progress
+    publication gate during the re-score: 1 attempt(s), 1 made while the final key was provably not fully scored; reasons seen: PENDING_SCORING, RESCORE_RUNNING, NORM_RUN_NOT_FINAL, NORM_RUN_WRONG_KEY, NORM_RUN_STALE
+    PASS  invariant 6: while the final key was only partly scored (also after every kill) the results desk never staged a revision, and named the marks as the reason
+    PASS  a FINAL normalisation asked for while the re-score was running (or the worker was down) is refused with its reasons, not queued
+    PASS  no revision is staged or published (only tests of the gate, taken back at once)
+  > the run completed: every chunk done, every sheet scored exactly once
+  > wait for the re-score run of key v2
+    PASS  chunks done = chunks planned = as many as the first pass
+    PASS  the chunks together scored exactly n sheets (a redelivered chunk scored nothing again, none was skipped)
+    PASS  scores per key version: n at v1 (untouched by the crash) and n at v2, nothing pending, n sheets known
+    PASS  started and completed were announced exactly once each, with the full count
+    re-score of 1100 sheets in 2 chunk(s) with 1 kill(s): 1963 ms by the platform, 2.8s from the client = 387.6 sheets/s including restarts; 0 pending chunk(s) were sent a second time on request
+    PASS  asking for the finished run to be resumed finds nothing to do: no chunk is sent again, no score needs repairing
+    PASS  nothing of this exam is in the dead-letter queue of jobs.scoring.rescore
+    PASS  nothing of this exam is in the dead-letter queue of jobs.scoring.normalise
+    PASS  nothing of this exam is in the dead-letter queue of q.scoring.keys
+  > the normalisation after the interrupted re-score is complete and equals the oracle; explanations too
+  > wait for the provisional normalisation run of key v2
+    PASS  every sheet has one mark, none twice, each batch of marks published once
+    PASS  every v2 mark (raw and normalised, exact) equals the oracle
+    PASS  every candidate's explanation equals the oracle (466 affected, 634 not)
+    PASS  the marks still name the key version, spec version and norm run that produced them
+  > the final key is scored everywhere after the crash: the FINAL normalisation is accepted, equals the oracle, and the gate no longer names the marks
+    PASS  the FINAL normalisation is accepted (final key, every sheet scored, scanning complete)
+  > wait for the FINAL normalisation run of key v2
+    PASS  it covers every sheet
+    PASS  one final mark per sheet, none twice
+    PASS  every final mark equals the oracle
+    PASS  no blocker about the marks remains (a revision is staged for a minute nobody can see yet, and taken back)
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #11 A scoring worker crashes halfway through re-scoring: no sheet scored twice, none missed  (15.2s, 26 checks, exam s11-7-baxk)
+
+#12 Results go live at the announced minute for everyone at once; lookups survive with scoring and results stopped
+  exam s12-7-bmmi · seed 7 · scale tiny
+  > create exam s12-7-bmmi and seed 200 applicants
+  > centres and a deterministic FULL allocation
+  > answer key v1 (provisional, generated from the seed)
+  > 200 sheets uploaded by scan hubs, read by OMR and scored
+    the crowd knocks on the lookup service directly (http://localhost:8110), one source address per visitor; 2 streams use the public gateway (http://localhost:8080)
+  > 40 departments, final answer key, FINAL normalisation
+  > stage revision 1, publishAt 2026-12-05T10:47:52.000Z on the exam clock
+    staged 200 rows in 844 ms (sealed in the read model, invisible)
+    PASS  the staged revision digest equals the independent oracle (every rank, position, mark and selection)
+    PASS  the revision is sealed: not visible, not live
+  > before the minute: every lookup is 425 and carries no result data
+    PASS  every lookup before the minute is a bare 425 (no data, no cacheable header) (200/200)
+    PASS  a WRONG date of birth before the minute is the same bare 425 (the gate answers before identity is even looked at) (60/60)
+    PASS  through the PUBLIC gateway too: right and wrong date of birth are the same bare 425 (5/5)
+    PASS  public status says ANNOUNCED with the minute and nothing else
+    PASS  the public notification list is empty before the minute
+    PASS  public statistics are 425 before the minute
+    PASS  the signed-in candidate gets 425 too (no data)
+    PASS  even the results desk cannot read merit rows before the minute (403 NOT_PUBLISHED)
+    PASS  staff see only the manifest (counts and digest), never rows
+    PASS  the helpdesk timeline shows no result before the minute
+    PASS  no result is cached while the gate is closed (no res:* key in Redis)
+    PASS  a department cannot read its selection list before the minute (403 NOT_PUBLISHED)
+    PASS  nothing was announced about a result: no result.published and no selection.revised event exists yet
+    PASS  the notification campaign exists but is only COLLECTING: not one message was sent
+  > stop the scoring and results services (and their workers)
+    stop mode: chaos
+    PASS  scoring and results really are down (the edge cannot reach them: 502/503/504)
+    PASS  the control room lists scoring and results as down
+  > the minute arrives during 150 parallel lookups, 4 sequential streams and 2 streams through the public gateway
+    median round trip 1 ms, 11.6 s until release, 500 ms post-release tolerance for 425
+    18567 lookups (7350 refreshes by 150 visitors, 150 in the stampede, 10725 sequential over 4 streams, 342 through the public gateway) in 15.8 s (1178/s): 14728 x 425, 3824 x 200, 15 x 404 (wrong DOB), 0 throttled by the edge; crowd latency p50 0 / p95 2 / p99 9 ms, gateway p50 1 / p99 9 ms; transport retries 0, failed 0
+    PASS  ZERO early answers: nobody got a result (or an identity answer) before the minute (18567/18567)
+    PASS  ZERO wrong answers: every document equals the independent oracle, and no wrong date of birth got data (3824/3824)
+    PASS  ZERO data in any 425 (body, headers, validators) (14728/14728)
+    PASS  ZERO late answers: after the minute nobody is still told "not yet" (clock skew tolerance 500 ms) (14728/14728)
+    PASS  every request was answered 200 / 425 / 404-for-wrong-DOB (no 5xx; the edge's own 429 only on the gateway streams; connection errors only after retries) (18567/18567)
+    PASS  connection-level failures stayed negligible (under 0.5% of the lookups, after two retries each)
+    PASS  the burst really straddled the minute (both 425 and 200 answers)
+    PASS  the public gateway streams straddled it too (at least 10 answers, both "not yet" and results)
+    PASS  everyone at once: no request started after somebody had already received a result got "not yet" (no flapping at the minute)
+    first result completed 10 ms after the minute, last "not yet" response completed -3 ms after it
+    PASS  each of the 6 sequential streams is monotone: "not yet" answers, then results, never back
+    PASS  10725 sequential lookups were answered (a quarter of the 400 the scale aims for is the floor on a loaded machine)
+  > after the minute, scoring and results still stopped: every candidate gets exactly the oracle document
+    PASS  every candidate is served the correct published result (rank, marks, selection) from the read model alone (200/200)
+    200 lookups in 0 s
+    PASS  identical for everyone: the same candidate gets a byte-identical document from different visitors
+    PASS  the candidate's own /results/me equals the public lookup (through the public gateway)
+    PASS  the same documents through the public gateway equal the oracle (5/5)
+    PASS  public status is LIVE with the revision and the announced minute
+    PASS  the public notification list now shows the revision
+    PASS  public statistics are served too (and describe every candidate)
+    PASS  all of this with scoring and results STILL down: the lookup service alone served it
+    PASS  the cache is filled only now that the gate is open (res:* keys carry the visible revision)
+  > restore scoring and results; the results service records the publication
+    PASS  scoring and results answer again
+    PASS  the results service recorded the publication at or after the announced minute (it only RECORDS: the minute itself needed nobody)
+    PASS  result.published was announced exactly once, selection.revised once per department
+  > the notification campaign of the revision completes after the services return (invariant 9)
+    PASS  every candidate of revision 1 is reached through at least one channel
+    campaign: 90 planned on SMS, 110 on WhatsApp, 36 fallbacks, reached {"INAPP":35,"SMS":89,"WHATSAPP":76}
+    timings (s): {} stage 844 ms
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #12 Results go live at the announced minute for everyone at once; lookups survive with scoring and results stopped  (38.2s, 43 checks, exam s12-7-bmmi)
+
+#14 A wrong shift normalisation is corrected after publication: numbered revision, ranks change, every department notified once, even the one that was down for a day
+  exam s14-7-cg4j · seed 7 · scale tiny
+  > create exam s14-7-cg4j and seed 200 applicants
+  > centres and a deterministic FULL allocation
+  > answer key v1 (provisional, generated from the seed)
+  > 200 sheets uploaded by scan hubs, read by OMR and scored
+  > 40 departments wired to the department simulator, final key
+    PASS  precondition: the injected error moves ranks and selections of several departments (so the correction has something to say)
+    wrong spec {"2":{"mean":13.07,"sd":3.52}}; the correction changes 195/200 candidates and 13 departments; dept-11 will be down
+  > publish revision 1 on the WRONG normalisation (spec v2)
+    revision 1 (INITIAL) staged in 1055 ms: digest 3d7880cde71f…, 0 changed
+    PASS  revision 1 digest equals the oracle computed with the wrong spec
+    PASS  revision 1 is what every candidate sees (the wrong result, as published) (200/200)
+  > dept-11's endpoint goes down
+  > the error is found: spec v3 (no manual override) and a new FINAL normalisation
+    PASS  the corrected normalisation run is spec version 3
+  > a correction without a reason is refused; a published revision cannot be withdrawn
+    PASS  staging revision 2 without a reason is refused (422 REASON_REQUIRED)
+    PASS  withdrawing the published revision 1 is refused (409): corrections are new revisions, never edits
+  > stage revision 2 (CORRECTION) for 2026-12-05T10:58:35.000Z
+    revision 2 staged in 830 ms
+    PASS  revision 2 is a numbered CORRECTION of revision 1, with the reason, and the oracle digest
+    PASS  changedCount equals the oracle (candidates whose rank, marks or selection differ)
+  > while revision 2 is staged but its minute has not come, revision 1 is served unchanged
+    PASS  every answer is byte-identical to revision 1 as published (nothing leaks from the staged correction) (200/200)
+    PASS  public status is still LIVE with revision 1
+    PASS  the public notice board lists only revision 1
+  > the correction's announced minute passes
+    PASS  every candidate sees the corrected result (marks, rank, selection equal the oracle) (200/200)
+  > history, per-candidate change and explanation
+    PASS  every candidate sees both revisions: the old one unchanged, the new one with its reason, a per-candidate change and an explanation of the normalisation parameters (200/200)
+    PASS  ranks really changed, and shift-2 candidates carry an explanation
+    PASS  the helpdesk can answer "why did my marks change" from the data (both revisions, the reason)
+  > the revisions and merit lists on the results side: nothing was rewritten
+    PASS  revision 1 is SUPERSEDED by 2 with its digest untouched; revision 2 is the live CORRECTION with its reason
+    PASS  the old merit list is still readable, flagged as superseded, and its first page is exactly what was published
+    PASS  the revision diff lists exactly the candidates the oracle says changed
+  > both notification campaigns finish before the clock walks a day
+    PASS  revision 1 notified everybody; revision 2 notified exactly the candidates whose result changed (kind RESULT_REVISED)
+  > every affected department has exactly one correctly signed notification (pull feed verified with the documented HMAC procedure)
+    PASS  each department's pull feed: seq 1 and 2, valid HMAC, digest recomputed, lists and added/removed equal the oracle, other departments' feeds are invisible (40/40)
+    PASS  the departments the oracle calls affected are exactly the ones with added/removed candidates
+  > pushed notifications: exactly once each, signatures valid for the department simulator too
+    PASS  every up department received seq 1 and 2 exactly once, in order, with no signature failure or gap (39/39)
+    PASS  dept-11 (down) has only the initial list; revision 2 is PENDING and the platform tried and failed
+  > the exam clock walks a day (4 x 6 h) while dept-11 is down: the platform keeps retrying
+    PASS  after a day it is still PENDING (not lost, not dead), attempts kept coming, nothing was ever accepted by the department
+    dept-11: 6 attempts over a day, last HTTP 503
+  > dept-11 catches up from its feed cursor while its server is still down
+    PASS  the pull feed after its cursor returns exactly the missed notification, signed, still PENDING for push
+  > dept-11 comes back: the same notification is redelivered, once, in order
+    PASS  the department server received seq 1 and 2 exactly once each, in order, no gap, no bad signature
+    PASS  the pushed copy and the pulled copy are the same notification (same event id)
+    dept-11: delivered after 7 attempts
+    PASS  the department's current list is revision 2 (with the reason); the replaced list shows as invalid
+    revision 1 staged in 1055 ms, revision 2 in 830 ms; the correction changed 195 of 200 candidates and notified 13 departments
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #14 A wrong shift normalisation is corrected after publication: numbered revision, ranks change, every department notified once, even the one that was down for a day  (38.1s, 29 checks, exam s14-7-cg4j)
+
+#17 card.issued changes shape (v1 -> v2): old and new consumers side by side, dual publishing, the old version retired only when nobody needs it
+  exam s17-7-d9k5 · seed 7 · scale tiny
+  > build the world: 40 seated candidates
+    exam s17-7-d9k5: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 40 applicants (seed w775210039, 3 districts, needs 0.03, waivers 0.08)
+    8 centres in 3 districts, capacity 246 for 40 candidates
+    allocation FULL APPLIED: 40 seated in 19 ms (wall 319 ms)
+    PASS  the registry knows card.issued at v2 (current) with v1 history; dual publishing is off
+    PASS  live consumers: lookup and notifications understand v1 and v2, the legacy consumer only v1
+    PASS  the legacy fixture reports its receipt and error counters
+  > release the admit cards: v2 events only, nobody dual publishes
+    cards issued 0/40 (queued 0)
+    PASS  the ledger holds card.issued at v2 only for this exam so far
+    PASS  the legacy consumer (pinned to v1) received nothing: it is starved, not broken
+    PASS  v2 consumers process v2 with full fidelity (QR check shows district, shift date and time) (15/15)
+  > expand: dual publish card.issued v1 next to v2
+    PASS  the control plane shows dual publishing of v1
+  > 6 candidates replace their photo (cohort B): their cards are re-issued while both versions are published
+  > cohort B: v2 consumers, the legacy consumer, the ledger and the dead-letter queues
+    PASS  cohort B: lookup (v2 consumer) holds every re-issued card with v2 fidelity (QR check and card status), the replaced card is invalid (6/6)
+    PASS  cohort B: notifications (a v2 consumer) sent exactly one CARD_REISSUED per candidate, with the new shift time (a v2-only field) in the text (6/6)
+    PASS  cohort B: the ledger holds BOTH versions of every card.issued published in the window (dual publishing)
+    PASS  cohort B: the legacy consumer received the v1 copies (at least 6 items) and never failed
+    PASS  cohort B: what it parsed is the OLD shape: centre is a string, shift a number, wire version 1
+    PASS  cohort B: no message of this exam sits in the dead-letter queue of any card.issued consumer
+  > an un-upgraded producer publishes card.issued v1: the v2 consumers upcast it
+    PASS  the broker management API answered the old-producer publish request
+    PASS  the v1 message was routed to the queues that bind card.issued.v1
+    PASS  lookup (a v2 consumer) upcast the old-shape message and projected it (one more card version in its read model)
+    PASS  the legacy consumer received it too (it is a v1 message) and parsed it
+  > contract, too early: retiring v1 is REFUSED while the legacy consumer is alive
+    PASS  409 VERSION_STILL_IN_USE, naming the legacy consumer and only it
+    PASS  dual publishing is still on (nothing was retired)
+  > the legacy consumer is stopped (dev-stack); the registry notices when its presence expires (45 s)
+    PASS  retiring v1 now SUCCEEDS
+    PASS  dual publishing of v1 is off and no consumer is bound to v1 any more
+  > 6 more candidates replace their photo (cohort C): v2 only now, still processed everywhere
+    PASS  cohort C: lookup (v2 consumer) holds every re-issued card with v2 fidelity (QR check and card status), the replaced card is invalid (6/6)
+    PASS  cohort C: notifications (a v2 consumer) sent exactly one CARD_REISSUED per candidate, with the new shift time (a v2-only field) in the text (6/6)
+    PASS  cohort C: after the contract step the new events are v2 only (no v1 copy)
+    PASS  cohort C: no message of this exam sits in the dead-letter queue of any card.issued consumer
+  > the legacy consumer is started again (upgraded builds are the real fix; the fixture just comes back)
+    PASS  the fixture is back (it will starve again: nothing publishes v1 any more)
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #17 card.issued changes shape (v1 -> v2): old and new consumers side by side, dual publishing, the old version retired only when nobody needs it  (54.5s, 27 checks, exam s17-7-d9k5)
+
+6/6 scenarios passed (seed 7, scale tiny)

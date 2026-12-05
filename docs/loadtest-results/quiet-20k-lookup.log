@@ -1,0 +1,96 @@
+Sat Dec  5 14:13:03 IST 2026
+machine: Apple M5, 10 cores, 16 GB, darwin 27.0.0, node v20.18.1; load average at start 4.3 / 5.5 / 6.2
+building a fixture of 20000 candidates through the real pipeline: exam lt-7-60dr9 (this takes minutes; it is kept afterwards, reuse it with --exam lt-7-60dr9)
+  > create exam lt-7-60dr9 and seed 20000 applicants
+    (4.9 s)
+  > centres and a deterministic FULL allocation
+    (2.4 s)
+  > answer key v1 (provisional, generated from the seed)
+    (0.5 s)
+  > 20000 sheets uploaded by scan hubs, read by OMR and scored
+  scan hub H11 will retry lt-7-60dr9-H11-1 (attempt 2): PATCH /api/v1/uploads/888569e9-d16b-46b5-bc86-61b2d780355f kept failing with 429
+  scan hub H04 will retry lt-7-60dr9-H04-1 (attempt 2): PATCH /api/v1/uploads/0119bad6-a6fe-4f3c-855f-fe8aa5e9d06d kept failing with 429
+  scan hub H05 will retry lt-7-60dr9-H05-1 (attempt 2): POST /api/v1/hubs/H05/batches/lt-7-60dr9-H05-1/sheets kept failing with 429
+  scan hub H12 will retry lt-7-60dr9-H12-1 (attempt 2): POST /api/v1/hubs/H12/batches/lt-7-60dr9-H12-1/sheets kept failing with 429
+  scan hub H14 will retry lt-7-60dr9-H14-1 (attempt 2): PATCH /api/v1/uploads/b25732b2-9570-42e5-91ec-08acfd8ed3fa kept failing with 429
+  scan hub H10 will retry lt-7-60dr9-H10-1 (attempt 2): PATCH /api/v1/uploads/c3c2311b-34dc-4d69-86f1-93ca509cf94e kept failing with 429
+  scan hub H03 will retry lt-7-60dr9-H03-1 (attempt 2): POST /api/v1/hubs/H03/batches/lt-7-60dr9-H03-1/sheets kept failing with 429
+  scan hub H01 will retry lt-7-60dr9-H01-1 (attempt 2): PATCH /api/v1/uploads/10492a64-0cc6-4d85-9229-7f07945378d8 kept failing with 429
+  scan hub H07 will retry lt-7-60dr9-H07-1 (attempt 2): PATCH /api/v1/uploads/9d068788-539e-4745-bce7-e1bff5418e1b kept failing with 429
+  scan hub H02 will retry lt-7-60dr9-H02-1 (attempt 2): PATCH /api/v1/uploads/91115c37-7d55-4f67-96ee-f49b6c8a2822 kept failing with 429
+  scan hub H13 will retry lt-7-60dr9-H13-1 (attempt 2): PATCH /api/v1/uploads/18dda616-e125-4ef2-bde8-4ee0837c32f4 kept failing with 429
+  scan hub H09 will retry lt-7-60dr9-H09-1 (attempt 2): PATCH /api/v1/uploads/45337c35-76e6-4f15-9a5a-8330c05712d1 kept failing with 429
+  scan hub H08 will retry lt-7-60dr9-H08-1 (attempt 2): POST /api/v1/hubs/H08/batches/lt-7-60dr9-H08-1/sheets kept failing with 429
+  scan hub H06 will retry lt-7-60dr9-H06-1 (attempt 2): POST /api/v1/hubs/H06/batches/lt-7-60dr9-H06-1/sheets kept failing with 429
+  scan hub H04 will retry lt-7-60dr9-H04-1 (attempt 3): POST /api/v1/hubs/H04/batches/lt-7-60dr9-H04-1/sheets kept failing with 429
+  scan hub H05 will retry lt-7-60dr9-H05-1 (attempt 3): POST /api/v1/hubs/H05/batches/lt-7-60dr9-H05-1/sheets kept failing with 429
+  scan hub H12 will retry lt-7-60dr9-H12-1 (attempt 3): POST /api/v1/hubs/H12/batches/lt-7-60dr9-H12-1/sheets kept failing with 429
+  scan hub H14 will retry lt-7-60dr9-H14-1 (attempt 3): POST /api/v1/hubs/H14/batches/lt-7-60dr9-H14-1/sheets kept failing with 429
+  scan hub H11 will retry lt-7-60dr9-H11-1 (attempt 3): POST /api/v1/hubs/H11/batches/lt-7-60dr9-H11-1/sheets kept failing with 429
+  scan hub H10 will retry lt-7-60dr9-H10-1 (attempt 3): PATCH /api/v1/uploads/cc2946c8-7204-4314-a21e-89a347b59e86 kept failing with 429
+  scan hub H03 will retry lt-7-60dr9-H03-1 (attempt 3): POST /api/v1/hubs/H03/batches/lt-7-60dr9-H03-1/sheets kept failing with 429
+  scan hub H01 will retry lt-7-60dr9-H01-1 (attempt 3): POST /api/v1/hubs/H01/batches/lt-7-60dr9-H01-1/sheets kept failing with 429
+  scan hub H07 will retry lt-7-60dr9-H07-1 (attempt 3): PATCH /api/v1/uploads/4bef0a5e-2503-4729-b335-7fd5668afac3 kept failing with 429
+  scan hub H02 will retry lt-7-60dr9-H02-1 (attempt 3): PATCH /api/v1/uploads/9ada908c-152d-4e40-878f-a953c763cb1f kept failing with 429
+  scan hub H13 will retry lt-7-60dr9-H13-1 (attempt 3): POST /api/v1/hubs/H13/batches/lt-7-60dr9-H13-1/sheets kept failing with 429
+  scan hub H08 will retry lt-7-60dr9-H08-1 (attempt 3): PATCH /api/v1/uploads/1c34383d-bd2d-4e17-8cec-423e7962a912 kept failing with 429
+  scan hub H09 will retry lt-7-60dr9-H09-1 (attempt 3): PATCH /api/v1/uploads/af422334-502a-4668-982c-84f3f3d108e4 kept failing with 429
+  scan hub H06 will retry lt-7-60dr9-H06-1 (attempt 3): PATCH /api/v1/uploads/004bad0c-32f3-40f7-aee2-b96a2ae74e77 kept failing with 429
+  scan hub H03 will retry lt-7-60dr9-H03-1 (attempt 4): PATCH /api/v1/uploads/2bd629a8-3685-44e0-8f3e-93bb5828c6e3 kept failing with 429
+  scan hub H01 will retry lt-7-60dr9-H01-1 (attempt 4): POST /api/v1/hubs/H01/batches/lt-7-60dr9-H01-1/sheets kept failing with 429
+  scan hub H07 will retry lt-7-60dr9-H07-1 (attempt 4): PATCH /api/v1/uploads/2b8fc90c-5d48-42cf-8374-b500db824413 kept failing with 429
+  scan hub H02 will retry lt-7-60dr9-H02-1 (attempt 4): PATCH /api/v1/uploads/569e9686-2b4d-4ef0-a071-445c9a5d3a07 kept failing with 429
+  scan hub H13 will retry lt-7-60dr9-H13-1 (attempt 4): POST /api/v1/hubs/H13/batches/lt-7-60dr9-H13-1/sheets kept failing with 429
+  scan hub H09 will retry lt-7-60dr9-H09-1 (attempt 4): PATCH /api/v1/uploads/757244d5-3233-4b6f-bc8c-b425cd2e8d47 kept failing with 429
+  scan hub H06 will retry lt-7-60dr9-H06-1 (attempt 4): POST /api/v1/hubs/H06/batches/lt-7-60dr9-H06-1/sheets kept failing with 429
+  scan hub H11 will retry lt-7-60dr9-H11-1 (attempt 4): POST /api/v1/hubs/H11/batches/lt-7-60dr9-H11-1/sheets kept failing with 429
+  scan hub H05 will retry lt-7-60dr9-H05-1 (attempt 4): PATCH /api/v1/uploads/41466cb7-1029-44e7-88d5-8da6391e2348 kept failing with 429
+  scan hub H12 will retry lt-7-60dr9-H12-1 (attempt 4): POST /api/v1/hubs/H12/batches/lt-7-60dr9-H12-1/sheets kept failing with 429
+  scan hub H14 will retry lt-7-60dr9-H14-1 (attempt 4): PATCH /api/v1/uploads/28af87c3-ae80-4501-8b95-503ac49913fb kept failing with 429
+  scan hub H08 will retry lt-7-60dr9-H08-1 (attempt 4): POST /api/v1/hubs/H08/batches/lt-7-60dr9-H08-1/sheets kept failing with 429
+  scan hub H04 will retry lt-7-60dr9-H04-1 (attempt 4): POST /api/v1/hubs/H04/batches/lt-7-60dr9-H04-1/sheets kept failing with 429
+  scan hub H10 will retry lt-7-60dr9-H10-1 (attempt 4): PATCH /api/v1/uploads/90d97c36-601e-487f-868c-a7b4e6559bd5 kept failing with 429
+    (338.5 s)
+fixture lt-7-60dr9 staged: revision 1 for 2026-12-05T09:48:55.000Z (exam clock)
+candidate pool: 20000 (applications export); hot set 400, cold 19600; mix: 80% hot, 18% cold (round robin), 2% wrong DOB; mix seed 184432
+target: lookup (http://localhost:8110); lookup metrics http://localhost:8110
+load generator: 3 processes, 512 keep-alive connections, open loop; dependency probes beside the load: redis, postgres
+idle CPU of the processes under test (3 s, no load from here): lookup 0.006 cores
+waiting for the notification campaign of the revision to finish (so that it does not share the machine with the measurements)
+
+PHASE ramp: open loop, 3 s warm-up then 400, 800, 1600, 2400, 3200, 4800 lookups/s for 8 s each
+  400/s                      offered   400/s  launched   400.1/s  goodput   400.1/s  p50     1.6 p95     3.3 p99     5.6 max    58.2 ms  errors 0% {"200":3134,"404":67}
+                             hot p50/p99 1.4/5 (2580)  cold 2.3/6.6 (554, 554 distinct of 554)  wrong-DOB 404 2.8/58.2 (67)
+                             cpu cores: lookup 0.1, generator 0.2 (3 proc); cpu ms/request: lookup 0.37; event-loop lag p99 ms: lookup 11.3; load 13.9 -> 12.6
+                             dependency round trip p50/p99/max ms beside the load: redis 0.4/1.4/1.9, postgres 0.4/1.7/5.1
+  800/s                      offered   800/s  launched   799.9/s  goodput   799.9/s  p50     1.3 p95     2.4 p99     3.7 max    13.6 ms  errors 0% {"200":6255,"404":144}
+                             hot p50/p99 1.1/3.1 (5083)  cold 1.8/5.6 (1172, 1172 distinct of 1172)  wrong-DOB 404 2.2/5.2 (144)
+                             cpu cores: lookup 0.2, generator 0.2 (3 proc); cpu ms/request: lookup 0.25; event-loop lag p99 ms: lookup 11.1; load 12.6 -> 10.9
+                             dependency round trip p50/p99/max ms beside the load: redis 0.3/2.5/2.5, postgres 0.3/2.3/2.6
+  1600/s                     offered  1600/s  launched  1600.1/s  goodput  1600.1/s  p50     1.1 p95     2.1 p99      10 max    85.3 ms  errors 0% {"200":12558,"404":243}
+                             hot p50/p99 1/8 (10304)  cold 1.6/16.2 (2254, 2254 distinct of 2254)  wrong-DOB 404 1.9/31.4 (243)
+                             cpu cores: lookup 0.3, generator 0.2 (3 proc); cpu ms/request: lookup 0.18; event-loop lag p99 ms: lookup 11.1; load 10.9 -> 9.9
+                             dependency round trip p50/p99/max ms beside the load: redis 0.3/2.9/11.9, postgres 0.3/2.9/10.8
+  2400/s                     offered  2400/s  launched    2400/s  goodput  2338.3/s  p50     1.3 p95    29.9 p99   462.6 max     775 ms  errors 2.6% {"200":18337,"404":369} transport 494 (retried once on a fresh connection: 701)
+                             hot p50/p99 1.2/423.9 (15020)  cold 1.7/493.9 (3317, 3414 distinct of 3414)  wrong-DOB 404 2.1/521.2 (369)
+                             cpu cores: lookup 0.4, generator 0.4 (3 proc); cpu ms/request: lookup 0.19; event-loop lag p99 ms: lookup 19.4; load 9.9 -> 9.4
+                             dependency round trip p50/p99/max ms beside the load: redis 0.4/22.9/59.2, postgres 0.4/14.3/54.3
+  3200/s                     offered  3200/s  launched  3199.9/s  goodput  3199.9/s  p50     1.4 p95     4.3 p99    55.6 max   130.4 ms  errors 0% {"200":25049,"404":550}
+                             hot p50/p99 1.2/50.6 (20528)  cold 2/92.3 (4521, 4521 distinct of 4521)  wrong-DOB 404 2.5/89.8 (550)
+                             cpu cores: lookup 0.6, generator 0.3 (3 proc); cpu ms/request: lookup 0.18; event-loop lag p99 ms: lookup 15.9; load 9.4 -> 8.6
+                             dependency round trip p50/p99/max ms beside the load: redis 0.4/15/23.3, postgres 0.4/8/14.7
+  4800/s                     offered  4800/s  launched    4800/s  goodput    4800/s  p50     1.9 p95   137.6 p99   227.2 max    1173 ms  errors 0% {"200":37678,"404":722}
+                             hot p50/p99 1.7/176.8 (30828)  cold 2.8/272.3 (6850, 6850 distinct of 6850)  wrong-DOB 404 3.3/301.7 (722)
+                             cpu cores: lookup 0.8, generator 0.5 (3 proc); cpu ms/request: lookup 0.17; event-loop lag p99 ms: lookup 35.9; load 8.6 -> 9.4
+                             dependency round trip p50/p99/max ms beside the load: redis 0.4/8.3/19.6, postgres 0.4/6.2/8.3
+
+baseline step: 400/s (p95 3.3 ms, p99 5.6 ms)
+first degraded step: 4800/s: p95 137.6 ms is 41.7x the baseline 3.3 ms
+highest rate meeting the SLO (errors <= 0.1%, p99 <= 1000 ms): 3200/s
+limiting component: a dependency not measured here (Redis or Postgres: compare `docker stats`), no Node process saturated (at 4800/s: lookup 0.8 cores, load generator 0.5 cores in 3 process(es), round trip p99 redis 8.3 ms, postgres 6.2 ms, event-loop lag p99 lookup 35.9 ms, load average 9.4)
+cost of a lookup at 4800/s: 0.17 ms of lookup CPU per request (net of idle) -> one core of the lookup service = about 5882/s; 20 lakh in the first hour = 555.6/s on average = 0.1 cores, a 6x peak (3333.3/s) = 0.6 cores
+
+no early answer, no late "not yet", no wrong or leaking document in the whole run
+report: local/.copilot/session-state/e7bf9682-e33f-4c99-bc2e-0ca834efc758/files/runs/quiet-20k-1replica.json
+exit: 0
+Sat Dec  5 14:21:21 IST 2026

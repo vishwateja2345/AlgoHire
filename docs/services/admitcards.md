@@ -68,11 +68,14 @@ Apple M5 (10 cores, 16 GB), Postgres, RabbitMQ, SeaweedFS in Docker, **a shared 
 | One render worker, real S3, 500 cards in-process | 37 cards/s |
 | One real worker via RabbitMQ, 1,000 cards, two runs | 42 and 78 cards/s; 8.4–10.7 ms CPU per card (the PDF itself 4–5 ms) ≈ 90–120 cards/s per core; RSS ≈ 150 MB |
 | Same, 40 clients polling download (~40 req/s) | 18 cards/s (12 at worst host load) |
-| Planner, 100,000 applicants | 177 s = 566 cards/s; 9 lakh ≈ 27 min if linear (not measured) |
+| Planner, 100,000 applicants (earlier, at load average 33–45) | 177 s = 566 cards/s |
+| **Planner, 900,000 applicants, 450 centres, real Postgres** (`ADMITCARDS_SCALE=1`, 5 Dec 14:00, load average about 5) | **253 s = 3,552 cards/s** (900 batches of 1,000, 282 ms each); 9,001 render jobs and 1,907 events (92 MB) in the outbox; sweeper iteration 0.7 s on a busy queue (450,000 waiting) and 4 ms idle; the planner's final stale-card check 3.7 s; status counts 0.5 s; one download lookup 224 ms; all eight integrity checks 14.9 s. The 100,000 figure above was taken at load average 33–45, so the two are not comparable; planning is not what limits the release |
 | Status, one client | `runs/:id` p50 12–56 / p95 50–340 ms (+20 ms via gateway); `summary` 5 / 42 ms |
 | Download, 20 clients | 118–132/s, p50 91–116 / p95 387–466 ms; 3.2 ms API CPU each (~300/s per core); a 409 costs ~6 ms (traced to Redis) |
 
-Not measured: a 9-lakh run, more than one worker, S3 at 300 downloads/s.
+Planning 9 lakh cards is measured and reproducible: `ADMITCARDS_SCALE=1 npx vitest run --project integration tests/integration/admitcards-scale.test.ts --reporter=verbose` (about six minutes; it marks half of the cards ISSUED in SQL without rendering PDFs, so its own `CARD-4` (PDF in object storage) reads false: that is the fixture, not a defect). Rendering is the limit, not planning: at the measured 42–78 cards/s per worker nine lakh PDFs need three to six hours on one worker.
+
+Not measured: a 9-lakh render, more than one worker, S3 at 300 downloads/s.
 
 ## 8. Operations
 

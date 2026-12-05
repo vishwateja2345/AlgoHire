@@ -22,6 +22,7 @@ Terms: [dev guide](../dev-guide.md), [events](../events.md). Code: [`services/sc
 |POST `H/batches/:batchId/complete`|same|409 `BATCH_INCOMPLETE{missing}`; `batch.completed` once|
 |PATCH, GET, DELETE `/api/v1/uploads/:id`|hub (own), ops|PATCH ≤4 MiB at `Upload-Offset`; last chunk verifies SHA-256, stores. 409 `OFFSET_MISMATCH{offset}`, 422 `CHECKSUM_MISMATCH`; other hub: 404|
 |POST `E/attendance`|centre (own), ops|≤5,000 entries; latest device time wins; per entry `APPLIED/UPDATED/STALE/REJECTED`|
+|GET `E/attendance/roll-call?centreId=&shift=`|centre (own), reviewer, ops|Exam-day roll of one centre: every active seat with its roll number, seat, shift and `PRESENT`/`ABSENT`/`null` (not marked yet) plus totals per shift. Roll and seat numbers only, never a name or photo; a record counts only while it still describes the candidate's current seat (a candidate moved to another centre is "not marked" there). Other centre: 403|
 |GET `E/review/items[/:id]`; POST `…/:id/claim`, `…/:id/resolve`|reviewer, ops|Claim 10 min (exam clock), else 409 `CLAIMED_BY_OTHER`; repeat resolve = same result, other decision 409 `ALREADY_RESOLVED`|
 |GET `E/sheets/:rollNo[/image]`|candidate (own), reviewer, ops|Status / PNG; others 404|
 |GET `E/scanning/summary`; `/internal/exams/:examId/coverage`, `…/invariants`|ops, results_officer; service|Counts; publication gate (`complete`); SCAN-1..12|
@@ -92,6 +93,8 @@ Apple M5 (10 cores, 16 GB), Node 20; Postgres, Redis, RabbitMQ, SeaweedFS in Doc
 |Read worker|mean 48 ms/sheet, p95 ≈100 ms ⇒ ≈80/s per worker|`ph_message_seconds`, incl. S3 get|
 |Simulator → platform|39.6/s (394 sheets); 15.3/s (295, heavy load)|simulator CPU-bound|
 |Faults (one run each)|2 hubs × same 500 sheets via 2 replicas: 500 rows; `kill -9` relay leader mid-upload: 600 stored once; corrupt storm: DLQ 0|live stack|
+|**20,000-candidate exam, real pipeline** (scenario 15, scale `full`, seed 7, 5 Dec)|30 simulated hubs uploaded 19,199 sheets in the first night and the rest later; every sheet read by the OMR workers and scored once (17,599 eligible after 8,000 late, shuffled and duplicated attendance entries); two normalisation runs; the final attendance of the 8,000 recorded rolls equals last-write-wins by device time; **345 s for the whole scenario, all 37 checks and all 80 service invariants hold**|live stack, one scan worker and one scoring worker, simulator and platform on one laptop at load average 10 to 15; the exam is 1/45 of nine lakh|
+|Hub upload through the gateway|before 5 Dec the gateway counted every request by address, so 30 hubs behind one address were throttled (429) at about 100 requests/s; signed-in accounts, and scan hubs with a larger budget, are now counted per account (`docs/operations.md`, edge limits)|found while building the 20,000-candidate fixture|
 
 ## 8. Operations
 

@@ -1,0 +1,45 @@
+Sat Dec  5 14:11:45 IST 2026
+machine: Apple M5, 10 cores, 16 GB, darwin 27.0.0, node v20.18.1; load average at start 3.9 / 5.9 / 6.4
+exam s12-1-oq26: results LIVE, announced minute 2026-12-04T20:08:29.000Z, exam clock offset 3581 s
+candidate pool: 1500 (applications export); hot set 30, cold 1470; mix: 80% hot, 18% cold (round robin), 2% wrong DOB; mix seed 106416
+private edge (gateway process, per-address limit lifted, first proxy hop trusted) listening on http://127.0.0.1:18416
+target: edge (http://127.0.0.1:18416); lookup metrics http://localhost:8110, gateway metrics http://127.0.0.1:18416
+load generator: 3 processes, 512 keep-alive connections, open loop; dependency probes beside the load: redis, postgres
+idle CPU of the processes under test (3 s, no load from here): lookup 0.01 cores, gateway 0.01 cores
+
+PHASE ramp: open loop, 3 s warm-up then 200, 400, 800, 1200, 1600, 2400 lookups/s for 8 s each
+  200/s                      offered   200/s  launched   199.9/s  goodput   199.9/s  p50       3 p95     5.3 p99     6.7 max    10.4 ms  errors 0% {"200":1556,"404":43}
+                             hot p50/p99 2.8/6.2 (1260)  cold 3.9/8.3 (296, 296 distinct of 296)  wrong-DOB 404 4.3/7.5 (43)
+                             cpu cores: lookup 0.1, gateway 0.1, generator 0.2 (3 proc); cpu ms/request: lookup 0.43, gateway 0.55; event-loop lag p99 ms: lookup 12.4, gateway 12.5; load 4 -> 3.5
+                             dependency round trip p50/p99/max ms beside the load: redis 0.4/2.6/3.1, postgres 0.5/1.2/2.6
+  400/s                      offered   400/s  launched   400.1/s  goodput   400.1/s  p50     2.2 p95     4.4 p99    34.6 max    71.8 ms  errors 0% {"200":3141,"404":60}
+                             hot p50/p99 2.1/33.5 (2578)  cold 3/46.9 (563, 563 distinct of 563)  wrong-DOB 404 3.1/57.3 (60)
+                             cpu cores: lookup 0.1, gateway 0.1, generator 0.2 (3 proc); cpu ms/request: lookup 0.31, gateway 0.35; event-loop lag p99 ms: lookup 12.4, gateway 12.5; load 3.5 -> 3.1
+                             dependency round trip p50/p99/max ms beside the load: redis 0.3/6.5/15, postgres 0.4/6.8/15.3
+  800/s                      offered   800/s  launched   799.9/s  goodput   799.9/s  p50     1.8 p95     2.9 p99       4 max     8.9 ms  errors 0% {"200":6267,"404":132}
+                             hot p50/p99 1.6/3.4 (5044)  cold 2.3/4.6 (1223, 1223 distinct of 1223)  wrong-DOB 404 2.3/5.4 (132)
+                             cpu cores: lookup 0.2, gateway 0.2, generator 0.1 (3 proc); cpu ms/request: lookup 0.23, gateway 0.26; event-loop lag p99 ms: lookup 11.5, gateway 11.6; load 3.1 -> 3.1
+                             dependency round trip p50/p99/max ms beside the load: redis 0.3/1.2/2.5, postgres 0.3/1/1.1
+  1200/s                     offered  1200/s  launched    1200/s  goodput    1200/s  p50     1.6 p95     2.7 p99     5.1 max    59.8 ms  errors 0% {"200":9421,"404":179}
+                             hot p50/p99 1.6/5.7 (7700)  cold 2/4.8 (1721, 1470 distinct of 1721)  wrong-DOB 404 2/4.8 (179)
+                             cpu cores: lookup 0.2, gateway 0.3, generator 0.1 (3 proc); cpu ms/request: lookup 0.19, gateway 0.23; event-loop lag p99 ms: lookup 11.5, gateway 11.7; load 3.1 -> 3.3
+                             dependency round trip p50/p99/max ms beside the load: redis 0.3/1.3/32.7, postgres 0.3/1.1/32
+  1600/s                     offered  1600/s  launched  1600.1/s  goodput  1600.1/s  p50     1.6 p95     3.2 p99    43.6 max   130.6 ms  errors 0% {"200":12569,"404":232}
+                             hot p50/p99 1.5/43.6 (10243)  cold 1.9/45.8 (2326, 1470 distinct of 2326)  wrong-DOB 404 1.9/26.5 (232)
+                             cpu cores: lookup 0.3, gateway 0.3, generator 0.2 (3 proc); cpu ms/request: lookup 0.17, gateway 0.21; event-loop lag p99 ms: lookup 12.1, gateway 14.6; load 3.3 -> 3.7
+                             dependency round trip p50/p99/max ms beside the load: redis 0.3/12/19.6, postgres 0.3/9.6/11.7
+  2400/s                     offered  2400/s  launched    2400/s  goodput    2400/s  p50     1.9 p95     4.7 p99    79.1 max   138.4 ms  errors 0% {"200":18812,"404":388}
+                             hot p50/p99 1.9/75.5 (15428)  cold 2.2/97.2 (3384, 1470 distinct of 3384)  wrong-DOB 404 2.4/49.6 (388)
+                             cpu cores: lookup 0.4, gateway 0.6, generator 0.3 (3 proc); cpu ms/request: lookup 0.19, gateway 0.24; event-loop lag p99 ms: lookup 11.1, gateway 11.1; load 3.7 -> 4.6
+                             dependency round trip p50/p99/max ms beside the load: redis 0.4/3.3/70.9, postgres 0.4/1.3/3.1
+
+baseline step: 200/s (p95 5.3 ms, p99 6.7 ms)
+first degraded step: none in the tested range
+highest rate meeting the SLO (errors <= 0.1%, p99 <= 1000 ms): 2400/s
+limiting component: not reached: no step degraded in the tested range (the last step was 2400/s; raise --rates) (at 2400/s: gateway 0.6 cores, lookup 0.4 cores, load generator 0.3 cores in 3 process(es), round trip p99 redis 3.3 ms, postgres 1.3 ms, event-loop lag p99 lookup 11.1 ms, load average 4.6)
+cost of a lookup at 2400/s: 0.19 ms of lookup CPU per request (net of idle) -> one core of the lookup service = about 5263/s; 20 lakh in the first hour = 555.6/s on average = 0.1 cores, a 6x peak (3333.3/s) = 0.6 cores
+
+no early answer, no late "not yet", no wrong or leaking document in the whole run
+report: local/.copilot/session-state/e7bf9682-e33f-4c99-bc2e-0ca834efc758/files/runs/quiet-1500-edge.json
+exit: 0
+Sat Dec  5 14:12:52 IST 2026

@@ -1,0 +1,73 @@
+Sat Dec  5 14:28:31 IST 2026
+
+#15 Attendance arrives hours late and out of order; a sheet for an absent candidate is flagged, not scored
+  exam s15-7-k9v2 · seed 7 · scale full
+  > create exam s15-7-k9v2 and seed 20000 applicants
+    exam s15-7-k9v2: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 20000 applicants (seed 7, 30 districts, needs 0, waivers 0)
+  > generate 31 centres in 30 districts and allocate
+    31 centres in 30 districts, capacity 21198 for 20000 candidates
+    allocation FULL APPLIED: 20000 seated in 1889 ms (wall 2288 ms)
+  > load seats and centres
+  > wait until the scanning service knows the 20000 seats
+  > publish the provisional key; everybody else is marked present on time
+    PASS  every seat accepted its attendance entry
+  > the centre is online for a moment: its first attendance batch arrives (before the sheets)
+  > the hubs upload 19199 sheets (the centre's own attendance is still missing for some)
+    PASS  every hub stored all its sheets
+  > wait until 19199 stored sheets are read by the OMR workers
+  > sheets of candidates marked ABSENT are flagged, not scored
+    PASS  exactly the sheets of the candidates the device marked ABSENT are flagged
+    PASS  scoring excludes them: flagged / eligible
+    PASS  every eligible sheet is scored, flagged sheets do not count as scored
+    PASS  a flagged sheet is NOT scored as far as anybody can tell: not eligible, flagged ABSENT_CONFLICT, no raw marks, no normalised mark in any run
+    PASS  ... and the candidate whose sheet is flagged is shown no marks either (404 NO_MARKS)
+  > a normalisation run over the eligible sheets (before the late attendance)
+  > wait for the provisional normalisation run of key v1
+    PASS  it covers exactly the eligible sheets
+  > 3 hours later the centre is back online: attendance arrives late, shuffled, duplicated and out of order
+  > every entry got the verdict of the last-write-wins model
+    PASS  17602 verdicts (APPLIED / UPDATED / STALE / REJECTED) equal the model
+    verdicts: applied 10400, updated 3200, stale 4000, rejected 2
+    PASS  the late batches really contained stale, duplicate and rejected entries (the faults were injected)
+  > the state converged: late PRESENT cleared the flags, late ABSENT raised one
+    PASS  open flags: exactly A, R and Z (L, T and Y2 cleared by themselves, Y was never flagged)
+    PASS  the cleared flags closed themselves (system), for L, T and Y2
+    PASS  the final attendance of the 8000 recorded rolls equals last-write-wins by device time
+    PASS  scoring: flagged now A, R and Z; everything else eligible and scored
+  > a reviewer accepts the sheet of A (attendance corrected) and rejects the sheet of R (voided)
+    PASS  scoring: Z is still flagged, R is voided, A joined the eligible sheets
+  > every eligible sheet is scored exactly once, equal to the oracle; flags were announced once per transition
+  > wait until 17599 sheets are scored against key v1
+    PASS  each of the 5600 cast sheets that ended up eligible has exactly one score (key v1), equal to the oracle
+    PASS  Z (flagged after being scored) is out of the marks now: not eligible, flagged ABSENT_CONFLICT, no raw marks shown, and only the run from before the flag ever carried a mark of it
+    PASS  R (rejected by the reviewer) is voided and has no marks, raw or normalised
+    PASS  flagged was announced exactly once for L, A, R, T, Z and Y2, never for the others
+    PASS  cleared was announced exactly once for L, T, Y2 and A (the reviewer), never for the others
+    PASS  every sheet was announced as read exactly once
+  > wait for the provisional normalisation run of key v1
+    PASS  the second normalisation covers exactly the eligible sheets now
+    PASS  the two runs consumed different inputs (digests differ: a stale run cannot be mistaken for the current one)
+    PASS  one mark per eligible sheet, none for Z or R, none twice
+    PASS  every mark of the second run equals the oracle
+    PASS  the first run covered exactly the sheets that were eligible then
+    PASS  ... and equals the oracle for that input
+    PASS  the attendance counts: everybody else and P, L, S, T, Y, Y2, A present; G, R, Z absent
+  > a sheet is missing and the sheet of Z is still flagged: the final key cannot be normalised for good, nor a result staged, until the sheet arrives and a person decides; then both follow
+    PASS  a present candidate whose sheet never arrived is noticed (nothing is lost silently)
+    PASS  a FINAL normalisation is refused while a sheet is missing and sheets of absent candidates wait for a decision, and says so
+    PASS  the publication gate is shut for the same reasons (SCANNING_INCOMPLETE: a missing sheet, the sheets of absent candidates)
+    PASS  the hub uploads the missing sheet
+  > wait until 19200 stored sheets are read by the OMR workers
+    PASS  only the sheets of Z are waiting
+  > wait for the FINAL normalisation run of key v1
+    PASS  it covers exactly the sheets that are eligible (Z and R are out, the found sheet is in)
+    PASS  every final mark equals the oracle
+    PASS  the gate no longer names the marks or scanning (a revision is staged for a minute nobody can see yet, and taken back)
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #15 Attendance arrives hours late and out of order; a sheet for an absent candidate is flagged, not scored  (344.9s, 37 checks, exam s15-7-k9v2)
+
+1/1 scenarios passed (seed 7, scale full)
+exit: 0
+Sat Dec  5 14:34:17 IST 2026

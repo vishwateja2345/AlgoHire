@@ -43,7 +43,7 @@ After 8 attempts — or immediately for a *permanent* error (payload fails its s
 
 **Priorities.** Queues marked *priority* are classic priority queues (0–9). Re-issued admit cards are published with priority 9 and overtake bulk chunks (priority 1).
 
-**Versioning (expand / contract).** Routing keys carry the schema version. A consumer binds exactly the versions it understands and **upcasts** older payloads to the current shape. For a breaking change the producer emits the new version and — during the migration window — also **dual-publishes** the older version (downcast from the new one) so services still running old code keep working side by side with upgraded ones; the same event id travels on both routing keys and consumers de-duplicate by id. The older version is *retired* only when no live consumer still depends on it (`POST /api/v1/ops/event-versions/retire` answers `409 VERSION_STILL_IN_USE` with the blockers). Consumers announce the versions they bind in Redis every 10 s; `GET /api/v1/ops/event-versions` shows the matrix. Worked example: `card.issued` v1 (`centre: string`, `shift: number`) → v2 (structured `centre`, `shift`, accommodations), exercised by scenario 17 with a legacy consumer pinned to v1.
+**Versioning (expand / contract).** Routing keys carry the schema version. A consumer binds exactly the versions it understands and **upcasts** older payloads to the current shape. For a breaking change the producer emits the new version and — during the migration window — also **dual-publishes** the older version (downcast from the new one) so services still running old code keep working side by side with upgraded ones; the same event id travels on both routing keys, and the copy carries the AMQP header `x-downcast-from: <version of the original>`. A consumer that also binds the original version **ignores the copy** (the copy is lossy and would race the original for the inbox row of the shared id); a consumer pinned to the old version, and the ledger (which keeps every version), take it. An old producer's genuine old-version message has no such header and is upcast and processed as usual. The older version is *retired* only when no live consumer still depends on it (`POST /api/v1/ops/event-versions/retire` answers `409 VERSION_STILL_IN_USE` with the blockers). Consumers announce the versions they bind in Redis every 10 s; `GET /api/v1/ops/event-versions` shows the matrix. A producer's relay reads the dual-publish setting at most once a second, so an event published in the first second after switching it (or after retiring a version) may still follow the old setting. Worked example: `card.issued` v1 (`centre: string`, `shift: number`) → v2 (structured `centre`, `shift`, accommodations), exercised by scenario 17 with a legacy consumer pinned to v1.
 
 **History.** The `ledger` service consumes `#` (every type, every version) into an append-only `event_log`. Read models are rebuilt by replaying it (`GET /api/v1/history/events`, upcast to the current shape, one row per logical event), and a trace id reconstructs a whole request (`GET /api/v1/history/trace/:traceId`).
 
@@ -59,6 +59,7 @@ After 8 attempts — or immediately for a *permanent* error (payload fails its s
 | `q.keys.inputs` | keys | events | 20 | — | `exam.created.v1` `payment.captured.v1` `seat.assigned.v1` | Objection fee confirmations and the roll number -> shift map objections need. |
 | `q.scoring.keys` | scoring | events | 1 | — | `exam.created.v1` `key.version_published.v1` `key.finalised.v1` | Key versions (ordered handling; starts the re-score saga). |
 | `q.scoring.sheets` | scoring | events | 20 | — | `sheet.read.v1` `sheet.flagged.v1` `sheet.cleared.v1` `sheet.voided.v1` | Sheets to score; scoring workers scale on this queue. |
+| `q.scoring.results` | scoring | events | 5 | — | `result.revision_staged.v1` `result.published.v1` | Which normalisation runs results published: a candidate sees the normalised marks of a FINAL run only once it is published. |
 | `q.results.inputs` | results | events | 10 | — | `exam.created.v1` `application.completed.v1` `post.defined.v1` `marks.published.v1` `norm.completed.v1` `key.version_published.v1` `key.finalised.v1` `lookup.revision_ready.v1` | Marks, candidates and posts used to build merit lists. |
 | `q.lookup.cards` | lookup | events | 20 | — | `card.queued.v1` `card.issued.v1` `card.issued.v2` `card.invalidated.v1` `cards.run_progress.v1` `cards.run_completed.v1` `centre.upserted.v1` | Admit card status + QR verification read model. |
 | `q.lookup.results` | lookup | events | 10 | — | `exam.created.v1` `application.completed.v1` `result.revision_staged.v1` `result.rows.v1` `result.published.v1` `result.revision_withdrawn.v1` | Result lookup read model (staged sealed until publishAt). |
@@ -125,9 +126,9 @@ Every queue above also has `<queue>.retry.1..5` and `<queue>.dlq`. Job payloads 
 | [`norm.completed`](#normcompleted) | v1 | scoring | — | `q.results.inputs`, `q.ledger.all` |
 | [`marks.published`](#markspublished) | v1 | scoring | yes | `q.results.inputs`, `q.ledger.all` |
 | [`post.defined`](#postdefined) | v1 | departments | yes | `q.results.inputs`, `q.ledger.all` |
-| [`result.revision_staged`](#resultrevision_staged) | v1 | results | — | `q.lookup.results`, `q.ledger.all` |
+| [`result.revision_staged`](#resultrevision_staged) | v1 | results | — | `q.scoring.results`, `q.lookup.results`, `q.ledger.all` |
 | [`result.rows`](#resultrows) | v1 | results | yes | `q.lookup.results`, `q.notifications.results`, `q.ledger.all` |
-| [`result.published`](#resultpublished) | v1 | results | — | `q.lookup.results`, `q.lookup.timeline`, `q.notifications.results`, `q.ledger.all` |
+| [`result.published`](#resultpublished) | v1 | results | — | `q.scoring.results`, `q.lookup.results`, `q.lookup.timeline`, `q.notifications.results`, `q.ledger.all` |
 | [`result.revision_withdrawn`](#resultrevision_withdrawn) | v1 | results | — | `q.lookup.results`, `q.notifications.results`, `q.ledger.all` |
 | [`selection.revised`](#selectionrevised) | v1 | results | — | `q.departments.inputs`, `q.ledger.all` |
 | [`lookup.revision_ready`](#lookuprevision_ready) | v1 | lookup | — | `q.results.inputs`, `q.ledger.all` |
@@ -395,7 +396,7 @@ Candidates hold a seat (new or moved). assignmentVersion increases on every move
 
 ### seat.released
 
-A seat was freed (withdrawal).
+A seat was freed (withdrawal, or the candidate could not be re-seated after a centre cancellation / full replacement).
 
 *Producer:* allocation · *Routing key:* `seat.released.v1` · *Consumers:* `q.admitcards.inputs`, `q.scanning.inputs`, `q.ledger.all`
 
@@ -409,6 +410,7 @@ A seat was freed (withdrawal).
     shift: int;
     seatNo: int;
     reason: string;
+    assignmentVersion?: int;
   }[];
 }
 ```
@@ -602,7 +604,7 @@ A hub batch has every declared sheet stored.
 
 ### sheet.read
 
-A sheet was decoded by machine or transcribed by a human. Source of truth for scoring.
+A sheet was decoded by machine or transcribed by a human. Source of truth for scoring. `rev` (optional) is the per-sheet revision shared with sheet.flagged/cleared/voided: apply an event only if its rev is higher than the last one applied for that sheet.
 
 *Producer:* scanning · *Routing key:* `sheet.read.v1` · *Consumers:* `q.scoring.sheets`, `q.lookup.timeline`, `q.ledger.all`
 
@@ -619,6 +621,7 @@ A sheet was decoded by machine or transcribed by a human. Source of truth for sc
   readBy: "OMR" | "HUMAN";
   hubId: string;
   reviewId: string | null;
+  rev?: int;
 }
 ```
 
@@ -670,6 +673,7 @@ A sheet must not be scored until a human decides (absent candidate, conflicting 
   rollNo: string;
   reason: "ABSENT_CONFLICT" | "CONFLICTING_UPLOAD" | "NOT_ALLOCATED";
   detail: string;
+  rev?: int;
 }
 ```
 
@@ -685,6 +689,7 @@ A flag was resolved in favour of the sheet; it may be scored again.
   sheetId: string;
   candidateId: string;
   rollNo: string;
+  rev?: int;
 }
 ```
 
@@ -701,6 +706,7 @@ A sheet is permanently excluded from scoring.
   candidateId: string;
   rollNo: string;
   reason: string;
+  rev?: int;
 }
 ```
 
@@ -968,7 +974,7 @@ Posts (vacancies) of a department.
 
 A numbered result revision was computed and sealed. It is invisible until publishAt.
 
-*Producer:* results · *Routing key:* `result.revision_staged.v1` · *Consumers:* `q.lookup.results`, `q.ledger.all`
+*Producer:* results · *Routing key:* `result.revision_staged.v1` · *Consumers:* `q.scoring.results`, `q.lookup.results`, `q.ledger.all`
 
 ```ts
 // v1 (current)
@@ -1066,7 +1072,7 @@ A page of rows of a staged revision (merit rank, marks, selection, explanation).
 
 A revision went live. Emitted at the announced minute; lookups flip on the time itself, not on this event.
 
-*Producer:* results · *Routing key:* `result.published.v1` · *Consumers:* `q.lookup.results`, `q.lookup.timeline`, `q.notifications.results`, `q.ledger.all`
+*Producer:* results · *Routing key:* `result.published.v1` · *Consumers:* `q.scoring.results`, `q.lookup.results`, `q.lookup.timeline`, `q.notifications.results`, `q.ledger.all`
 
 ```ts
 // v1 (current)
@@ -1110,6 +1116,7 @@ Selected candidates of one department for a published revision, with the delta a
   kind: "INITIAL" | "REVISION";
   reason: string;
   digest: string;
+  publishedAt?: string;
   posts: {
     postId: string;
     title: string;

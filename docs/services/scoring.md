@@ -19,7 +19,7 @@ Prefix `/api/v1/exams/:examId/scoring` · [routes.ts](../../services/scoring/rou
 |---|---|---|---|
 | `GET /summary`, `/runs`, `/normalisation/runs`, `/normalisation/runs/:id` | results_officer (key_expert: first two) | Counts, run progress; norm state, input digest, per-shift n/mean/sd | 404 `NO_SUCH_RUN` (by id) |
 | `POST /rescore` | results_officer | Re-enqueue pending chunks of a RUNNING run; repair a finished one | Repeat-safe; 404 `NO_SUCH_RUN` |
-| `GET /marks/me`, `/marks/:rollNo` | candidate (own); results_officer, helpdesk | Raw history, normalised marks, trace, `explain`; candidates see FINAL marks only after `result.published` | 404 unknown roll |
+| `GET /marks/me`, `/marks/:rollNo` | candidate (own); results_officer, helpdesk | Raw history, normalised marks, trace, `explain`; candidates see FINAL marks only after `result.published`. A flagged or voided sheet is not scored: no raw history for anybody, and its owner gets 404 `NO_MARKS` until the flag is cleared (scores computed before the flag arrived stay in the append-only table, unseen) | 404 unknown roll |
 | `GET`, `POST /normalisation/specs` | results_officer | Versioned spec, reason required | 400 `INVALID_SPEC` |
 | `POST /normalisation/runs` | results_officer | `{keyVersion, specVersion, final}` → 202 `{normRunId}`. `final` needs: key final and latest (own record, keys service), every eligible sheet scored (unscorable = pending), scanning coverage complete; unreachable peer = incomplete | Same inputs in flight: same run. 409 `NO_KEY_PUBLISHED`, `NORMALISATION_REFUSED`, `FINAL_NORMALISATION_REFUSED` + `reasons[]`; 404 `NO_SUCH_VERSION`, `NO_SUCH_SPEC` |
 | `GET /internal/exams/:examId/{coverage,invariants}` | service token | Gate data; SCORE-1..7 | — |
@@ -69,10 +69,10 @@ Invariants 4–7, 10; scenarios 8, 10, 11, 14, 15.
 | SCORE-1 | 4 | No double score | [property](../../tests/property/scoring-sequences.test.ts); [`scoring-final`](../../tests/integration/scoring-final.test.ts) › "database refuses to score a sheet twice"; [`scoring-crash`](../../tests/integration/scoring-crash.test.ts) › "worker dies in a chunk", real `kill -9` |
 | SCORE-2, 4 | 5 | Marks name image, key, spec, run; sampled marks and stats recompute | [`scoring-flow`](../../tests/integration/scoring-flow.test.ts) vs oracle; [`scoring-http`](../../tests/integration/scoring-http.test.ts); [`normalisation-exact`](../../tests/unit/normalisation-exact.test.ts) |
 | SCORE-3, 6 | 4, 6 | Finished run ⇒ all eligible sheets scored; chunks tile the id space | property; `scoring-crash` |
-| SCORE-5, 7 | 5–7 | `marks.published` ⊆ `norm_marks`, once; FINAL ⇒ final key | `scoring-crash` › "between marks.published batches"; `scoring-final` › refusals |
+| SCORE-5, 7 | 5–7 | `marks.published` ⊆ `norm_marks`, once (the newest ≤10,000 published items are compared; each event body is unpacked once, so the check answers in about a second instead of minutes); FINAL ⇒ final key | `scoring-crash` › "between marks.published batches"; `scoring-final` › refusals, › "SCORE-5 compares the published batches…" (negative: a repeated, a diverging and an unknown item; time-bounded on big batches) |
 | — | 6, 7, 10 | FINAL gate; correction = new spec + run; own marks only | `scoring-final` › "conditions broke", "scenario 14", "candidate never sees…"; [`scoring-explain`](../../tests/unit/scoring-explain.test.ts); `scoring-http` |
 
-Asserted green after flow, crash, final and property runs; none has a negative test.
+Asserted green after flow, crash, final and property runs; only SCORE-5 has a negative test.
 
 **Property test** (fast-check): 6 sheets × 3 shifts × 12 questions, ≤3 random key versions, ≤22 events (read with 3 contents, flag, clear, void, key) on logical times, random delivery plan (same or fresh message id; chunk jobs normal, twice, crashed; parallel pairs). Afterwards: one score per eligible sheet and version equals a naive model; normalisation equals an exact reference. 40 runs by default; 400 also passed.
 

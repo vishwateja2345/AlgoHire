@@ -1,0 +1,1068 @@
+Sat Dec  5 14:02:41 IST 2026
+
+#01 The gateway times out and repeats a successful callback an hour later: one charge, one event, and the bank agrees
+  exam s01-7-n1po · seed 7 · scale tiny
+  > an exam with an open application window and six applicants (their own flow)
+    exam s01-7-n1po: 3 shifts from 2027-01-04, window 2026-12-04 .. 2026-12-19
+  > every applicant has an exam-fee obligation
+  > A: the gateway loses the answer to "create order"; the applicant clicks again
+    PASS  A: a timed-out order creation is reported as "pending verification", not as a failure
+    PASS  A: a fresh click (new Idempotency-Key) returns the same payment, not a second one
+  > A: pays at the bank; the bank sends its success callback twice, the second one an hour later
+    PASS  A: the simulated bank accepted the payment
+    PASS  A: finance sees one success callback, delivered once so far
+  > A: an hour passes (exam clock +3,601 s): the duplicate callback arrives
+    PASS  A: the late callback is the SAME event delivered a second time (one callback row, two deliveries)
+    PASS  A: the late duplicate changed nothing (still CAPTURED, one ledger line)
+  > B: twenty concurrent "pay" clicks while the gateway times out on the first order creation
+    PASS  B: every click was answered with a payment (the only refusals are the repeated Idempotency-Key still running)
+    PASS  B: all twenty clicks resolve to ONE payment
+    PASS  B: the repeated Idempotency-Key was either refused while running or replayed, never executed twice
+    PASS  B: the applicant has exactly one payment
+  > B: pays at the bank (two payments at the same moment: the bank takes one)
+    PASS  B: exactly one of two simultaneous payments is accepted, the other finds the order paid (409)
+  > C: the callback claims success, the status query says the order FAILED -> DISPUTED, nothing charged
+    PASS  C: the bank processed the payment attempt
+    PASS  C: the candidate is told it is under review, not "paid"
+    PASS  C: no CHARGE was booked for the disputed payment
+    PASS  C: the obligation shows UNDER_REVIEW
+    PASS  C: the application is NOT complete
+    PASS  C: finance sees the dispute with the reason (callback claimed success, query reports FAILED)
+    PASS  C: finance cannot CAPTURE what the bank does not confirm (409 NOT_CONFIRMED)
+    PASS  C: ... and the payment is still disputed, still uncharged
+    PASS  C: finance resolves it as FAILED
+  > C: the applicant pays again (a new attempt) and is charged exactly once
+    PASS  C: a new payment attempt, other than the failed one
+    PASS  C: the bank accepts the payment
+  > D: the callback says the payment FAILED but the bank really took the money -> captured (the query is the authority)
+    PASS  D: the bank processed the payment
+    PASS  D: another click cannot start a second payment (200, the same captured intent)
+  > E: the applicant pays twice at the bank -> the second capture is refunded, once
+    PASS  E: the bank took the money twice (both payments accepted)
+  > F: the callback arrives at once, the status query still says PENDING for five minutes -> pending, never failed, never charged early
+    PASS  F: the bank took the payment
+    PASS  F: while the query lags the payment stays PENDING (not FAILED, not CAPTURED) and nothing is charged
+    PASS  F: the application is not complete yet
+  > the simulated bank tells what it really did (_stats ground truth)
+    PASS  A: the bank has exactly one order for the receipt, the one whose answer was lost (no second order after the retry)
+    PASS  A: the bank captured once, ₹500
+    PASS  B: the bank has exactly one order after twenty clicks, captured once
+    PASS  C: the failed attempt moved no money at the bank; the second attempt moved ₹500 once
+    PASS  D: the bank captured once (the callback lied, not the money)
+    PASS  E: the bank captured twice (₹1,000) under two orders of one receipt and refunded ₹500
+    PASS  F: the bank captured once, ₹500, right at the payment (only its status answer lagged)
+    PASS  E: the bank issued the refund exactly once (one refund reference, processed)
+    PASS  applicant 1: the ledger's charges and refunds equal what the bank captured and refunded (50000 / 0 paise)
+    PASS  applicant 1: the candidate's own view and the finance ledger agree line by line
+    PASS  applicant 1: exactly ₹500 net paid: one fee
+    PASS  applicant 1: the obligation is PAID and the application COMPLETE
+    PASS  applicant 1: exactly one payment.captured event
+    PASS  applicant 2: the ledger's charges and refunds equal what the bank captured and refunded (50000 / 0 paise)
+    PASS  applicant 2: the candidate's own view and the finance ledger agree line by line
+    PASS  applicant 2: exactly ₹500 net paid: one fee
+    PASS  applicant 2: the obligation is PAID and the application COMPLETE
+    PASS  applicant 2: exactly one payment.captured event
+    PASS  applicant 3: the ledger's charges and refunds equal what the bank captured and refunded (50000 / 0 paise)
+    PASS  applicant 3: the candidate's own view and the finance ledger agree line by line
+    PASS  applicant 3: exactly ₹500 net paid: one fee
+    PASS  applicant 3: the obligation is PAID and the application COMPLETE
+    PASS  applicant 3: exactly one payment.captured event
+    PASS  applicant 4: the ledger's charges and refunds equal what the bank captured and refunded (50000 / 0 paise)
+    PASS  applicant 4: the candidate's own view and the finance ledger agree line by line
+    PASS  applicant 4: exactly ₹500 net paid: one fee
+    PASS  applicant 4: the obligation is PAID and the application COMPLETE
+    PASS  applicant 4: exactly one payment.captured event
+    PASS  applicant 5: the ledger's charges and refunds equal what the bank captured and refunded (100000 / 50000 paise)
+    PASS  applicant 5: the candidate's own view and the finance ledger agree line by line
+    PASS  applicant 5: exactly ₹500 net paid: one fee
+    PASS  applicant 5: the obligation is PAID and the application COMPLETE
+    PASS  applicant 5: exactly one payment.captured event
+    PASS  applicant 6: the ledger's charges and refunds equal what the bank captured and refunded (50000 / 0 paise)
+    PASS  applicant 6: the candidate's own view and the finance ledger agree line by line
+    PASS  applicant 6: exactly ₹500 net paid: one fee
+    PASS  applicant 6: the obligation is PAID and the application COMPLETE
+    PASS  applicant 6: exactly one payment.captured event
+    PASS  A, B, C, D, F: one CHARGE of ₹500 each in the ledger
+    PASS  E: two CHARGE lines (the real capture and the duplicate) and one REFUND of the duplicate
+    PASS  E: the duplicate was refunded exactly once (one payment.refunded event, reason DUPLICATE_CHARGE)
+    PASS  C: exactly one payment.disputed event, for the first attempt only
+    PASS  nobody else was ever disputed or refunded (one dispute and one refund in the whole exam)
+    PASS  finance summary: seven charges of ₹500 (six fees and one duplicate), ₹500 refunded, ₹3,000 net = six fees
+    PASS  finance summary: no dispute left open, no success claim left unresolved
+    PASS  finance summary: the repeated callbacks were recorded as extra deliveries, not as extra payments
+    bank (whole simulator): {"captures":806,"capturedPaise":33620000,"refundedPaise":3270000,"refundsProcessedPaise":3270000,"netPaise":30350000}; callbacks {"scheduled":1852,"sent":2315,"delivered":1852,"failed":463,"dropped":38,"abandoned":0,"pending":0}
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #01 The gateway times out and repeats a successful callback an hour later: one charge, one event, and the bank agrees  (24.0s, 75 checks, exam s01-7-n1po)
+
+#02 Allocation for every applicant: nobody overfilled, every accessibility need met, an identical rerun
+  exam s02-7-nk9j · seed 7 · scale tiny
+  > build the world: 300 applicants, centres sized for them
+    exam s02-7-nk9j: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 300 applicants (seed pop36178830, 3 districts, needs 0.05, waivers 0.08)
+    8 centres in 3 districts, capacity 318 for 300 candidates
+    PASS  capacity is tight like the real exam (1.00 - 1.20 x applicants)
+  > FULL allocation; the worker is SIGKILLed after executing the job and before acknowledging it
+    allocation FULL APPLIED: 300 seated in 87 ms (wall 2427 ms)
+    PASS  the allocation worker really was killed and replaced (new process instance)
+    PASS  the run completed after the redelivery
+    FULL run: 300/300 seated, rounds [278,8,14,0], fallback 0, lane {"unmet":0,"assigned":15,"applicants":15}, 87 ms (3448 applicants/s), attempts 1
+  > export applicants, centres and assignments
+    PASS  every applicant was exported
+  > oracle audit: capacity, one seat each, accessibility, maximality, preference fairness, independent replay
+    PASS  each candidate holds exactly one seat (nobody twice, nobody unknown)
+    PASS  no centre and shift holds more candidates than seats; seat numbers unique and in range
+    PASS  every ground-floor need (14) sits on a ground-floor seat
+    PASS  every scribe need (7) has a scribe unit and no slot exceeds its units
+    PASS  nobody is left unseated while a usable seat exists; accessibility needs are only unmet when supply is short
+    PASS  unseated candidates are exactly those reported by the service
+    PASS  preference beats application time: nobody was passed over for a district they ranked better
+    PASS  independent replay of the general lane reproduces the district of all 285 general candidates
+    PASS  no violation of any kind found by the oracle
+    PASS  shift populations are comparable (spread 0% of the mean, limit 40%)
+    oracle facts: {"applicants":300,"seated":300,"unseated":0,"capacity":318,"free":18,"byRank":[278,8,14,0],"laneApplicants":15,"laneSeated":15,"groundNeedMet":14,"scribeNeedMet":7,"perShift":{"1":100,"2":100,"3":100},"maxShiftSpreadPct":0,"replayedGeneral":285}
+    PASS  assignments/digest counts every seat
+    PASS  digest recomputed from the exported assignments equals the service digest
+    PASS  the run reports the same output digest
+    PASS  seated + unseated = applicants
+    PASS  the run counted the same seats
+  > rerun FULL on the same data (twice at once: a double click) -> identical result, nothing written
+    allocation FULL UNCHANGED: 300 seated in 4 ms (wall 322 ms)
+    allocation FULL UNCHANGED: 300 seated in 9 ms (wall 323 ms)
+    PASS  rerun 1: outcome UNCHANGED
+    PASS  rerun 1: same input digest
+    PASS  rerun 1: same output digest
+    PASS  rerun 2: outcome UNCHANGED
+    PASS  rerun 2: same input digest
+    PASS  rerun 2: same output digest
+    allocation FULL UNCHANGED: 300 seated in 5 ms (wall 319 ms)
+    PASS  rerun with replace on identical data: still UNCHANGED, same digest
+    PASS  verify: the stored run input reproduces its digests
+    PASS  the full assignment export after the reruns is identical, row by row
+    allocation FULL REJECTED: ? seated in ? ms (wall 317 ms)
+    PASS  a run with another seed is refused ({"code":"ALLOCATION_WOULD_CHANGE","status":409,"details":{"unchanged":124,"wouldMove":176,"inputDigest":"d0a3e42b4476d9d0c28709ffb5140c57bd4e290a18ad63cfa8cd857270b63d0a","wouldInsert":0,"outputDigest":"b0c588d24689a37dc63ba85cd92b9b070339ecda537489303facf6f4f93e51c7","wouldRelease":0},"message":"seats already exist and a fresh allocation would change 176 of them and add 0; pass replace:true to apply it, or run TOPUP to seat only the new applicants without moving anyone"}) and the seats do not move
+  > twin exam: same applicants and centres from scratch -> the identical allocation by roll number
+    exam s02-7-nk9j-b: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 300 applicants (seed pop36178830, 3 districts, needs 0.05, waivers 0.08)
+    8 centres in 3 districts, capacity 318 for 300 candidates
+    allocation FULL APPLIED: 300 seated in 32 ms (wall 325 ms)
+    PASS  twin exam: all 300 seats identical by roll number (centre, shift, seat, flags)
+    PASS  twin exam: same number of seats and unseated
+    PASS  twin exam: every service invariant holds
+    PASS  the allocation service and its worker are healthy again after the injected kill
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #02 Allocation for every applicant: nobody overfilled, every accessibility need met, an identical rerun  (5.8s, 34 checks, exam s02-7-nk9j)
+
+#03 A centre closes three days before the exam: only its candidates move, their cards are reissued, each is told once (+ random sequences)
+  exam s03-7-noqz · seed 7 · scale tiny
+  > build the world: 120 seated candidates, centres with room for 1.5 x that many, admit cards released
+    exam s03-7-noqz: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 120 applicants (seed w44752676, 3 districts, needs 0.08, waivers 0.08)
+    8 centres in 3 districts, capacity 246 for 180 candidates
+    allocation FULL APPLIED: 120 seated in 10 ms (wall 313 ms)
+    cards issued 0/120 (queued 0)
+    C-008 "Chittoor Junior College 8" holds 33 of 120 candidates (3 with an accessibility need); 39 free seats elsewhere
+    PASS  the centre to cancel holds candidates, the others have room for all of them
+  > hold the original QR codes of the candidates of that centre and of a sample of the others (all VALID before)
+    PASS  before the cancellation the QR codes of those candidates verify as VALID
+  > three days before the first shift: cancel the centre (three simultaneous requests) while the card process is killed
+    PASS  the exam clock reads three days before the first shift
+    PASS  three requests, ONE operation (the repeats point at the first)
+    PASS  exactly one of them created it
+  > the allocation service moves the candidates
+    PASS  the operation reports every occupant moved and nobody unplaced
+    PASS  NOBODY ELSE MOVES: 87 other candidates hold the identical centre, shift, seat and assignment version
+    PASS  every candidate still holds exactly one seat
+    PASS  every mover sits in another, active centre with their version raised by one
+    PASS  the cancelled centre is CANCELLED with no capacity and nobody seated
+    PASS  oracle: movers got the best available tier, nobody lost or gained a seat (33 moved, 87 untouched)
+    PASS  oracle: no slot over capacity, one seat each, every ground-floor and scribe need still met, nobody seated in a cancelled centre
+    PASS  the service's digest of everybody but the centre (before) equals its digest of everybody the operation did not touch (after)
+    PASS  ... and both equal the digest recomputed here from the exported seats
+  > replacement cards are rendered (the card process is killed meanwhile) and issued exactly once each
+    PASS  the card process was really SIGKILLed and replaced during the reissue wave
+  > ledger history: which cards were issued and invalidated
+    PASS  exactly the 33 movers received a replacement, each exactly once, as version 2
+    PASS  every replacement was issued as urgent work (no bulk run)
+    PASS  exactly the movers' original cards were invalidated, once each, as SEAT_CHANGED
+    PASS  card counts: N issued (one live card per candidate), k replaced, none queued or withdrawn
+    PASS  lookup read model: N tokens VALID and k SUPERSEDED (the replaced cards are not valid anywhere)
+  > each of the 33 movers: old QR invalid, new QR valid and naming the new centre, the new card matches the new seat, the PDF downloads
+    PASS  each mover has exactly two cards: v1 SUPERSEDED (SEAT_CHANGED, the original token) and v2 ISSUED, live
+    PASS  the OLD tokens verify as INVALID through the public endpoint (status SUPERSEDED), never as VALID
+    PASS  the NEW tokens verify as VALID (version 2) and name the NEW centre and shift
+    PASS  the new card was made for the new seat: centre, shift, seat, accessibility flags and assignment version equal the allocation service's
+    PASS  the replacement PDFs exist in object storage and download (200, %PDF, recorded size, ETag = the new token)
+    PASS  60 sampled candidates of other centres: still one ISSUED v1 card, the same token, its QR still VALID
+  > every mover is told: one notice each, delivered on SMS (or WhatsApp after a silent drop); the others hear nothing
+    1 SMS and 0 WhatsApp messages were accepted but never delivered (silent drops): the receipt time-out passes (exam clock +130 s)
+    notices settled in 11s with 1 clock jump(s) for silent drops
+  > vendor ground truth: what was REALLY delivered to each phone
+    PASS  each of the 33 movers has exactly ONE card notice in their inbox (and nothing else), REACHED
+    PASS  no channel was used twice for the same notice (at most one SMS and one WhatsApp attempt)
+    PASS  GROUND TRUTH: no vendor delivered the message to anybody twice, and every mover was reached on the channel the platform says
+    PASS  GROUND TRUTH: each mover got the message once across both channels; 0 of 33 got it twice (SMS delivered, its receipt never arrived, so it was re-sent on WhatsApp: the documented trade-off); none for any other reason
+    vendor ground truth: 32 movers reached on SMS, 1 on WhatsApp after a silent SMS drop, 0 on both (lost SMS receipt)
+    PASS  60 sampled candidates of other centres received nothing: no notice, no message
+    PASS  the whole exam has exactly k notices, all card re-issue notices, all reached
+  > 3b: a fresh exam with 80 applicants (8% with a need), centres for 1.35 x as many, one FULL allocation
+    exam s03-7-noqz-r: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 80 applicants (seed w522619825, 3 districts, needs 0.08, waivers 0.08)
+    6 centres in 3 districts, capacity 210 for 108 candidates
+    allocation FULL APPLIED: 80 seated in 12 ms (wall 321 ms)
+    PASS  3b: the starting allocation passes the oracle (including the independent replay)
+    allocation TOPUP UNCHANGED: 0 seated in 3 ms (wall 313 ms)
+    allocation FULL UNCHANGED: 80 seated in 3 ms (wall 313 ms)
+    allocation TOPUP UNCHANGED: 0 seated in 2 ms (wall 317 ms)
+    allocation FULL REJECTED: ? seated in ? ms (wall 311 ms)
+    allocation FULL APPLIED: 80 seated in 14 ms (wall 314 ms)
+    allocation FULL UNCHANGED: 80 seated in 6 ms (wall 380 ms)
+    allocation FULL UNCHANGED: 80 seated in 15 ms (wall 350 ms)
+    seeded 4 applicants (seed w764461498, 3 districts, needs 0.12, waivers 0.08)
+    allocation TOPUP APPLIED: 4 seated in 10 ms (wall 312 ms)
+    PASS  3b: 8 random steps (1 ground, 3 rerun, 1 shrink, 1 grow, 1 replace, 1 topup): the board was valid after every one and nobody moved who was not allowed to
+    3b trace (seed 7): 1. add a ground-floor seat to C-004 (seat 2 is free: must be accepted) | 2. FULL rerun on the current data, without replace | 3. shrink C-005 below its 4 assigned seats (must be refused) | 4. grow C-005: +2 seats and +1 scribe unit per shift, then top-up | 5. FULL rerun on the current data, without replace | 6. FULL rerun WITH replace (a deliberate reshuffle), twice | 7. FULL rerun on the current data, without replace | 8. top-up with 4 late applicants
+  > 3b: the stored FULL run still reproduces its digests (same input, same output) after all that
+    PASS  3b: verify of the first FULL run: identical
+    PASS  3b: every service invariant holds for the random-sequence exam
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #03 A centre closes three days before the exam: only its candidates move, their cards are reissued, each is told once (+ random sequences)  (31.6s, 37 checks, exam s03-7-noqz)
+
+#05 A photo update regenerates only that card, ahead of the bulk run, and the old QR turns invalid
+  exam s05-7-od3n · seed 7 · scale tiny
+  > early candidates: 200 allocated and their cards generated
+    exam s05-7-od3n: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 200 applicants (seed w920748482, 3 districts, needs 0.03, waivers 0.08)
+    8 centres in 3 districts, capacity 1272 for 1200 candidates
+    allocation FULL APPLIED: 200 seated in 24 ms (wall 321 ms)
+    cards issued 0/200 (queued 0)
+    PASS  before the update X holds a valid v1 card and the QR check says VALID
+  > late applicants: 1000 more seeded and topped up into the remaining seats
+    seeded 1000 applicants (seed w808345325, 3 districts, needs 0.03, waivers 0.08)
+    allocation TOPUP APPLIED: 1000 seated in 45 ms (wall 317 ms)
+    PASS  the top-up seated every late applicant and moved nobody
+  > release the bulk run for the late applicants
+  > bulk run in progress: X uploads a new photo (as soon as the first chunk is rendered), Y uploads two, X re-sends the same bytes
+    PASS  the photo update was accepted as version 2
+    old QR of X invalid 589 ms after the upload
+    PASS  the old QR was invalid within 10 s (before any new card could exist)
+    PASS  Y uploaded photo versions 2 then 3
+    PASS  re-sending identical bytes is a no-op (unchanged, still version 2)
+  > wait for X's regenerated card
+    X's new card issued while the bulk run was at 400/1000 (RUNNING)
+    PASS  X: v1 SUPERSEDED (PHOTO_UPDATED), v2 ISSUED with photo version 2, live version 2
+    PASS  X: the old token verifies as invalid (SUPERSEDED) and the new token as VALID
+    PASS  X now downloads the NEW card (different bytes, ETag = new token)
+    Y's two uploads were answered with 1 new card: live v2 (both uploads were seen together and coalesced into one card)
+    PASS  Y: exactly one live card, made from photo version 3; every older version is SUPERSEDED (PHOTO_UPDATED); versions are 1..k with k = 2 or 3
+    PASS  Y: the QR of every older card is invalid, the QR of the live card is VALID
+  > the bulk run finishes
+    cards issued 600/1200 (queued 600)
+    PASS  bulk run: planned = done = M, nothing failed
+    PASS  summary: A + M ISSUED (one per candidate), exactly 2 superseded (X v1 and Y's older cards), nothing queued or withdrawn
+  > ledger: order of completion
+    bulk cards still to be issued when the photo arrived: 800; issued between the upload and X's new card: 200; after it: 600 (chunk = 100)
+    PASS  priority lane: X's new card was issued ahead of at least half (600 of 800) of the bulk cards still waiting
+    PASS  priority lane: at most 480 bulk cards (the chunks already in flight) completed between the upload and X's new card
+    PASS  only X and Y were regenerated: nobody else holds a card of version >= 2
+    PASS  X got exactly one new card issued (v2); Y got its live card issued (an intermediate v2 may have been superseded before it was ever rendered)
+    PASS  every regenerated card was issued as urgent work
+    PASS  exactly X v1 and Y's older cards were invalidated, all for PHOTO_UPDATED
+    PASS  sampled early candidates (who did not touch their photo) still hold their original v1 card
+    PASS  lookup read model: A + M cards READY, exactly A + M tokens VALID and the replaced ones SUPERSEDED (not valid anywhere)
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #05 A photo update regenerates only that card, ahead of the bulk run, and the old QR turns invalid  (12.4s, 22 checks, exam s05-7-od3n)
+
+#07 A hub upload breaks halfway and resumes; another hub uploads the same batch twice
+  exam s07-7-omnj · seed 7 · scale tiny
+  > create exam s07-7-omnj and seed 100 applicants
+    exam s07-7-omnj: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 100 applicants (seed 7, 3 districts, needs 0, waivers 0)
+  > generate 3 centres in 3 districts and allocate
+    3 centres in 3 districts, capacity 156 for 100 candidates
+    allocation FULL APPLIED: 100 seated in 87 ms (wall 386 ms)
+  > load seats and centres
+  > wait until the scanning service knows the 100 seats
+  > publish the provisional key and record attendance
+    PASS  every seat accepted its attendance entry
+  > hub A uploads its batch; the connection is cut mid-file halfway through and the hub dies
+    PASS  the hub lost its connection and stopped (fault really injected)
+    PASS  the batch is half stored: some sheets, not all
+    PASS  the platform tells the hub exactly which rolls it holds
+    PASS  what the hub reports as stored is what the platform holds
+    PASS  a half batch cannot be declared complete (409 BATCH_INCOMPLETE with the missing count)
+  > hub A resumes (more cuts), hub B uploads the same sheets at the same time, the others upload normally, and the platform's reader is killed while they send
+    scan-worker was killed and came back (1)
+    scan-worker was killed and came back (2)
+    PASS  the platform's reader really was killed while the hubs were uploading, and came back as a new process
+    PASS  the resumed hub finished its batch and declared it complete
+    PASS  the resumed hub skipped what was stored and lost its connection again, continuing files from the server offset
+    PASS  the other hub racing for the same rolls finished too
+    PASS  normal traffic of the other hubs was not disturbed
+  > another hub uploads the same batch twice (again as a third hub, and re-posted by the same hub)
+    PASS  both duplicate uploads completed and every sheet was reported as a duplicate, none stored again
+  > wait until 100 stored sheets are read by the OMR workers
+  > wait until 100 sheets are scored against key v1
+    PASS  across every hub every sheet was stored exactly once (sum of "stored" answers = number of sheets)
+    ingest: 100 sheets (+300 duplicate uploads and 4 cut connections) in 10.1s = 9.9 sheets/s
+  > no sheet lost or duplicated: scanning, scoring and the history agree
+    PASS  one stored sheet per roll, all read
+    PASS  no review item, no flag, nothing left to read
+    PASS  hub counters add up to the sheets (a sheet belongs to the hub that stored it first)
+    PASS  the duplicate hubs stored nothing and had every sheet ignored
+    PASS  scanning knows the batch of the resumed hub as complete
+    PASS  scoring holds one sheet per roll and scored each once against v1
+    PASS  each sheet was announced as read exactly once
+    PASS  the stored images are exactly what the hub rendered (60 checked)
+    PASS  ... and for the other hubs (40 checked)
+  > a hub sends a different scan of two stored sheets: kept aside and flagged, never a second sheet; a person keeps the first, a person keeps the second
+    PASS  both scans were accepted as second images (CONFLICT): none became a second sheet, none replaced the sheet
+    PASS  exactly these two rolls are in the review queue
+    PASS  still one sheet per roll, and scanning says it is not complete because of the conflicts
+    PASS  scoring takes the two sheets out of the marks while a person decides (flagged, not scored again)
+    PASS  both decisions are recorded
+    PASS  the opposite decision about a resolved item is refused (409 ALREADY_RESOLVED)
+  > wait until 100 stored sheets are read by the OMR workers
+    PASS  every sheet is eligible and scored exactly once again (the replaced image replaced its score, it did not add one)
+    PASS  the first sheet still shows the first scan, the second sheet shows the scan the person kept (read again, by the machine)
+    PASS  the swapped sheet has ONE score at v1 and it is the score of the scan that was kept
+    PASS  history: the swapped sheet was announced as read twice (two images), every other sheet exactly once
+  > marks of every sheet equal the independent oracle (raw and exact normalisation)
+  > wait for the provisional normalisation run of key v1
+    PASS  one mark per sheet, none twice
+    PASS  every mark equals the oracle
+    PASS  every mark traces to the image that produced it (invariant 5): the swapped sheet to the second scan, the others to the first
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #07 A hub upload breaks halfway and resumes; another hub uploads the same batch twice  (18.0s, 36 checks, exam s07-7-omnj)
+
+#08 Sheets the machine cannot read go to a review queue; scoring does not wait unless it must
+  exam s08-7-p0i8 · seed 7 · scale tiny
+  > create exam s08-7-p0i8 and seed 150 applicants
+    exam s08-7-p0i8: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 150 applicants (seed 7, 3 districts, needs 0, waivers 0)
+  > generate 3 centres in 3 districts and allocate
+    3 centres in 3 districts, capacity 162 for 150 candidates
+    allocation FULL APPLIED: 150 seated in 16 ms (wall 318 ms)
+  > load seats and centres
+  > wait until the scanning service knows the 150 seats
+  > publish the provisional key and record attendance
+    PASS  every seat accepted its attendance entry
+  > the hubs upload 150 sheets (15 unreadable scans, 2 corrupt images)
+    PASS  every hub stored all its sheets and declared its batches complete
+  > wait until 150 stored sheets are read by the OMR workers
+    ingest + OMR reading: 150 sheets in 6.4s = 23.3 sheets/s
+  > the machine reads what it can; exactly the rest is in the review queue
+    PASS  sheets by status (READ / UNREADABLE / CORRUPT)
+    PASS  the unreadable items are exactly the scans the generator degraded
+    PASS  the corrupt images are in the queue too, and nothing else is
+    PASS  scanning reports itself incomplete and says why
+  > scoring does not wait for the queue
+  > wait until 133 sheets are scored against key v1
+    PASS  every machine-read sheet is scored, scoring does not know the unreadable ones yet
+    PASS  a provisional normalisation is accepted while the queue is full
+  > wait for the provisional normalisation run of key v1
+    PASS  ... and covers exactly the machine-read sheets
+    PASS  one mark per readable sheet, none twice
+    PASS  every mark of the provisional run equals the oracle (normalised over the readable sheets)
+  > finality and publication wait for the queue
+    PASS  queue full: a FINAL normalisation is refused with the blocking reason
+    PASS  queue full: staging a result revision is refused by the publication gate (SCANNING_INCOMPLETE)
+    PASS  queue full: nothing was staged
+  > reviewers look at the images and collide on the first item
+    PASS  a reviewer can open the stored image of each unreadable sheet: the PNG the hub rendered, which the OMR cannot decode
+    PASS  the first reviewer holds the item
+    PASS  a second reviewer cannot claim it (409 CLAIMED_BY_OTHER)
+    PASS  ... nor resolve it
+    PASS  the holder transcribes it
+    PASS  resolving again with the same decision is a replay (idempotent)
+    PASS  a different decision about a resolved item is refused (409 ALREADY_RESOLVED)
+    PASS  a transcription of the wrong length is refused (422 WRONG_ANSWER_COUNT): nothing half-read reaches scoring
+    PASS  ... the sheet is still unreadable
+    PASS  while the first reviewer holds the claim nobody else can take the item
+    PASS  ten minutes of the exam clock later the claim has lapsed and a second reviewer holds the item
+    PASS  the first reviewer, back from the break, cannot transcribe it over the second one (409 CLAIMED_BY_OTHER)
+    PASS  the second reviewer transcribes it
+  > three reviewers transcribe half of the queue (7 of 15)
+    PASS  the queue shrank by exactly what was resolved
+  > wait until 140 sheets are scored against key v1
+    PASS  queue half drained: a FINAL normalisation is refused with the blocking reason
+    PASS  queue half drained: staging a result revision is refused by the publication gate (SCANNING_INCOMPLETE)
+    PASS  queue half drained: nothing was staged
+  > ... and the rest (8)
+    PASS  no unreadable item is left
+    transcription: 15 sheets by 3 reviewers in 0.4s = 38.2 sheets/s
+  > wait until 148 sheets are scored against key v1
+    PASS  every transcribed sheet is scored exactly once
+    PASS  the transcribed sheets are READ by a human (15 checked)
+  > corrupt images: a reviewer voids one, the hub rescans the other
+    PASS  only the corrupt images are left: a FINAL normalisation is refused with the blocking reason
+    PASS  only the corrupt images are left: staging a result revision is refused by the publication gate (SCANNING_INCOMPLETE)
+    PASS  only the corrupt images are left: nothing was staged
+    PASS  the reviewer voided the sheet
+    PASS  the hub rescanned the other one (the clean image replaced the corrupt one)
+    PASS  the voided sheet shows as VOID
+  > the queue is drained: final normalisation is accepted and equals the oracle
+    PASS  scanning reports complete coverage (nothing open, nothing missing)
+  > wait until 149 sheets are scored against key v1
+    PASS  the FINAL normalisation is accepted
+  > wait for the FINAL normalisation run of key v1
+    PASS  ... over every sheet except the voided one
+    PASS  one mark per eligible sheet, none for the voided one, none twice
+    PASS  every mark (including the transcribed and rescanned sheets) equals the oracle
+  > nobody sees marks of the final run before publication; the publication gate no longer names scanning
+    PASS  the transcribed candidate sees no normalised mark yet (final run not published), only the raw history
+    PASS  the other candidate sees the provisional mark only, never the final one
+    PASS  the publication gate does not list scanning any more
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #08 Sheets the machine cannot read go to a review queue; scoring does not wait unless it must  (15.8s, 49 checks, exam s08-7-p0i8)
+
+#09 Objections are filed and paid for; upheld ones are refunded exactly once, to the paisa
+  exam s09-7-pcq9 · seed 7 · scale tiny
+  > create exam s09-7-pcq9 and seed 23 applicants
+    exam s09-7-pcq9: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 23 applicants (seed 7, 3 districts, needs 0, waivers 0)
+  > generate 3 centres in 3 districts and allocate
+    3 centres in 3 districts, capacity 156 for 23 candidates
+    allocation FULL APPLIED: 23 seated in 30 ms (wall 336 ms)
+  > load seats and centres
+    PASS  the plan has the number of objections the scale asks for
+  > publish the provisional key with an objection window
+  > 23 candidates file 90 objections (₹100 each) and pay at the bank
+  > every payment made so far is captured and its objections are FILED; the slow payers' objections wait for their money
+    objections: 90 filed, 67 of them paid (19 payments) in 1.8s = 10.8 payments/s, 38.2 objections/s (0 pending-verification answers, 0 waits for the seat event)
+    PASS  the paid batches are PAID for exactly questions x ₹100; the slow payers' objections are still awaiting payment
+    PASS  payments: one captured payment per paid batch, none failed or disputed, ₹100 per question charged, nothing refunded yet
+    PASS  the keys service holds every objection exactly once
+    PASS  one objection per question: objecting again to a question already objected to was refused (409 DUPLICATE_OBJECTION) and created nothing
+    the revised key changes 10 questions (8 contested, 2 nobody objected to); the oracle expects 13 of 90 objections upheld
+  > the slow payers pay while the key experts publish the revised key; unreliable refunds, a worker killed three times
+    payments-worker was killed and came back (1)
+    PASS  the publication decided every objection that was FILED at that moment (all the paid ones, and those slow payers whose money had already landed), upheld exactly where the oracle says
+    PASS  the payments worker really was killed while refunds were processed
+    refunds: 13 upheld objections refunded in 3.1s = 4.1 refunds/s (3 refund calls timed out after being issued, 3 got 503, 1 worker kill(s)); 4 slow payers paid during the publication (the publication itself decided 90 of 90)
+  > the slow payers' money is captured once and each of their objections is decided exactly once
+    PASS  nothing is left awaiting payment, filed or undecided
+    PASS  payments: one captured payment per batch, none failed or disputed, ₹100 per question charged
+  > an hour later the duplicate callbacks arrive; the decision is asked for again; reconciliation is forced
+    PASS  asking for the decision again (1) decides nothing
+    PASS  asking for the decision again (2) decides nothing
+    PASS  late duplicates, re-decision and reconciliation changed no money (charged, refunded, refund counts)
+  > decisions equal the oracle: upheld iff the contested question's key entry changed
+    PASS  all 90 objections are decided and each decision matches the key diff
+    PASS  every decision names the version and says what happened to the question
+    PASS  upheld count equals the oracle
+  > every upheld objection has exactly one refund of ₹100 in the ledger; rejected ones none
+    PASS  one CHARGE per batch, for the batch amount, no other charge
+    PASS  REFUND entries: exactly one per upheld objection, for -₹100, none for rejected ones
+    PASS  the refunds go to the candidates who objected (per candidate: refunds = upheld objections x ₹100)
+    PASS  ledger: charged ₹100 x objections, refunded ₹100 x upheld, net the rest, to the paisa
+    PASS  the bank captured each receipt exactly once, for the batch amount (nobody was charged twice)
+    PASS  the bank issued each upheld refund exactly once, ₹100, however many calls it took
+    PASS  the bank issued no refund for a rejected objection
+    PASS  the ledger reconciles with the bank to the paisa: charged, refunded and net
+    the bank was asked more than once for 10 refund(s) (timeouts, 503s, redelivered jobs) and issued each only once
+    PASS  the faults were really injected: the bank was asked for at least one refund more than once (late answers, redelivered jobs) and still issued it once
+  > the history agrees: each objection decided once, each payment captured once, each refund announced once
+    PASS  objection.filed: every objection once
+    PASS  objection.decided: every objection decided exactly once (the repeated requests announced nothing)
+    PASS  ... upheld exactly where the oracle says, refund ₹100 for those and 0 for the others
+    PASS  payment.captured: once per payment despite every callback arriving twice
+    PASS  payment.refunded: once per upheld objection
+    PASS  ... ₹100 each, for the right reason
+  > candidates see their own decisions and refunds
+    PASS  12 candidates see decisions, refunds and net paid consistent with the oracle
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #09 Objections are filed and paid for; upheld ones are refunded exactly once, to the paisa  (10.7s, 32 checks, exam s09-7-pcq9)
+
+#10 The revised key changes 3 answers and drops 1 question: affected sheets are re-scored, normalisation recomputed, every candidate sees why
+  exam s10-7-pl0i · seed 7 · scale tiny
+  > create exam s10-7-pl0i and seed 90 applicants
+    exam s10-7-pl0i: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 90 applicants (seed 7, 3 districts, needs 0, waivers 0)
+  > generate 3 centres in 3 districts and allocate
+    3 centres in 3 districts, capacity 156 for 90 candidates
+    allocation FULL APPLIED: 90 seated in 21 ms (wall 328 ms)
+  > load seats and centres
+  > wait until the scanning service knows the 90 seats
+  > everybody is marked present
+    PASS  every seat accepted its attendance entry
+  > the hubs upload 90 sheets
+    PASS  every hub stored all its sheets and declared its batches complete
+  > wait until 90 stored sheets are read by the OMR workers
+    ingest + OMR reading: 90 sheets in 3.6s = 24.7 sheets/s
+  > publish the provisional key: the first scoring pass
+  > wait for the re-score run of key v1
+    PASS  the first pass scored every sheet (no sheet unscored)
+  > wait for the provisional normalisation run of key v1
+  > key v1: every mark and every statistic equals the oracle
+    PASS  one mark per sheet, none twice
+    PASS  v1 raw and normalised marks equal the oracle for every sheet
+    PASS  v1 shift and overall statistics equal the oracle
+  > the key experts publish the revised key: 3 answers changed, 1 question dropped
+    shift 1 Q24: C -> A (ANSWER_CHANGED); shift 1 Q149: D -> BD (ALTERNATE_ACCEPTED); shift 2 Q44: A -> B (ANSWER_CHANGED); shift 2 Q123: C -> ! (DROPPED)
+    PASS  the keys service records exactly these four changes (before / after)
+    PASS  version 2 holds the complete key of every shift (one global set)
+    PASS  the revision is version 2
+  > wait for the re-score run of key v2
+  > wait for the provisional normalisation run of key v2
+  > every sheet was re-scored once, by as many chunk jobs as there are chunks
+    PASS  the v2 run covered all sheets and every chunk scored its range exactly once
+    PASS  scores per key version: n at v1 and n at v2, nothing pending
+    PASS  the saga announced itself once: started (all sheets), completed (all scored)
+    re-scoring: 90 sheets in 1 chunk(s): 40 ms by the platform's clock = 2250 sheets/s (seen from the client 0.7s after v2 appeared)
+  > v2: raw and normalised marks of every sheet equal the oracle; normalisation was recomputed
+    PASS  one mark per sheet, none twice
+    PASS  every v2 mark (raw, correct / wrong / blank / bonus, normalised at 2 dp half up) equals the oracle
+    PASS  v2 statistics per shift and overall equal the oracle (recomputed over the new raw marks)
+    PASS  the touched shifts have new statistics, the untouched shift keeps its raw statistics but is normalised against the new overall ones
+    PASS  the sheets of the untouched shift 3 (30) keep their raw marks
+  > why did my marks change: every explanation equals the oracle, deltas add up to the raw change
+    PASS  all 90 explanations are exactly the changed questions that moved each candidate's marks
+    36 sheets are affected (raw marks changed), 54 are not; reasons by kind {"ANSWER_CHANGED":28,"DROPPED":23,"ALTERNATE_ACCEPTED":7}
+    PASS  every kind of change was exercised (answer changed, alternate accepted, question dropped) and some sheets were affected and some not
+  > invariant 5: every mark traces to its sheet image, key version and normalisation version
+    PASS  v1 and v2 marks of a candidate point at the same sheet and image
+    PASS  the image hash of each mark is the hash of what the hub rendered and the scanning service stores (90 checked)
+    PASS  the run names its key version and normalisation spec version
+  > candidates see the same through their own marks view, with the trace
+    PASS  16 candidates (affected and unaffected) see their raw history, the reasons, the normalised mark and its trace
+  > invariant 6: a result cannot be staged before the key is final and every sheet is scored against it
+    PASS  a FINAL normalisation of a key that is not final is refused, with the reason
+    PASS  ... and so is a FINAL normalisation of the superseded version 1 (results are built on the newest key only)
+    PASS  staging a result revision is refused by the publication gate: no final key, the normalisation on offer is provisional
+    PASS  nothing was staged
+  > v2 is finalised and the FINAL normalisation equals the oracle and the provisional run
+    PASS  the key is final but there is no FINAL normalisation yet: the gate is still shut (the run on offer is provisional), and it does not claim anything is unscored
+    PASS  the FINAL normalisation is accepted (final key, everything scored, scanning complete)
+  > wait for the FINAL normalisation run of key v2
+    PASS  same input as the provisional run (digest) and the same sheets
+    PASS  one final mark per sheet, none twice
+    PASS  every final mark equals the oracle
+    PASS  every final mark traces to its sheet image, key v2 and normalisation spec v1 (90 checked)
+    PASS  with the final key scored everywhere and the FINAL normalisation done, no blocker about the marks remains (a revision is staged for a minute nobody can see yet)
+  > a result is staged for key v2, then the board corrects one more answer: the staged result is withdrawn by itself and the gate shuts until v3 is final and scored everywhere
+    PASS  the gate let the final result through (staged for a minute nobody can see yet)
+    PASS  the correction is version 3 (v2 stays on record as final)
+    PASS  the revision built on v2 is WITHDRAWN, with the reason, and is not visible
+    PASS  the gate is shut again: v2 is final but v3 is the newest key, and nothing is scored against v3 for good yet
+    PASS  no revision is staged or live
+  > wait for the re-score run of key v3
+  > wait for the provisional normalisation run of key v3
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #10 The revised key changes 3 answers and drops 1 question: affected sheets are re-scored, normalisation recomputed, every candidate sees why  (14.8s, 40 checks, exam s10-7-pl0i)
+
+#13 Result notifications through a 100/s SMS vendor that drops silently: everyone reached, nobody twice on a channel, the unreached found and reached the other way
+  exam s13-7-pwes · seed 7 · scale tiny
+  > create exam s13-7-pwes and seed 400 applicants
+  > centres and a deterministic FULL allocation
+  > answer key v1 (provisional, generated from the seed)
+  > 400 sheets uploaded by scan hubs, read by OMR and scored
+  > departments, final key, FINAL normalisation
+  > stage revision 1 and size its campaign: 400 targets, window 1 s (the brief's 500 messages/s), SMS cap 100/s, receipts after 4 s (SMS) / 60 s (WhatsApp)
+    PASS  the staged revision equals the oracle (so the campaign is about the right candidates)
+  > the announced minute passes; the results service records the publication
+  > the campaign runs to completion (SMS lane and WhatsApp lane in parallel, drops found by the receipt time-out)
+    PASS  the plan equals the brief's arithmetic: 90 on SMS (floor(100 x 1 s x 0.9)), 310 on WhatsApp, feasible true
+    PASS  the lanes were assigned as planned (stable split: the first targets by hash go to SMS)
+    PASS  the campaign completed with every target reached and nothing pending
+    PASS  campaign.completed was announced exactly once
+  > read the in-app inbox of every one of the candidates
+    PASS  every candidate has exactly ONE result notification, REACHED, with at most one delivery per channel (candidate's own inbox) (400/400)
+  > read what the vendors really delivered (their own ground truth, this exam only)
+    PASS  NOBODY twice on a channel: no (notification, channel) was delivered more than once by either vendor
+    PASS  no recipient was sent the same text twice by one vendor (this exam's messages, from the vendors' own reports)
+    PASS  the vendors' own duplicate counters (same recipient, same text) did not move
+    PASS  the vendors never saw a client reference twice: not one second ATTEMPT on a channel, accepted or not (duplicateRequests)
+    PASS  EVERYONE reached: each notification was delivered by a vendor (SMS or WhatsApp) or sits in the in-app inbox (400/400)
+    PASS  the platform never claims a delivery the vendor did not make (receipts match ground truth)
+    SMS: 90 accepted, 80 really delivered, 10 silently dropped (11.1%)
+    PASS  the recovery path was exercised (the vendor dropped something)
+    PASS  the candidates the platform found (no receipt) are EXACTLY the SMS the vendor silently dropped, and exactly those moved to WhatsApp
+    PASS  every dropped SMS was reached through the other channel
+    PASS  the campaign counts the same fallbacks (notifications that needed a second or third channel)
+    WhatsApp receipts: 320 seen, lag 3.1-20 s (vendor delay 3-20 s, time-out 60 s); in-app fallbacks 0: 0 lost by WhatsApp, 0 receipts that came after the time-out (platform/machine stall), 0 FALSE
+    PASS  WhatsApp's late receipts caused no false fallback: no in-app fallback happened for a message whose receipt arrived before the time-out, and every other fallback is a message WhatsApp really lost
+    PASS  candidates planned for WhatsApp were never sent an SMS, and only the dropped SMS were sent twice (once per channel)
+    vendor-side peak per second: SMS 65 (cap 100), WhatsApp 219 (cap 500); 429s seen by this campaign: SMS 0, WhatsApp 0; vendor perSecondMax 100/486
+    PASS  the SMS vendor's cap was never exceeded: at most 100 in ANY sliding second (vendor-side timestamps of this exam's delivered messages; the vendor's own per-second maximum, dropped ones included)
+    PASS  the WhatsApp vendor's cap was never exceeded either
+    PASS  back-pressure worked: the platform did not hammer the vendor (429s are under 2% of the SMS it sent)
+    PASS  cost equals accepted messages x price (SMS 18 paise, WhatsApp 55 paise)
+    cost Rs 192.20 actual vs Rs 186.70 planned; alternatives: all-SMS Rs 72.00 (takes 4 s), all-WhatsApp Rs 220.00
+    lanes: SMS 90 accepted over 1.5 s = 61.5/s (plan 1 s at 100/s); WhatsApp 310 first sends over 2.1 s = 149.1/s (plan 1 s at 500/s); whole campaign 26.6 s including receipts and fallbacks (window 1 s)
+    PASS  at the assessment's scale the plan holds: 162,000 on SMS (1,620 s at 100/s), 738,000 on WhatsApp (1,476 s at 500/s), feasible, and the ~3,240 expected SMS drops fit in WhatsApp's spare capacity
+    9 lakh in 30 minutes, arithmetic: SMS 162,000 = 1620 s at the vendor's 100/s (1705 s at the limiter's 95/s); WhatsApp 738,000 = 1476 s at 500/s; ~3,240 SMS drops (2%) re-sent on WhatsApp; with the default 120 s receipt time-out the ~228 drops of the last 120 s are noticed ~25 s after the window (a 60 s time-out stays inside it)
+    SMS lane rate not extrapolated from this run: 90 messages are too few to measure a rate (at least 250 are needed: use --scale small or medium)
+    WhatsApp lane rate not extrapolated from this run: 310 first sends are too few (at least 1,000 are needed: use --scale medium); measured elsewhere: docs/services/notifications.md section 7
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #13 Result notifications through a 100/s SMS vendor that drops silently: everyone reached, nobody twice on a channel, the unreached found and reached the other way  (41.9s, 24 checks, exam s13-7-pwes)
+
+#15 Attendance arrives hours late and out of order; a sheet for an absent candidate is flagged, not scored
+  exam s15-7-qsr5 · seed 7 · scale tiny
+  > create exam s15-7-qsr5 and seed 60 applicants
+    exam s15-7-qsr5: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 60 applicants (seed 7, 3 districts, needs 0, waivers 0)
+  > generate 3 centres in 3 districts and allocate
+    3 centres in 3 districts, capacity 156 for 60 candidates
+    allocation FULL APPLIED: 60 seated in 19 ms (wall 317 ms)
+  > load seats and centres
+  > wait until the scanning service knows the 60 seats
+  > publish the provisional key; everybody else is marked present on time
+    PASS  every seat accepted its attendance entry
+  > the centre is online for a moment: its first attendance batch arrives (before the sheets)
+  > the hubs upload 57 sheets (the centre's own attendance is still missing for some)
+    PASS  every hub stored all its sheets
+  > wait until 57 stored sheets are read by the OMR workers
+  > sheets of candidates marked ABSENT are flagged, not scored
+    PASS  exactly the sheets of the candidates the device marked ABSENT are flagged
+    PASS  scoring excludes them: flagged / eligible
+    PASS  every eligible sheet is scored, flagged sheets do not count as scored
+    PASS  a flagged sheet is NOT scored as far as anybody can tell: not eligible, flagged ABSENT_CONFLICT, no raw marks, no normalised mark in any run
+    PASS  ... and the candidate whose sheet is flagged is shown no marks either (404 NO_MARKS)
+  > a normalisation run over the eligible sheets (before the late attendance)
+  > wait for the provisional normalisation run of key v1
+    PASS  it covers exactly the eligible sheets
+  > 3 hours later the centre is back online: attendance arrives late, shuffled, duplicated and out of order
+  > every entry got the verdict of the last-write-wins model
+    PASS  46 verdicts (APPLIED / UPDATED / STALE / REJECTED) equal the model
+    verdicts: applied 26, updated 8, stale 10, rejected 2
+    PASS  the late batches really contained stale, duplicate and rejected entries (the faults were injected)
+  > the state converged: late PRESENT cleared the flags, late ABSENT raised one
+    PASS  open flags: exactly A, R and Z (L, T and Y2 cleared by themselves, Y was never flagged)
+    PASS  the cleared flags closed themselves (system), for L, T and Y2
+    PASS  the final attendance of the 20 recorded rolls equals last-write-wins by device time
+    PASS  scoring: flagged now A, R and Z; everything else eligible and scored
+  > a reviewer accepts the sheet of A (attendance corrected) and rejects the sheet of R (voided)
+    PASS  scoring: Z is still flagged, R is voided, A joined the eligible sheets
+  > every eligible sheet is scored exactly once, equal to the oracle; flags were announced once per transition
+  > wait until 53 sheets are scored against key v1
+    PASS  each of the 14 cast sheets that ended up eligible has exactly one score (key v1), equal to the oracle
+    PASS  Z (flagged after being scored) is out of the marks now: not eligible, flagged ABSENT_CONFLICT, no raw marks shown, and only the run from before the flag ever carried a mark of it
+    PASS  R (rejected by the reviewer) is voided and has no marks, raw or normalised
+    PASS  flagged was announced exactly once for L, A, R, T, Z and Y2, never for the others
+    PASS  cleared was announced exactly once for L, T, Y2 and A (the reviewer), never for the others
+    PASS  every sheet was announced as read exactly once
+  > wait for the provisional normalisation run of key v1
+    PASS  the second normalisation covers exactly the eligible sheets now
+    PASS  the two runs consumed different inputs (digests differ: a stale run cannot be mistaken for the current one)
+    PASS  one mark per eligible sheet, none for Z or R, none twice
+    PASS  every mark of the second run equals the oracle
+    PASS  the first run covered exactly the sheets that were eligible then
+    PASS  ... and equals the oracle for that input
+    PASS  the attendance counts: everybody else and P, L, S, T, Y, Y2, A present; G, R, Z absent
+  > a sheet is missing and the sheet of Z is still flagged: the final key cannot be normalised for good, nor a result staged, until the sheet arrives and a person decides; then both follow
+    PASS  a present candidate whose sheet never arrived is noticed (nothing is lost silently)
+    PASS  a FINAL normalisation is refused while a sheet is missing and sheets of absent candidates wait for a decision, and says so
+    PASS  the publication gate is shut for the same reasons (SCANNING_INCOMPLETE: a missing sheet, the sheets of absent candidates)
+    PASS  the hub uploads the missing sheet
+  > wait until 58 stored sheets are read by the OMR workers
+    PASS  only the sheets of Z are waiting
+  > wait for the FINAL normalisation run of key v1
+    PASS  it covers exactly the sheets that are eligible (Z and R are out, the found sheet is in)
+    PASS  every final mark equals the oracle
+    PASS  the gate no longer names the marks or scanning (a revision is staged for a minute nobody can see yet, and taken back)
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #15 Attendance arrives hours late and out of order; a sheet for an absent candidate is flagged, not scored  (11.2s, 37 checks, exam s15-7-qsr5)
+
+#16 A corrupt sheet image enters the queue: it does not block anything behind it, and someone is told
+  exam s16-7-r1dy · seed 7 · scale tiny
+  > create exam s16-7-r1dy and seed 80 applicants
+    exam s16-7-r1dy: 3 shifts from 2027-01-04, window 2026-11-13 .. 2026-12-04
+    seeded 80 applicants (seed 7, 3 districts, needs 0, waivers 0)
+  > generate 3 centres in 3 districts and allocate
+    3 centres in 3 districts, capacity 156 for 80 candidates
+    allocation FULL APPLIED: 80 seated in 84 ms (wall 508 ms)
+  > load seats and centres
+  > wait until the scanning service knows the 80 seats
+  > publish the provisional key and record attendance
+    PASS  every seat accepted its attendance entry
+  > warm-up: 16 clean sheets give the baseline pace
+  > wait until 16 stored sheets are read by the OMR workers
+    baseline: 16 sheets uploaded and read in 0.9s = 17.4 sheets/s
+  > 64 sheets upload, 5 of them corrupt and scattered through the batch
+    PASS  the hubs stored every sheet (damaged ones included: the bytes arrived as sent) and declared their batches complete
+  > wait until 80 stored sheets are read by the OMR workers
+    behind the corrupt images: 59 good sheets uploaded and read in 1.3s = 45 sheets/s (baseline 17.4/s)
+    PASS  nothing was held up: the good sheets behind the corrupt ones were processed at a pace of the same order as the baseline
+    PASS  every good sheet is READ, every corrupt one is CORRUPT (nothing stuck RECEIVED)
+  > the good sheets are scored; the corrupt ones are not
+  > wait until 75 sheets are scored against key v1
+    PASS  scored = good sheets, scoring knows nothing of the corrupt ones
+    PASS  nothing of this exam was dead-lettered by the OMR workers
+  > the corrupt sheets are in the review queue, named and explained
+    PASS  exactly the damaged sheets are CORRUPT review items, nothing else is in the queue
+    PASS  each has status CORRUPT with a reason, and knows its hub and batch
+    PASS  the review items say what is wrong and what to do ("rescan needed", reason, hub, batch)
+  > someone is told: one operator alert per corrupt sheet
+    PASS  exactly one alert per corrupt sheet (no alert storm, no silence)
+    PASS  each alert names the roll, the hub and batch it came from and points at its review item
+    PASS  the history holds exactly one alert event per corrupt sheet
+    PASS  the control room (ops overview) counts the open alerts
+    PASS  the scanning desk sees the same open alerts
+    PASS  an operator acknowledges one (and acknowledging it again changes nothing)
+    PASS  ... and the others are still open
+  > the damaged bytes are kept for staff and never served to candidates; nobody sees another candidate's sheet
+    PASS  staff get the quarantined bytes, identical to what was uploaded
+    PASS  a candidate can open their own (good) sheet
+    PASS  a candidate is not served their own quarantined (damaged) upload
+    PASS  a candidate cannot see another candidate's sheet or its status (404, not 403)
+  > reviewers decide: await a rescan / void; then the hub rescans
+    PASS  a sheet awaiting its rescan keeps scanning incomplete (the exam cannot complete over it)
+    PASS  the rescans replaced the corrupt images
+  > after the rescans scanning is complete and every mark equals the oracle
+    PASS  no open item, no sheet awaiting a rescan, the voided ones counted
+  > wait until 78 sheets are scored against key v1
+    PASS  every sheet except the voided ones is scored exactly once
+  > wait for the provisional normalisation run of key v1
+    PASS  one mark per eligible sheet, none twice
+    PASS  every mark (rescanned sheets included) equals the oracle
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #16 A corrupt sheet image enters the queue: it does not block anything behind it, and someone is told  (6.1s, 27 checks, exam s16-7-r1dy)
+
+#18 The merit list is deleted and rebuilt from the system's own history; it matches the published one exactly (twice)
+  exam s18-7-r62a · seed 7 · scale tiny
+  > create exam s18-7-r62a and seed 200 applicants
+  > centres and a deterministic FULL allocation
+  > answer key v1 (provisional, generated from the seed)
+  > 200 sheets uploaded by scan hubs, read by OMR and scored
+  > 40 departments, final key
+  > publish revision 1 (wrong normalisation) and revision 2 (its correction)
+    revision 1 (INITIAL) staged in 2837 ms: digest 3d7880cde71f…, 0 changed
+    revision 2 (CORRECTION) staged in 2441 ms: digest 2d1be0e8e9b1…, 195 changed
+    PASS  both revisions carry the oracle digests
+  > the ledger holds the whole history (staging events, marks, applications, posts)
+  > snapshot both merit lists and selections as published
+    PASS  revision 1: every row of the published merit list equals the independent oracle (200/200)
+    PASS  revision 1: the rows re-hash to the sealed digest (which is the oracle's)
+    PASS  revision 1: every post's selected list equals the oracle (merit order)
+    PASS  revision 2: every row of the published merit list equals the independent oracle (200/200)
+    PASS  revision 2: the rows re-hash to the sealed digest (which is the oracle's)
+    PASS  revision 2: every post's selected list equals the oracle (merit order)
+    PASS  candidates see revision 2 exactly as the oracle says (200/200)
+  > drop the merit lists, rebuild from the ledger, compare
+    cycle 1: dropped 400 merit rows and 218 selections of revisions 1,2 in 346 ms
+    PASS  cycle 1: the drop deleted both revisions' rows
+    PASS  cycle 1: a deleted list says so (503 MERIT_ROWS_MISSING), it never reads as an empty list
+    PASS  cycle 1: with the merit rows gone, candidates still get their published result from the read model
+    cycle 1: rebuilt from 6 ledger events (1 pages) in 1400 ms (286 merit rows/s)
+    PASS  cycle 1: rebuild reports allMatch; per revision: rebuilt digest == sealed digest == the digest the ledger recorded at staging == the oracle's
+    PASS  cycle 1: every row of both revisions was restored
+    PASS  cycle 1: revision 1: the rebuilt merit list is IDENTICAL to the published one (digest and every one of 200 rows)
+    PASS  cycle 1: revision 1: selections identical
+    PASS  cycle 1: revision 2: the rebuilt merit list is IDENTICAL to the published one (digest and every one of 200 rows)
+    PASS  cycle 1: revision 2: selections identical
+  > rebuild again with nothing missing
+    cycle 2: rebuilt from 6 ledger events (1 pages) in 85 ms (4706 merit rows/s)
+    PASS  cycle 2: rebuild reports allMatch; per revision: rebuilt digest == sealed digest == the digest the ledger recorded at staging == the oracle's
+    PASS  cycle 2: nothing was missing, so nothing was rewritten (idempotent)
+    PASS  cycle 2: revision 1: the rebuilt merit list is IDENTICAL to the published one (digest and every one of 200 rows)
+    PASS  cycle 2: revision 1: selections identical
+    PASS  cycle 2: revision 2: the rebuilt merit list is IDENTICAL to the published one (digest and every one of 200 rows)
+    PASS  cycle 2: revision 2: selections identical
+  > drop again and rebuild again
+    cycle 3: dropped 400 merit rows and 218 selections of revisions 1,2 in 54 ms
+    PASS  cycle 3: the drop deleted both revisions' rows
+    PASS  cycle 3: a deleted list says so (503 MERIT_ROWS_MISSING), it never reads as an empty list
+    PASS  cycle 3: with the merit rows gone, candidates still get their published result from the read model
+    cycle 3: rebuilt from 6 ledger events (1 pages) in 789 ms (507 merit rows/s)
+    PASS  cycle 3: rebuild reports allMatch; per revision: rebuilt digest == sealed digest == the digest the ledger recorded at staging == the oracle's
+    PASS  cycle 3: every row of both revisions was restored
+    PASS  cycle 3: revision 1: the rebuilt merit list is IDENTICAL to the published one (digest and every one of 200 rows)
+    PASS  cycle 3: revision 1: selections identical
+    PASS  cycle 3: revision 2: the rebuilt merit list is IDENTICAL to the published one (digest and every one of 200 rows)
+    PASS  cycle 3: revision 2: selections identical
+  > rebuild the lookup read model from history (twice) while visitors keep looking up
+    lookup rebuild 1: 210 events replayed in 1171 ms (service says 1093 ms)
+    PASS  lookup rebuild 1: the checksum equals the one before the rebuild and the first one (cards, versions, revisions and every result row)
+    PASS  lookup rebuild 1: while it ran 153 lookups all returned the exact published document (never a half-built gate, a 425 or a 404)
+    lookup rebuild 2: 210 events replayed in 824 ms (service says 775 ms)
+    PASS  lookup rebuild 2: the checksum equals the one before the rebuild and the first one (cards, versions, revisions and every result row)
+    PASS  lookup rebuild 2: while it ran 152 lookups all returned the exact published document (never a half-built gate, a 425 or a 404)
+    PASS  after the rebuilds every candidate still gets the oracle document (history of both revisions included) (200/200)
+    PASS  the documents are byte-identical to the ones served before any rebuild
+    PASS  public status unchanged
+    PASS  the departments' selection lists were never affected by any of it (own database)
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #18 The merit list is deleted and rebuilt from the system's own history; it matches the published one exactly (twice)  (30.2s, 41 checks, exam s18-7-r62a)
+
+#19 Privacy and authorisation matrix: nobody sees or changes what is not theirs (every route x every role, A attacks B, helpdesk masking, departments, hubs, boundaries)
+  exam s19-7-rte5 · seed 7 · scale tiny
+  > staff logins
+  > exam, departments, key, centres
+  > 3 organic candidates apply and pay
+  > 20 seeded applicants
+  > allocation
+  > admit cards
+  > objections filed and paid
+  > answer sheets
+  > key final, scoring, normalisation, staged revision
+  > read back the canaries
+    PASS  canaries are distinct per person and exist (name, phone, e-mail, DOB, photo, sheet, QR)
+  > discover the route tables
+    discovered 179 routes in 20 components from bundles (163 external, 16 internal)
+    PASS  the route tables were discovered for every service
+    PASS  every public route is in the reviewed allow-list (a new public endpoint needs a security review)
+    PASS  the allow-list names no route that does not exist or is no longer public
+    1 routes are shadowed by a more general gateway row and cannot be called from outside: GET /api/v1/exams/:examId/results/status
+  > the result is sealed before the announced minute
+    PASS  before the minute: a correct roll + DOB gets 425 and no data
+    PASS  before the minute: an unknown roll gets the same 425 (no oracle for who exists)
+    PASS  before the minute: the candidate's own result endpoint answers 425, no data
+    PASS  before the minute: the public statistics answer 425
+    PASS  before the minute: the notice board is empty
+    PASS  before the minute: the public status reveals only the announced minute
+    PASS  before the minute: no merit list, merit entry or selection list, not even for the results desk or the helpdesk
+    PASS  before the minute: a department has no selection list and an empty feed
+    PASS  before the minute: the helpdesk timeline says "not published yet" and shows no marks
+    PASS  before the minute: the helpdesk is not shown the normalised marks of the unpublished final run
+    PASS  before the minute: a candidate's own marks view withholds the normalised marks of the unpublished final run
+    PASS  before the minute: the ledger does not hand the unpublished marks, rows or selections to the helpdesk
+  > A replaces her photo (with every override trick); only A's card changes and the old QR dies
+    PASS  A uploads a new photo while naming B (query, header): the photo is A's
+    PASS  B and C keep their own photos (nobody else's upload changed them)
+    PASS  the replaced card shows as invalid in its QR code (SUPERSEDED), and the new one is valid
+    PASS  B's card was not touched by A's photo change (still VALID, version 1)
+    PASS  A downloads the new card (PDF)
+  > the announced minute passes; the result goes live; departments and candidates are notified
+    PASS  every candidate is selected into exactly one department (the feeds can show real cross-department separation)
+  > anonymous against 144 protected routes
+    PASS  anonymous -> 401 UNAUTHORIZED on all 144 non-public routes
+    PASS  every 401 is a clean JSON envelope with a trace id and no internals
+  > forged, tampered, expired and malformed tokens
+    PASS  19 forged / tampered / malformed tokens are all rejected with 401
+    PASS  other authorisation header styles (Basic, lower-case scheme, bare token) never authenticate
+    PASS  a token in the query string or a cookie is ignored (only the Authorization header authenticates)
+    PASS  control: the genuine token is accepted on the same call
+    PASS  a token minted with a 1 s lifetime is rejected after it expires
+    PASS  extending the expiry of a signed token invalidates its signature
+  > role matrix: 144 routes x 12 roles
+    PASS  role candidate: denied (403 FORBIDDEN, role check) on all 119 routes outside its desk
+    PASS  role admin: passes every role check by design (no route is outside its desk)
+    PASS  role controller: denied (403 FORBIDDEN, role check) on all 109 routes outside its desk
+    PASS  role finance: denied (403 FORBIDDEN, role check) on all 120 routes outside its desk
+    PASS  role scanning_ops: denied (403 FORBIDDEN, role check) on all 109 routes outside its desk
+    PASS  role reviewer: denied (403 FORBIDDEN, role check) on all 131 routes outside its desk
+    PASS  role key_expert: denied (403 FORBIDDEN, role check) on all 122 routes outside its desk
+    PASS  role results_officer: denied (403 FORBIDDEN, role check) on all 92 routes outside its desk
+    PASS  role helpdesk: denied (403 FORBIDDEN, role check) on all 107 routes outside its desk
+    PASS  role department: denied (403 FORBIDDEN, role check) on all 135 routes outside its desk
+    PASS  role hub: denied (403 FORBIDDEN, role check) on all 132 routes outside its desk
+    PASS  role centre: denied (403 FORBIDDEN, role check) on all 136 routes outside its desk
+    PASS  every denial is the kernel's role check (the handler never started, nothing was executed)
+  > role matrix: the right role is let in (never 401/403 FORBIDDEN)
+    PASS  role candidate: admitted on its 20 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role admin: admitted on its 115 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role controller: admitted on its 23 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role finance: admitted on its 13 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role scanning_ops: admitted on its 23 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role reviewer: admitted on its 11 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role key_expert: admitted on its 11 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role results_officer: admitted on its 47 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role helpdesk: admitted on its 29 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role department: admitted on its 9 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role hub: admitted on its 10 routes (no 401, no FORBIDDEN, no 5xx)
+    PASS  role centre: admitted on its 8 routes (no 401, no FORBIDDEN, no 5xx)
+    matrix: candidate 20✓/119✗ · admin 115✓/0✗ · controller 23✓/109✗ · finance 13✓/120✗ · scanning_ops 23✓/109✗ · reviewer 11✓/131✗ · key_expert 11✓/122✗ · results_officer 47✓/92✗ · helpdesk 29✓/107✗ · department 9✓/135✗ · hub 10✓/132✗ · centre 8✓/136✗
+  > candidate isolation: A attacks B (and every other candidate)
+    PASS  candidate A: every "me" endpoint (9) contains none of the other candidates' data
+    PASS  candidate A: the "me" endpoints answer for the caller (no 5xx, no foreign identity)
+    PASS  candidate B: every "me" endpoint (9) contains none of the other candidates' data
+    PASS  candidate B: the "me" endpoints answer for the caller (no 5xx, no foreign identity)
+    PASS  A: GET applications/<B id> -> denied
+    PASS  A: GET applications/<B roll> -> denied
+    PASS  A: GET applications/me?candidateId=<B id> -> her own application, never B's
+    PASS  A: GET applications/me with header x-candidate-id -> her own application, never B's
+    PASS  A: GET applications/lookup?rollNo=<B roll> (helpdesk only) -> denied
+    PASS  A: GET applications/export (admin only) -> denied
+    PASS  A: GET applications/summary (staff only) -> denied
+    PASS  A: POST applications/<B>/withdraw (controller only) -> 403, B stays COMPLETE
+    PASS  A: PUT applications/me naming B (candidateId, rollNo, status, photo, name) changes nothing of B's
+    PASS  A: the same PUT does not rewrite A's protected fields either (status, fee, roll number, photo)
+    PASS  prototype-pollution body is handled (4xx, never 5xx) and does not elevate anyone
+    PASS  A and B each download their own photo (bytes match the upload) and the two differ
+    PASS  A: applications/me/photo?candidateId=<B> -> never B's photo
+    PASS  A: applications/me/photo with x-candidate-id -> never B's photo
+    PASS  A: applications/<B id>/photo -> never B's photo
+    PASS  A: applications/<B roll>/photo -> never B's photo
+    PASS  A: applications/me/../<B id>/photo -> never B's photo
+    PASS  A: photos/<B id> -> never B's photo
+    PASS  A: photo object key as a path -> never B's photo
+    PASS  A: payments/me lists only A's own intents, ledger lines and obligations
+    PASS  A: B's payment intent (a real id) answers exactly like an id that does not exist (404, same body)
+    PASS  A: her own intent, with its ledger lines (the receipt), is readable
+    PASS  A: the finance ledger (even filtered to B) -> 403
+    PASS  A: payments summary, refunds and disputes (finance) -> 403
+    PASS  A: resolving B's payment as a dispute -> 403, B's payment stays CAPTURED
+    PASS  A: paying B's objection batch answers like a batch that does not exist (404 NO_OBLIGATION), nothing is created
+    PASS  A: POST payments/fee with a body naming B, amount 1 and status CAPTURED -> still A's own intent at the real fee, nothing for B
+    PASS  Idempotency-Key replay across candidates: B using A's key gets B's own intent, never A's stored response
+    PASS  B's money is untouched by A's attempts: still one CHARGE of the exam fee, no refund
+    PASS  A and B download different admit-card PDFs, each named after its own roll number
+    PASS  A: cards/me/download?candidateId=<B> -> never B's card
+    PASS  A: cards/me/download with x-candidate-id -> never B's card
+    PASS  A: cards/<B id>/download -> never B's card
+    PASS  A: cards/<B roll>/download -> never B's card
+    PASS  A: cards/candidates/<B id> (helpdesk/controller only) -> never B's card
+    PASS  A: cards/runs (ops only) -> never B's card
+    PASS  A: cards/me/status is A's card (her centre and seat, no one else's)
+    PASS  public card status by roll alone shows the state only: no centre, seat, shift, name or accommodations
+    PASS  card lookup: B's roll with A's DOB answers exactly like an unknown roll (identical 404)
+    PASS  card lookup with the right roll + DOB shows B's own seat and nothing personal beyond it
+    PASS  A: the inbox holds only notifications addressed to A
+    PASS  A: timeline/<B roll> (helpdesk only) -> 403
+    PASS  A: timeline/me?rollNo=<B> ignores the override: A's own timeline
+    PASS  A: objections/me lists only A's own batches and objections (B's reason text never appears)
+    PASS  A: POST objections naming B files it under A (B has no objection at question 11)
+    PASS  A: the expert lists (objections, decide, summary) -> 403
+    PASS  A: results/me is A's own result
+    PASS  results/lookup: B's roll with A's DOB answers exactly like an unknown roll (identical 404)
+    PASS  A: scoring/marks/<B roll>, results/merit/<B roll>, results/merit (staff only) -> 403
+    PASS  A: scoring/marks/me is A's own marks with the trace to A's own sheet image
+    PASS  A: her own answer-sheet image is served (PNG)
+    PASS  A: B's answer-sheet image answers exactly like a sheet that does not exist (404)
+    PASS  A: B's sheet by hash, and B's sheet status, are 404 (the status is identical to a missing sheet)
+    PASS  A: asking for a specific image hash is staff-only, even for her own sheet (404)
+    PASS  A: case, padding and traversal variants of B's roll number never return B's image
+    PASS  A: 4 neighbouring roll numbers (sequential guessing): every other candidate's sheet and sheet status is 404
+    PASS  A: ... and indistinguishable from roll numbers that do not exist
+    PASS  public lookups of neighbouring rolls with A's DOB are the same generic 404 as unknown rolls
+    PASS  register with role/deptId/hubId/centreId/id in the body creates a plain candidate with a fresh id
+    PASS  auth/me?id=<B> still answers with the caller (A)
+  > mass assignment on forms, submit, fee and withdraw; forged bank and vendor callbacks (candidate D)
+    PASS  D: PUT applications/me with candidateId, rollNo, status COMPLETE, feeStatus PAID, waived, photo and role in the body: only the form fields are taken
+    PASS  D: POST submit naming B submits D (a fresh roll number, B's roll untouched)
+    PASS  D: POST payments/fee naming B, amount 1 paise and status CAPTURED creates D's own EXAM_FEE intent at the real fee, still PENDING
+    PASS  D's payment is D's alone: B's payments are unchanged (one CAPTURED exam fee, nothing pending for D's order)
+    PASS  bank and vendor webhooks: no signature, wrong key, signature of another body, zeros, empty body -> 401 (18 attempts, 3 endpoints)
+    PASS  a correctly signed callback is accepted for processing (200: it is only a trigger)
+    PASS  ... but a signed claim of payment moves no money: D's intent is not CAPTURED, no CHARGE in the ledger, the application is not COMPLETE
+    PASS  a signed duplicate capture claim for B (new event id) leaves exactly one CHARGE and no refund
+    PASS  D: POST withdraw naming A withdraws D only
+    PASS  ... A's admit card is still valid in its QR code (nobody else's withdrawal touched it)
+    PASS  the object store answers anonymous GET/list of photos, sheets and cards with 403 (or is not reachable at all): files are served only by the owning service
+  > GET sweep: every readable route x every principal, bodies scanned for canaries
+    262 requests
+    PASS  no canary of another person, no secret, no internals in 262 responses (192 with data)
+    PASS  nothing read with a token is publicly cacheable: all 192 answers are `private` or `no-store` (a shared kiosk's "back" button shows the next person nothing)
+  > helpdesk: masked identities, nothing sensitive, nothing early
+    PASS  helpdesk: application lookup shows a masked name and masked phone, no DOB, e-mail or photo
+    PASS  helpdesk: timeline shows the masked name only and no accessibility need (C needs a ground-floor seat)
+    PASS  helpdesk: seat assignments carry only roll, centre, shift and seat (no accessibility flags, no candidate id)
+    PASS  helpdesk: the merit entry of a candidate shows no unmasked name
+    PASS  helpdesk: the ledger replay holds no name, DOB, phone, e-mail, photo or sheet hash of any candidate
+    PASS  helpdesk: a trace of the application carries no personal data either
+    PASS  helpdesk: answer sheets (image and status) are not theirs to see (403)
+    PASS  helpdesk: there is no way to fetch a candidate photo (403)
+    PASS  helpdesk: the bulk export of applicants is admin only (403)
+    PASS  helpdesk: the unreached-candidates list carries ids only, no phone numbers
+  > departments: each sees only its own posts; the verifier rejects forged, tampered and replayed signatures
+    PASS  department 1: its selection holds only posts of department 1
+    PASS  department 1: department 2's selection answers 404, exactly like a department that does not exist
+    PASS  department 1: department 2's feed answers 404, exactly like a department that does not exist
+    PASS  department 1: department 2's deliveries answers 404, exactly like a department that does not exist
+    PASS  department 1: department 2's feed cursor (afterSeq) cannot be used to page through foreign entries
+    PASS  department 1: its signed feed lists no foreign post and no candidate selected elsewhere
+    PASS  department 1: listing all departments, generating, rotating a secret and editing department 2 -> 403
+    PASS  department 1: setting its webhook while naming department 2 changes only department 1
+    PASS  department 1: webhook URLs aimed at cloud metadata, credentials, file:, gopher: or javascript: are refused (400)
+    PASS  a department token without a deptId claim sees nothing (404)
+    PASS  the platform's real signed notifications pass the department's own verifier (no failures, none unverified)
+    PASS  verifier: the genuine signed entry (pulled from the feed) is accepted
+    PASS  verifier: a body altered after signing is rejected (401 BAD_SIGNATURE)
+    PASS  verifier: a forged signature is rejected (401)
+    PASS  verifier: a signature made with another department's secret is rejected (401)
+    PASS  verifier: a changed timestamp invalidates the signature (401)
+    PASS  verifier: missing signature headers are rejected (401)
+    PASS  verifier: a timestamp without a signature is rejected (401)
+    PASS  verifier: a validly signed request replayed 10 minutes later is rejected (401 STALE_TIMESTAMP)
+    PASS  verifier: a fresh pull of the same entry is signed anew and accepted (the platform re-signs, nobody can reuse an old header)
+  > hubs touch only their own batches and uploads; centres only their own attendance
+    PASS  hub 2 can create a batch under its own hub id
+    PASS  hub 2 opens an upload session of its own
+    PASS  hub 1 reading, appending to or abandoning hub 2's upload -> 404, exactly like an upload that does not exist
+    PASS  control: hub 2 still sees its own upload (untouched by hub 1's attempts)
+    PASS  hub 1 listing, reading, creating, uploading to or completing hub 2's batches -> 403
+    PASS  a hub token without a hubId claim cannot act for any hub (403)
+    PASS  hub 1 re-using hub 2's batch id under its own hub id learns nothing of hub 2's sheets and does not touch hub 2's batch
+    PASS  a hub cannot post attendance, read sheets or open the review queue (403)
+    PASS  centre C-001 posting attendance for centre C-002 -> 403
+    PASS  centre C-001 marking a candidate seated at another centre is REJECTED per entry, nothing recorded
+    PASS  a centre token without a centreId claim cannot post attendance (403)
+    PASS  none of those attempts changed the attendance of any candidate
+    PASS  a centre cannot list assignments, read the scanning summary or fetch a sheet (403)
+  > boundaries: internal routes, service token, chaos endpoints, forwarded headers
+    PASS  16 /internal/* routes: not served through the gateway to anonymous, admin or candidate callers
+    PASS  /internal/* is a clean 404 at the gateway (not the web app, not an upstream answer)
+    PASS  the gateway's own /_chaos endpoints refuse an admin JWT and a wrong service token (401)
+    PASS  the service token presented at the public edge elevates nobody (proxied routes and operator API both refuse it)
+    local stack: it runs on the documented development secrets by design, so the "no default secrets" checks are skipped (they run against any other base URL)
+    PASS  direct calls to 16 internal routes: anonymous 401, user JWTs (even admin) 403, a wrong service token refused
+    PASS  direct /_chaos/* on service ports refuses a user JWT (needs the service token)
+    PASS  simulator control planes through the gateway are admin only (a candidate gets 403)
+    PASS  simulator control planes through the gateway: anonymous -> 401
+    PASS  login rate limit holds when every attempt claims a different X-Forwarded-For / X-Real-IP (16 attempts, limit 10)
+    PASS  login: wrong password for a real account and an unknown e-mail are indistinguishable
+    PASS  login: a real e-mail with a wrong password answers exactly like an unknown e-mail (no account enumeration)
+  > public surface: QR verify, lookups, rate limits, timing
+    PASS  QR verify (A): exactly {cardVersion, centre, examName, issuedAt, shift, status, valid}, centre {name, district}, shift {label, date, startTime}
+    PASS  QR verify (A): no name, roll number, DOB, phone, e-mail, photo, seat or candidate id anywhere in the body
+    PASS  QR verify (B): exactly {cardVersion, centre, examName, issuedAt, shift, status, valid}, centre {name, district}, shift {label, date, startTime}
+    PASS  QR verify (B): no name, roll number, DOB, phone, e-mail, photo, seat or candidate id anywhere in the body
+    PASS  QR verify (C): exactly {cardVersion, centre, examName, issuedAt, shift, status, valid}, centre {name, district}, shift {label, date, startTime}
+    PASS  QR verify (C): no name, roll number, DOB, phone, e-mail, photo, seat or candidate id anywhere in the body
+    PASS  QR verify of a SUPERSEDED card: still no personal data, keys ⊆ {valid, status, cardVersion, examName, centre, shift, issuedAt, invalidatedAt, reason}
+    PASS  QR verify: tampered, truncated, extended, swapped-signature and case-changed tokens -> {valid:false, status:UNKNOWN} only
+    PASS  QR verify: an oversized token is a 400 validation error, not a crash
+    PASS  results lookup: unknown roll and wrong DOB are byte-identical 404s (status, body, headers)
+    PASS  results lookup, cold: an unknown roll and a wrong DOB on a roll nobody asked for yet are in the same timing class (medians 3.8 ms vs 3.4 ms over 12/12 samples)
+    PASS  results lookup, warm: asked again and again, an unknown roll and a wrong DOB are in the same timing class (medians 2.9 ms vs 1.9 ms over 7/7 samples)
+    PASS  results lookup: malformed, injected and NoSQL-style proofs are 400s with a validation envelope (never 200, never 5xx)
+    PASS  results lookup: repeated wrong proofs for one roll are cut off with 429 + Retry-After (limit 10 per window; cut off after 10 wrong proofs)
+    PASS  the lock is per roll number (it applies to every public proof of that roll, an attacker cannot switch endpoint)
+    PASS  a locked roll is refused before the DOB is even evaluated (fail closed: 429, a lucky guess cannot slip through)
+    PASS  one roll being locked does not lock anybody else (A still gets her result)
+    PASS  the public state endpoints keep serving ordinary traffic (no false positives from a flood guard)
+  > identity confusion: one roll number in two exams, near-miss proofs, login timing, personal responses never publicly cacheable
+    second exam s19-7-rte5-b: the stranger X holds roll SG26000001; A holds SG26000001 in s19-7-rte5
+    PASS  X (a stranger from another exam) asking for the sheet image or status of A's roll number, or of his own roll number which may be the same string: 404, exactly like a sheet that does not exist
+    PASS  X's "me" endpoints inside A's exam hold nothing of A, B or C (no canary, no 5xx)
+    PASS  X's roll number with X's own date of birth is no key to the result of whoever holds that roll number in A's exam (404)
+    PASS  the other way round: A inside X's exam sees nothing of X
+    PASS  control: C's roll number and date of birth give C's result (this also warms the caches on the path)
+    PASS  C's result is served for none of 10 near-miss proofs (neighbouring dates, other formats, NUL byte, an array, a different roll): never 200, nothing of C in any answer
+    PASS  ... and the proofs that get as far as the identity check all fail with the identical generic 404
+    PASS  the failed attempts did not disturb the owner: C still gets her result
+    PASS  login: an unknown e-mail takes as long as a known one with a wrong password (medians 72 ms vs 74 ms): no account enumeration by timing
+    PASS  a public response that carries a candidate's personal data (a result, or the seat with the right date of birth) is `no-store`/`private`, never publicly cacheable
+  > hygiene: no internals in any error, no 5xx on hostile input, nothing exposed in headers
+    PASS  hostile path parameters (60 requests as admin): no 5xx
+    PASS  ... and no stack trace, SQL, driver error, file path or internal address in any of those answers
+    PASS  malformed and over-long URLs (bad percent-encoding, traversal, 5 KB segments): 4xx, never 5xx, no internals
+    PASS  hostile bodies on a public endpoint (truncated, wrong type, nested 5000 deep, 2 MB string...): 4xx, never 5xx, no internals
+    PASS  login and register shrug off malformed JSON, wrong types and oversize passwords (4xx, no internals)
+    PASS  unusual methods (TRACE, OPTIONS, PATCH, PROPFIND, CONNECT) never echo the request or crash (no 5xx, no TRACE 200 with the request echoed)
+    PASS  no response header identifies the framework, server or upstream (x-powered-by, server, via...)
+    PASS  every API answer (5 sampled: public, personal, an error, a 404) carries X-Content-Type-Options: nosniff
+    PASS  no header value contains an internal address, path or connection string
+    PASS  CORS: an arbitrary origin is never allowed to read personal endpoints (no reflected Origin, no wildcard with credentials)
+    PASS  personal JSON is never served as anything but application/json (no sniffable type)
+    PASS  operational endpoints (/metrics, /readyz) at the public origin reveal no personal data or secrets
+    115 routes executed as an allowed role; 1 routes shadowed at the gateway
+  > verify every platform invariant
+    PASS  all 80 service invariants hold
+PASS  #19 Privacy and authorisation matrix: nobody sees or changes what is not theirs (every route x every role, A attacks B, helpdesk masking, departments, hubs, boundaries)  (79.2s, 227 checks, exam s19-7-rte5)
+
+13/13 scenarios passed (seed 7, scale tiny)
+exit: 0
+Sat Dec  5 14:07:44 IST 2026

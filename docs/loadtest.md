@@ -1,6 +1,6 @@
 # Result lookup load test
 
-The public lookup (`POST /api/v1/exams/:examId/results/lookup`, roll number and date of birth) has to carry 20 lakh lookups in the first hour after the announced minute (2,000,000 ÷ 3,600 s = **555.6 requests/s on average**), with a much higher surge at the minute itself, and must serve **nothing** before that minute. `loadtest/lookup-load.ts` drives it like a crowd, finds the knee of the curve and names the component that limits it. This page has the method, the numbers measured on one shared laptop, and the extrapolation. On this machine the numbers are a floor for the platform, not its ceiling: read section 3 first.
+The public lookup (`POST /api/v1/exams/:examId/results/lookup`, roll number and date of birth) has to carry 20 lakh lookups in the first hour after the announced minute (2,000,000 ÷ 3,600 s = **555.6 requests/s on average**), with a much higher surge at the minute itself, and must serve **nothing** before that minute. `loadtest/lookup-load.ts` drives it like a crowd, finds the knee of the curve and names the component that limits it. This page has the method, the numbers and the extrapolation. The numbers come from one Apple M5 laptop in two conditions, and the difference between them is the main finding: **on a quiet machine one lookup process served 3,200 lookups/s with p99 3 ms (section 4.4), and 4,800/s with p99 227 ms on a 20,000-candidate exam; on the same machine starved by other work (load average 24 to 36 on 10 cores) the same code met p99 ≤ 1 s only up to 200 to 600/s, because every Redis and Postgres round trip took seconds (sections 3, 4.2, 4.3)**. Read section 3 first; section 4.4 is the headline, section 4.2 shows how the service degrades when its dependencies stall.
 
 ## 1. Run it
 
@@ -123,22 +123,52 @@ Representative ramps (a run per configuration; p50/p95/p99 from the scheduled in
 3. **The machine.** The lookup process was given about its fair share of an oversubscribed machine (10 cores / load 30 ≈ 0.33): event-loop delay p99 100–575 ms at 0.2–0.4 cores. On the 425 path at 1,500/s and above, and through the gateway at 800/s, the generator saw connection resets (the accept queue of macOS is 128), and at 2,000/s and above it shed requests at its own in-flight cap; those steps measure the machine and the generator as much as the service.
 4. **More processes help only while the dependencies do.** Two processes held 1,600/s (B1, B2), one held 400–600/s (A2, A3), three held 600/s (C1) because Redis p99 was 1.9 s in that run. The replicas share Redis and Postgres; the ceiling moved with their latency, not with the process count.
 
+### 4.4 The same test on a quiet machine (5 December, 14:10 to 14:21)
+
+Same tool, same build, same laptop, with the machine no longer starved: host load average 4 for the first two runs and 9 to 14 for the third (other work was running beside it), Redis and Postgres round trips p99 0.8 to 3 ms in the light steps (up to 59 ms in the heaviest), Redis snapshots off (`compose.yaml`). One lookup process, one private gateway copy for the edge run, the load generator (3 processes) on the same machine. Files: [`quiet-1500-lookup`](loadtest-results/quiet-1500-lookup.json), [`quiet-1500-edge`](loadtest-results/quiet-1500-edge.json), [`quiet-20k-lookup`](loadtest-results/quiet-20k-lookup.json) (`.log` beside each).
+
+| Run | Offered/s | OK/s | p50 | p95 | p99 | Errors | Lookup cores | CPU per lookup |
+|---|---:|---:|---:|---:|---:|---|---:|---:|
+| **1,500 candidates, the lookup service** | 200 | 200 | 2 ms | 4.2 ms | 7.1 ms | 0 | 0.1 | 0.51 ms |
+| | 800 | 800 | 1.3 ms | 2.4 ms | 3.4 ms | 0 | 0.2 | 0.26 ms |
+| | 1,600 | 1,600 | 1.1 ms | 2.1 ms | 22 ms | 0 | 0.3 | 0.18 ms |
+| | 3,200 | 3,200 | 1.2 ms | 2.2 ms | **3.1 ms** | 0 | 0.4 | 0.13 ms |
+| **1,500 candidates, through a gateway** | 800 | 800 | 1.8 ms | 2.9 ms | 4 ms | 0 | 0.2 (gateway 0.2) | 0.23 ms (gateway 0.26) |
+| | 1,600 | 1,600 | 1.6 ms | 3.2 ms | 44 ms | 0 | 0.3 (gateway 0.3) | 0.17 ms (gateway 0.21) |
+| | 2,400 | 2,400 | 1.9 ms | 4.7 ms | **79 ms** | 0 | 0.4 (gateway 0.6) | 0.19 ms (gateway 0.24) |
+| **20,000 candidates, the lookup service** | 800 | 800 | 1.3 ms | 2.4 ms | 3.7 ms | 0 | 0.2 | 0.25 ms |
+| | 1,600 | 1,600 | 1.1 ms | 2.1 ms | 10 ms | 0 | 0.3 | 0.18 ms |
+| | 2,400 | 2,338 | 1.3 ms | 30 ms | 463 ms | **2.6%** (494 connection resets, retried) | 0.4 | 0.19 ms |
+| | 3,200 | 3,200 | 1.4 ms | 4.3 ms | 56 ms | 0 | 0.6 | 0.18 ms |
+| | 4,800 | 4,800 | 1.9 ms | 138 ms | **227 ms** | 0 | 0.8 | 0.17 ms |
+
+What this says, and what it does not:
+
+- **A lookup costs 0.13 to 0.25 ms of CPU** at 800/s and above (0.51 ms in the first, cold, light step), so one core of the lookup service is about 4,000 to 7,700 lookups/s. The requirement, 20 lakh in the first hour, is 556/s on average and 3,333/s at a six-times surge: **0.1 and 0.6 of a core**.
+- **On the 20,000-candidate exam the cold path is really cold**: at 4,800/s all 6,850 cold lookups of a step were distinct rolls, every one a Redis miss read from Postgres in a batched indexed query, p99 272 ms (hot, in-process hits 177 ms). The 1,500-candidate runs repeat their cold pool inside a step above 1,000/s, so their upper steps flatter the cold path; the 20,000 run does not.
+- **The 2,400/s step of the third run is a blemish and is left in**: 494 connection resets (the generator retried each once on a fresh connection), p99 463 ms, Redis round trip max 59 ms and the host load average 9 to 14. The next steps, 3,200 and 4,800/s, ran clean, so it is a hiccup of a busy machine, not a knee. The tool's knee detector flags 4,800/s as the first degraded step (p95 138 ms is 42 times its baseline) although p99 is still well inside the 1 s objective; it names Redis or Postgres, not a Node process (lookup 0.8 cores, generator 0.5), as what to look at next.
+- **Through a gateway** one process proxied 2,400/s at p99 79 ms using 0.6 of a core: 0.21 to 0.26 ms of gateway CPU per request, so a gateway core is worth about 4,000/s, a little less than a lookup core. The host load average stayed between 3 and 4.6 during that run.
+- Nothing early, late or wrong: **no answer before the minute, no "not yet" after it, and no wrong or leaking document in any run.**
+- **Not shown**: a real network between the generator and the platform, TLS, several gateways behind a balancer, one hour of sustained load, and a dedicated host. The generator shares the machine with the system under test, which costs the platform a little CPU rather than flattering it.
+
 ## 5. 20 lakh lookups in the first hour
 
-2,000,000 ÷ 3,600 = **555.6/s on average**. The surge at the minute is a planning assumption, not a measurement: if 5%, 10% or 20% of the hour's lookups land in the first minute, the rate is 1,667, 3,333 or 6,667/s (3×, 6×, 12× the average). Processes needed (one process = one core at most; the CPU-based columns keep it at 50% utilisation):
+2,000,000 ÷ 3,600 = **555.6/s on average**. The surge at the minute is a planning assumption, not a measurement: if 5%, 10% or 20% of the hour's lookups land in the first minute, the rate is 1,667, 3,333 or 6,667/s (3×, 6×, 12× the average).
 
-| Rate | CPU-based: cores (0.51 ms median; range 0.35–1.08) | Processes at 50% | As measured here (400/s per process with p99 ≤ 1 s) |
-|---|---|---:|---:|
-| 556/s (average) | 0.28 (0.19–0.60) | 1 (1–2) | 2 |
-| 1,667/s (3×) | 0.85 (0.58–1.80) | 2 (2–4) | 5 |
-| 3,333/s (6×) | 1.7 (1.2–3.6) | 4 (3–8) | 9 |
-| 6,667/s (12×) | 3.4 (2.3–7.2) | 7 (5–15) | 17 |
+CPU per request on the quiet machine (section 4.4): lookup service **0.19 ms** at 1,600 to 4,800/s (range 0.13 to 0.25), gateway **0.24 ms** (0.21 to 0.26). At 50% utilisation of a core that is about 2,600 lookups/s per lookup process (2,000 to 3,800) and 2,100/s per gateway process:
 
-Read it this way: with healthy Redis and Postgres the average needs **one** process and a 10% surge about **four**; on this loaded machine one process met p99 ≤ 1 s up to 200–600/s, so the average already needed two. At one process and 400/s, 20 lakh lookups would take 83 minutes. Beyond the lookup tier: each lookup is one Redis write (the per-address counter) and, when not cached, one Redis read; 3,333/s is about 8,000 Redis commands/s, under a tenth of what a quiet Redis does, but it must have **a stable p99**; at the minute every candidate is cold at once, so the Postgres pool (30 connections ÷ round trip) caps the cold rate: 3,000/s at 10 ms, 300/s at 100 ms. The result cache cannot be primed before the minute (invariant 6: nothing is cached while the gate is closed).
+| Rate | Quiet machine: lookup / gateway processes at 50% of a core | Starved machine: lookup processes measured at p99 ≤ 1 s (400/s each) |
+|---|---:|---:|
+| 556/s (average) | 1 / 1 | 2 |
+| 1,667/s (3×) | 1 / 1 | 5 |
+| 3,333/s (6×) | 2 / 2 | 9 |
+| 6,667/s (12×) | 3 / 4 | 17 |
+
+Read it this way: **with healthy Redis and Postgres the average needs one lookup process and one gateway, and a 10% surge in the first minute (6×) two of each**, which is what the quiet-machine runs measured (one lookup process served 4,800/s at p99 227 ms; one gateway 2,400/s at p99 79 ms). The right-hand column is what the same code needed when every Redis and Postgres round trip took seconds: the processes were idle (0.1 to 0.4 cores) and the data stores were the limit, so on a deployment where those are shared or small, size them and watch their round trip (the load tool measures it beside the load), not the process count. At one process and 400/s, 20 lakh lookups would take 83 minutes; at 3,200/s, 10 minutes. Beyond the lookup tier: each lookup is one Redis write (the per-address counter) and, when not cached, one Redis read; 3,333/s is about 8,000 Redis commands/s, under a tenth of what a quiet Redis does, but it must have **a stable p99**; at the minute every candidate is cold at once, so the Postgres pool (30 connections ÷ round trip) caps the cold rate: 3,000/s at 10 ms, 300/s at 100 ms. The result cache cannot be primed before the minute (invariant 6: nothing is cached while the gate is closed).
 
 ## 6. Not measured
 
-A quiet machine or a dedicated host (every figure above is under load average 24–36); a fixture larger than 1,500 candidates (the cold ratio at the minute with 9 lakh candidates); more than three replicas; gateway replicas and a real load balancer, TLS, a CDN, real network latency or mobile clients with retries; a one-hour soak (memory of the 50,000-entry in-process cache); ingestion of 9 lakh result rows and the rebuild under load (`docs/services/lookup.md` section 9); the public gateway's per-address limit under load (section 7).
+A dedicated host (the quiet-machine runs shared the laptop with the generator and, in the third run, with other work at load average 9 to 14); a fixture of nine lakh candidates (20,000 was measured; the cold read is an indexed lookup whose cost grows with the depth of the index, not the row count, but the hit ratio of Postgres's buffer cache at nine lakh rows is not measured); more than three replicas; gateway replicas behind a real load balancer, TLS, a CDN, real network latency or mobile clients with retries; a one-hour soak (memory of the 50,000-entry in-process cache); ingestion of 9 lakh result rows and the rebuild under load (`docs/services/lookup.md` section 9); the public gateway's per-address limit under load (section 7).
 
 ## 7. Notes
 
