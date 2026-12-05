@@ -74,7 +74,9 @@ For a load test of service capacity from a single client, raise both per-address
 
 ## Submission links and documentation
 
-Public deployment and walkthrough video links are pending: the film is made and ready to upload ([demo/](demo/README.md)). The deployment configuration is documented in [Public deployment](deploy/README.md).
+**Walkthrough (2:28).** [Watch on Google Drive](https://drive.google.com/file/d/1PhAWEfcbao6sCSrrhP_X1dGwTDFY6nsv/view?usp=drivesdk) for the architecture, a candidate journey and the recorded scenario 4 run. [Download the MP4](https://github.com/vishwateja2345/AlgoHire/releases/download/assessment/ParikshaHub-Walkthrough.mp4).
+
+**Run the app locally.** Use the [Docker Compose quick start](#start-the-demo). The repository includes [deployment configuration](deploy/README.md).
 
 - [Solution and decisions](docs/solution.md)
 - [Per-service documents](docs/services/): one for each of the twelve domain services (boundary, API, events, failure behaviour, measured numbers); the gateway and the ledger are described in the solution document, section 4.2

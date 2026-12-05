@@ -1,10 +1,10 @@
 # Walkthrough video (3 minutes)
 
-The brief asks for three minutes or less: the architecture, one candidate from application to published result through the events and queues, then scenario 4 or 11 run live with a worker killed and the invariants holding. It is not a tour of screens.
+[Watch the assessment walkthrough (2:28)](https://drive.google.com/file/d/1PhAWEfcbao6sCSrrhP_X1dGwTDFY6nsv/view?usp=drivesdk) or [download the MP4](https://github.com/vishwateja2345/AlgoHire/releases/download/assessment/ParikshaHub-Walkthrough.mp4).
 
-**The film is made.** [demo/](../demo/README.md) holds it: one film, `ParikshaHub.mp4`, 7 minutes 7 seconds, narrated by the recorded voice-over with its music, effects, chapters and subtitles. Part 1 (0:00 to 2:27) is exactly the walkthrough this brief asks for; Part 2 (2:27 to 7:07) is a tour of every sign-in page and every role's desk. For a submission capped at three minutes, use Part 1 alone (`ffmpeg -i ParikshaHub.mp4 -t 147.5 -c copy walkthrough-3min.mp4`). The film is produced by scripts from the running platform, so it can be made again. What is real, what is staged and what is sped up is spelled out in [demo/README.md](../demo/README.md#what-is-real-what-is-staged-what-is-sped-up).
+The walkthrough shows the architecture, follows one candidate from application to published result, and shows a recorded run of scenario 4. The card worker was killed three times. All cards were issued, and the run checked the platform invariants. The footage uses a synthetic exam and identifies when the exam clock moves or the recording is sped up. See the [recording notes](../demo/README.md#what-is-real-what-is-staged-what-is-sped-up) for details.
 
-The film speaks in plain language and shows no service, queue or function names. The technical names (46 events, 30 queues, and who consumes what) are in [events.md](events.md), and the control room shows them when **Show technical names** is on.
+The walkthrough is the first part of a longer local film. The second part tours the public pages and staff desks. The [event and queue catalogue](events.md) names the producers, consumers, versions and retry rules behind the steps shown.
 
 ## The narration
 
@@ -35,7 +35,3 @@ The card worker is killed three times while the cards for the whole exam are iss
 ## Numbers to quote
 
 Only numbers that are in [operations.md](operations.md), with how they were measured. The demo exam has 1,514 applicants and 30 centres; it is a demonstration, not a full-scale run, and no claim about capacity is made in the film. Do not claim a result-day lookup load that was not measured.
-
-## After recording
-
-Upload to Google Drive or Loom with view access, open the link in a private browser window, and put it in the README under "Submission links" and in the submission form.
