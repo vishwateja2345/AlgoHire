@@ -78,3 +78,26 @@ export function loadConfig(service: string, defaultPort: number, opts: { databas
     logLevel: env('LOG_LEVEL', 'info'),
   };
 }
+
+const DEV_SECRETS: Array<[name: string, pick: (c: KernelConfig) => string, dev: string]> = [
+  ['JWT_SECRET', (c) => c.jwtSecret, 'dev-only-jwt-secret-change-me'],
+  ['SERVICE_TOKEN', (c) => c.serviceToken, 'dev-only-service-token'],
+  ['QR_SECRET', (c) => c.qrSecret, 'dev-only-qr-secret'],
+  ['WEBHOOK_SECRET', (c) => c.webhookSecret, 'dev-only-webhook-secret'],
+];
+
+/**
+ * Outside demo mode (DEMO_MODE off, the production setting) a process must not run on the published development secrets: anyone who
+ * has read the repository could sign an administrator's token or forge an admit card. The defaults exist so that a fresh clone starts
+ * with one command; a real installation sets its own (openssl rand -hex 32). Returns what is wrong, empty when the configuration is acceptable.
+ */
+export function productionConfigProblems(cfg: KernelConfig): string[] {
+  if (cfg.demoMode) return [];
+  const problems: string[] = [];
+  for (const [name, pick, dev] of DEV_SECRETS) {
+    const value = pick(cfg);
+    if (value === dev) problems.push(`${name} is still the development value`);
+    else if (value.length < 16) problems.push(`${name} is shorter than 16 characters`);
+  }
+  return problems;
+}

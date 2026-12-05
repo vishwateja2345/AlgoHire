@@ -59,7 +59,9 @@ services:
     image: redis:7-alpine
     restart: unless-stopped
     # volatile-lru: only keys with a TTL (cache entries) are evictable; clock offsets, locks and config stay.
-    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "768mb", "--maxmemory-policy", "volatile-lru"]
+    # --save "": no RDB snapshots. A background save of a large dataset forks the process and stalled every Redis call of the lookup
+    # for seconds under load; the append-only file already makes the few durable keys (clock offsets, locks) survive a restart.
+    command: ["redis-server", "--appendonly", "yes", "--save", "", "--maxmemory", "768mb", "--maxmemory-policy", "volatile-lru"]
     volumes: [redisdata:/data]
     ports: ["6379:6379"]
     healthcheck:

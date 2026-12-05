@@ -5,7 +5,7 @@ import { HEADERS } from '@ph/contracts';
 import { RedisClock } from './clock';
 import type { Clock } from './clock';
 import { chaos } from './chaos';
-import { loadConfig } from './config';
+import { loadConfig, productionConfigProblems } from './config';
 import type { KernelConfig } from './config';
 import { createPool, runMigrations, waitForPg } from './db';
 import type { Pool } from './db';
@@ -70,6 +70,11 @@ export async function runService(def: ServiceDef): Promise<ServiceContext> {
   }
   const cfg = loadConfig(def.name, def.port, { database: def.database !== false });
   const log = createLogger(def.name, cfg.instance, cfg.logLevel);
+  const unsafe = productionConfigProblems(cfg);
+  if (unsafe.length > 0) {
+    log.fatal({ problems: unsafe }, `${def.name} will not start outside demo mode with development credentials. Set real secrets (openssl rand -hex 32), or DEMO_MODE=true for a demonstration.`);
+    process.exit(1);
+  }
   const useDb = def.database !== false && cfg.databaseUrl !== null;
   const useMq = def.messaging !== false;
   const isApi = cfg.role === 'api' || cfg.role === 'all';
@@ -127,7 +132,7 @@ export async function runService(def: ServiceDef): Promise<ServiceContext> {
         if (!stopping) return next();
         res.setHeader('connection', 'close');
         res.setHeader('retry-after', '2');
-        res.status(503).json({ error: { code: 'BUSY', message: 'this instance is restarting, retry in a moment', retryable: true } });
+        res.status(503).json({ error: { code: 'BUSY', message: 'this instance is restarting, retry in a moment', retryable: true }, traceId: res.getHeader(HEADERS.traceId) });
       });
       def.beforeRoutes?.(a, ctx);
     },

@@ -77,7 +77,7 @@ function defineE2E(label: string, o: { bundle: boolean; apiPort: number; workerP
       const args = o.bundle ? [bundlePath] : ['--import', 'tsx', 'services/admitcards/main.ts'];
       const child = spawn(process.execPath, args, {
         cwd: ROOT,
-        env: { ...process.env, ROLE: role, PORT: String(port), DATABASE_URL: db.url, AMQP_URL: amqp, LOG_LEVEL: 'warn', CHAOS_ENABLED: 'true', CARDS_CHUNK_SIZE: '20', CARDS_PLAN_BATCH: '50', CARDS_RENDER_CONCURRENCY: '4', CARDS_SWEEP_AGE_MS: '4000', CARDS_ATTEMPT_RECENT_MS: '4000' },
+        env: { ...process.env, DEMO_MODE: 'true', ROLE: role, PORT: String(port), DATABASE_URL: db.url, AMQP_URL: amqp, LOG_LEVEL: 'warn', CHAOS_ENABLED: 'true', CARDS_CHUNK_SIZE: '20', CARDS_PLAN_BATCH: '50', CARDS_RENDER_CONCURRENCY: '4', CARDS_SWEEP_AGE_MS: '4000', CARDS_ATTEMPT_RECENT_MS: '4000' },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       const out: string[] = [];
