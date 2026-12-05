@@ -1,20 +1,18 @@
-# ParikshaHub demo films
+# ParikshaHub demo film
 
-Two films, one script, one recorded voice. Everything here is made from the running platform: real screens, real numbers, no mock-ups.
+One film, one script, one recorded voice. Everything here is made from the running platform: real screens, real numbers, no mock-ups.
 
 | File in `out/` (made here, not committed) | What it is |
 |---|---|
-| `ParikshaHub-demo-3min-voiced.mp4` | **The 3-minute walkthrough the brief asks for** (2 min 27 s): how it is built, one candidate from application to published result, scenario 4 run live with a worker killed, the invariants holding |
-| `ParikshaHub-tour-voiced.mp4` | **The full tour** (about 4 min 40 s): every sign-in page and every role's desk, with the real numbers on screen |
-| `ParikshaHub-demo-3min.mp4`, `ParikshaHub-tour.mp4` | the same pictures with no sound |
-| `ParikshaHub-demo.srt`, `ParikshaHub-tour.srt` | subtitles, timed from the real clips |
-| `player/index.html` | an interactive page for both films: chapters, transcript, captions, keyboard shortcuts (see [player/README.md](player/README.md)) |
+| `ParikshaHub.mp4` | **The film**, 7 min 7 s: Part 1 (0:00 to 2:27) is the walkthrough the brief asks for (how it is built, one candidate from application to published result, scenario 4 run live with a worker killed, the invariants holding); Part 2 (2:27 to 7:07) visits every sign-in page and every role's desk with the real numbers on screen |
 
-1920 × 1080, 30 frames a second, H.264 with AAC sound at -16 LUFS, chapters and a subtitle track in the file. The voice is a recording (ElevenLabs); the music and the sound effects are synthesised by [tools/audio/](tools/audio/) from the same timing data as the picture ([SOUND.md](SOUND.md)).
+The brief caps its walkthrough at 3 minutes: Part 1 is exactly that cut. To get it on its own: `ffmpeg -i out/ParikshaHub.mp4 -t 147.5 -c copy out/walkthrough-3min.mp4`.
+
+1920 × 1080, 30 frames a second, H.264 with AAC sound at -16 LUFS; the 29 chapters and a subtitle track are inside the file. The voice is a recording (ElevenLabs); the music and the sound effects are synthesised by [tools/audio/](tools/audio/) from the same timing data as the picture ([SOUND.md](SOUND.md)).
 
 ## What is on screen
 
-**The walkthrough** is the brief's four parts, in plain language (no service, queue or function names anywhere on screen; `node tools/check-text.mjs` checks every piece of text the film renders):
+**Part 1, the walkthrough,** is the brief's four parts, in plain language (no service, queue or function names anywhere on screen; `node tools/check-text.mjs` checks every piece of text the film renders):
 
 | Time | Part | What you see |
 |---|---|---|
@@ -24,7 +22,7 @@ Two films, one script, one recorded voice. Everything here is made from the runn
 | 1:34 | **Break it, on purpose** | scenario 4: the admit cards for a whole exam are issued while the card worker is killed three times; the run log, the cards issued second by second with the kills marked, the Admit card desk, then the platform checks running live |
 | 2:19 | Ten rules, all holding | the rules on the exam that was just run, and the one command that runs everything |
 
-**The tour** visits the public front door (home, notices, help, result lookup, admit card verification, registration, the sign-in page) and then, for each of the eleven desks, shows the real sign-in (choose the demo account, confirm, the desk opens) and the pages that matter: candidate, finance, controller, exam centre, scanning operations, sheet reviewer, subject expert, results officer, recruiting department, helpdesk and platform admin. Then the exam in numbers, and the end card.
+**Part 2, the tour,** visits the public front door (home, notices, help, result lookup, admit card verification, registration, the sign-in page) and then, for each of the eleven desks, shows the real sign-in (choose the demo account, confirm, the desk opens) and the pages that matter: candidate, finance, controller, exam centre, scanning operations, sheet reviewer, subject expert, results officer, recruiting department, helpdesk and platform admin. Then the exam in numbers, and the end card.
 
 ## What is real, what is staged, what is sped up
 
@@ -47,7 +45,7 @@ The narration is one list of lines, [render/narration.js](render/narration.js): 
 
 | File | |
 |---|---|
-| `voiceover/script.txt` | the whole narration of both films, one paragraph per screen, in order: paste it into a voice tool in one go |
+| `voiceover/script.txt` | the whole narration of the film, one paragraph per screen, in order: paste it into a voice tool in one go |
 | `voiceover/SCRIPT.md`, `voiceover-tour/SCRIPT.md` | the same with the time, the slot and what is on screen at each line |
 | `voiceover/clips/`, `voiceover-tour/clips/` | one text file per line, to generate a line on its own |
 | `render/voice-data.js` | the recording, measured: the length of every line and the time each word starts and ends |
@@ -73,14 +71,13 @@ node demo/tools/scenario-live.mjs 7                           # scenario 4, with
 node demo/tools/shoot.mjs $(node demo/tools/shoot.mjs | grep '^t-')   # the tour's footage (read-only, against the finished exam)
 ```
 
-Then the pictures, the sound and the mix (each film is separate; `--film tour` for the tour):
+Then the pictures, the sound and the mix (the film is made in two parts and joined):
 
 ```sh
-node demo/render/render.mjs --out demo/out/ParikshaHub-demo-3min.mp4            # about 5 to 7 minutes
-node demo/render/render.mjs --film tour --out demo/out/ParikshaHub-tour.mp4
+node demo/render/render.mjs --out demo/work/parts/walkthrough.mp4              # part 1, about 5 to 7 minutes
+node demo/render/render.mjs --film tour --out demo/work/parts/tour.mp4          # part 2, about 10 minutes
 node demo/tools/audio/build.mjs --film short && node demo/tools/audio/build.mjs --film tour
-node demo/mux.mjs && node demo/mux.mjs --film tour                              # voice + music + effects, subtitles, chapters
-node demo/tools/make-player.mjs                                                 # the player page, in out/player/
+node demo/tools/make-film.mjs                                                   # joins them, mixes voice + music + effects: out/ParikshaHub.mp4
 ```
 
 Quality gates while making it: `node tools/check-text.mjs [--film tour]` (no backend name in any text), `node tools/pace-check.mjs [--film tour]` (no stretch of a second or more where nothing moves), `node tools/tour-stills.mjs <chapter>` and `node render/render.mjs --stills 12,40.5 --dir work/stills` (single frames for review), `node tools/shot-catalog.mjs` (every recorded shot with its marks), `node tools/contact.mjs <shot>` (a contact sheet of one shot).
@@ -89,10 +86,9 @@ Quality gates while making it: `node tools/check-text.mjs [--film tour]` (no bac
 
 | Path | |
 |---|---|
-| [DESIGN.md](DESIGN.md) | the look (the portal's own tokens), the pace rules, the facts the films may quote |
+| [DESIGN.md](DESIGN.md) | the look (the portal's own tokens), the pace rules, the facts the film may quote |
 | [SOUND.md](SOUND.md) | the music and effects, how they are built and checked, how the mix is made |
 | `render/` | the engine (a frame is a pure function of time), the design kit, the scenes (`scenes/`), the sound cues (`sfx/`), the tour (`tour/`: its pages are data in `tour/script/`), the timing and the words (`cues.js`, `narration.js`) |
-| `tools/` | recording (`shoot`, `prepare`, `scenario-live`, `recorder`, `shots/`), the voice (`voice-fit`, `voice-words`, `asr-words.py`, `apply-script`, `make-script-files`), checks, `audio/` (music and effects), `make-player` |
-| `mux.mjs` | lays the voice, the music and the effects under a finished picture |
-| `player/` | sources of the interactive player |
-| `work/`, `out/`, `audio/` | footage, stills and stems; the films; the recorded lines (all git-ignored) |
+| `tools/` | recording (`shoot`, `prepare`, `scenario-live`, `recorder`, `shots/`), the voice (`voice-fit`, `voice-words`, `asr-words.py`, `apply-script`, `make-script-files`), checks, `audio/` (music and effects), `make-film` (joins the parts and mixes) |
+| `mux.mjs` | lays the voice, the music and the effects under a finished picture (`--film short`, `tour`, or `all`: the one film) |
+| `work/`, `out/`, `audio/` | footage, stills and stems; the film; the recorded lines (all git-ignored) |

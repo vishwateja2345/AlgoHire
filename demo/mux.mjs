@@ -3,6 +3,8 @@
 
      node mux.mjs                                  short film: the clips in ./audio, the picture out/ParikshaHub-demo-3min.mp4
      node mux.mjs --film tour                      the tour: CUES, DURATION and CHAPTERS from render/tour/cues.js, the clips in the same ./audio folder
+     node mux.mjs --film all                       THE film: both, one after the other (render/all-cues.js): picture work/parts/film.mp4, stems work/audio/all, out/ParikshaHub.mp4
+                                                   (tools/make-film.mjs prepares the picture and the stems and runs this)
      node mux.mjs --audio some-folder              another folder of clips
      node mux.mjs --single voiceover.mp3 --at 0.8  one long recording instead of clips, placed at 0.8 s
      node mux.mjs --max-speedup 1.1                a clip longer than its slot is sped up by at most this much (default 1.08)
@@ -46,8 +48,8 @@ const flag = (k) => args[k] === 'true';
 
 /* ---- which film */
 const film = args.film ?? 'short';
-if (film !== 'short' && film !== 'tour') die('--film is short or tour');
-const cuesFile = args.cues ? path.resolve(args.cues) : path.join(here, 'render', film === 'tour' ? 'tour/cues.js' : 'cues.js');
+if (film !== 'short' && film !== 'tour' && film !== 'all') die('--film is short, tour or all (all: the walkthrough and the tour joined, render/all-cues.js; see tools/make-film.mjs)');
+const cuesFile = args.cues ? path.resolve(args.cues) : path.join(here, 'render', film === 'tour' ? 'tour/cues.js' : film === 'all' ? 'all-cues.js' : 'cues.js');
 if (!existsSync(cuesFile)) die(`no cues file at ${cuesFile}${film === 'tour' ? ': the tour is not planned yet (render/tour/cues.js)' : ''}`);
 const cuesMod = await import(pathToFileURL(cuesFile).href);
 const CUES = cuesMod.CUES ?? [];
@@ -60,6 +62,7 @@ const VOICE = await import(pathToFileURL(path.join(here, 'render', 'voice-data.j
 const NAMES = {
   short: { video: 'out/ParikshaHub-demo-3min.mp4', voiced: 'out/ParikshaHub-demo-3min-voiced.mp4', bed: 'out/ParikshaHub-demo-3min-bed.mp4', srt: 'ParikshaHub-demo.srt', audio: 'audio' },
   tour: { video: 'out/ParikshaHub-tour.mp4', voiced: 'out/ParikshaHub-tour-voiced.mp4', bed: 'out/ParikshaHub-tour-bed.mp4', srt: 'ParikshaHub-tour.srt', audio: 'audio' }, // one folder holds the lines of both films
+  all: { video: 'work/parts/film.mp4', voiced: 'out/ParikshaHub.mp4', bed: 'work/parts/film-bed.mp4', srt: 'work/parts/film.srt', audio: 'audio' }, // the one film (tools/make-film.mjs)
 }[film];
 const bedOnly = flag('bed-only');
 const video = path.resolve(here, args.video ?? NAMES.video);
@@ -143,7 +146,7 @@ const stamp = (sec) => {
   const p = (n, w = 2) => String(n).padStart(w, '0');
   return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
 };
-const srtFile = path.join(path.dirname(out), NAMES.srt);
+const srtFile = film === 'all' ? path.join(here, NAMES.srt) : path.join(path.dirname(out), NAMES.srt);
 const captions = !bedOnly && !args.single && !flag('no-captions');
 mkdirSync(path.dirname(out), { recursive: true });
 mkdirSync(stemsDir, { recursive: true });
