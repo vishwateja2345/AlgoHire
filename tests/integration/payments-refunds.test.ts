@@ -76,8 +76,11 @@ describe('objection fee and refunds', () => {
     await s.settle();
 
     expect((await requests(s, cand)).map((r) => r.status)).toEqual(['PROCESSED', 'PROCESSED']);
-    expect((await ledger(s, cand)).map((l) => `${l.kind}:${l.amount_paise}:${l.ref}`)).toEqual([
-      'CHARGE:30000:' + (await s.pool.query(`select 'charge:' || id as r from intents where candidate_id = $1`, [cand])).rows[0].r,
+    const [chargeEntry, ...refundEntries] = (await ledger(s, cand)).map((entry) => `${entry.kind}:${entry.amount_paise}:${entry.ref}`);
+    const chargeRef = (await s.pool.query(`select 'charge:' || id as r from intents where candidate_id = $1`, [cand])).rows[0].r;
+    expect(chargeEntry).toBe(`CHARGE:30000:${chargeRef}`);
+    // Independent refunds can commit in either order.
+    expect(refundEntries.sort()).toEqual([
       'REFUND:-10000:refund:objection:o21',
       'REFUND:-10000:refund:objection:o23',
     ]);
