@@ -8,6 +8,7 @@
      node mux.mjs --audio some-folder              another folder of clips
      node mux.mjs --single voiceover.mp3 --at 0.8  one long recording instead of clips, placed at 0.8 s
      node mux.mjs --max-speedup 1.1                a clip longer than its slot is sped up by at most this much (default 1.08)
+     node mux.mjs --srt some/file.srt              where the subtitles are written (default: beside the output; they are also carried inside the mp4)
      node mux.mjs --bed-only                       no voice: the picture with the music and effects (work/audio/<film>/bed.wav), -18 LUFS
 
    Clips are found by cue id (S01.wav, S02.1.wav, S03.04.mp3 ...; one folder holds the lines of both films). A clip starts exactly at its cue's `at`: its own
@@ -146,7 +147,7 @@ const stamp = (sec) => {
   const p = (n, w = 2) => String(n).padStart(w, '0');
   return `${p(Math.floor(ms / 3600000))}:${p(Math.floor(ms / 60000) % 60)}:${p(Math.floor(ms / 1000) % 60)},${p(ms % 1000, 3)}`;
 };
-const srtFile = film === 'all' ? path.join(here, NAMES.srt) : path.join(path.dirname(out), NAMES.srt);
+const srtFile = args.srt ? path.resolve(here, args.srt) : film === 'all' ? path.join(here, NAMES.srt) : path.join(path.dirname(out), NAMES.srt);
 const captions = !bedOnly && !args.single && !flag('no-captions');
 mkdirSync(path.dirname(out), { recursive: true });
 mkdirSync(stemsDir, { recursive: true });

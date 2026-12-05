@@ -4,9 +4,10 @@ One film, one script, one recorded voice. Everything here is made from the runni
 
 | File in `out/` (made here, not committed) | What it is |
 |---|---|
-| `ParikshaHub.mp4` | **The film**, 7 min 7 s: Part 1 (0:00 to 2:27) is the walkthrough the brief asks for (how it is built, one candidate from application to published result, scenario 4 run live with a worker killed, the invariants holding); Part 2 (2:27 to 7:07) visits every sign-in page and every role's desk with the real numbers on screen |
+| `ParikshaHub-walkthrough-2min.mp4` | **The walkthrough the brief asks for**, 2 min 27 s: how it is built, one candidate from application to published result, scenario 4 run live with a worker killed, the invariants holding. This is the cut for a submission capped at three minutes |
+| `ParikshaHub.mp4` | **The whole film**, 7 min 7 s: that walkthrough (0:00 to 2:27), then a tour of every sign-in page and every role's desk with the real numbers on screen (2:27 to 7:07) |
 
-The brief caps its walkthrough at 3 minutes: Part 1 is exactly that cut. To get it on its own: `ffmpeg -i out/ParikshaHub.mp4 -t 147.5 -c copy out/walkthrough-3min.mp4`.
+Both have the recorded voice, music and effects, chapters and a subtitle track inside the file. The walkthrough has its own mix; the whole film has one mix across both parts.
 
 1920 × 1080, 30 frames a second, H.264 with AAC sound at -16 LUFS; the 29 chapters and a subtitle track are inside the file. The voice is a recording (ElevenLabs); the music and the sound effects are synthesised by [tools/audio/](tools/audio/) from the same timing data as the picture ([SOUND.md](SOUND.md)).
 
@@ -77,7 +78,7 @@ Then the pictures, the sound and the mix (the film is made in two parts and join
 node demo/render/render.mjs --out demo/work/parts/walkthrough.mp4              # part 1, about 5 to 7 minutes
 node demo/render/render.mjs --film tour --out demo/work/parts/tour.mp4          # part 2, about 10 minutes
 node demo/tools/audio/build.mjs --film short && node demo/tools/audio/build.mjs --film tour
-node demo/tools/make-film.mjs                                                   # joins them, mixes voice + music + effects: out/ParikshaHub.mp4
+node demo/tools/make-film.mjs                                                   # joins them and mixes the voice, music and effects: out/ParikshaHub.mp4 and out/ParikshaHub-walkthrough-2min.mp4
 ```
 
 Quality gates while making it: `node tools/check-text.mjs [--film tour]` (no backend name in any text), `node tools/pace-check.mjs [--film tour]` (no stretch of a second or more where nothing moves), `node tools/tour-stills.mjs <chapter>` and `node render/render.mjs --stills 12,40.5 --dir work/stills` (single frames for review), `node tools/shot-catalog.mjs` (every recorded shot with its marks), `node tools/contact.mjs <shot>` (a contact sheet of one shot).

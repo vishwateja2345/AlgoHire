@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-/* Makes THE film, out/ParikshaHub.mp4: the walkthrough and then the tour, one picture, one soundtrack, chapters and subtitles inside the file.
+/* Makes the films in out/:
+     ParikshaHub.mp4                      THE film: the walkthrough and then the tour, one picture, one soundtrack, chapters and subtitles inside the file (7 min 7 s)
+     ParikshaHub-walkthrough-2min.mp4     the walkthrough alone (2 min 27 s): the cut for a submission capped at three minutes, with its own mix
 
      node demo/tools/make-film.mjs
 
@@ -7,7 +9,7 @@
      node demo/render/render.mjs --out demo/work/parts/walkthrough.mp4
      node demo/render/render.mjs --film tour --out demo/work/parts/tour.mp4
      node demo/tools/audio/build.mjs --film short && node demo/tools/audio/build.mjs --film tour
-   It joins the two pictures and the two music and effects stems, then mixes the recorded voice over the whole (mux.mjs --film all). */
+   It joins the two pictures and the two music and effects stems, mixes the recorded voice over the whole (mux.mjs --film all), then mixes the walkthrough on its own (mux.mjs). */
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
@@ -43,3 +45,6 @@ join(stems.sfx, at('work', 'audio', 'all', 'sfx.wav'));
 
 console.log('mixing the voice over the whole film');
 run(process.execPath, [at('mux.mjs'), '--film', 'all']);
+
+console.log('mixing the walkthrough on its own');
+run(process.execPath, [at('mux.mjs'), '--film', 'short', '--video', pictures[0], '--out', at('out', 'ParikshaHub-walkthrough-2min.mp4'), '--srt', at('work', 'parts', 'walkthrough.srt')]);
