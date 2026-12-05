@@ -74,11 +74,11 @@ For a load test of service capacity from a single client, raise both per-address
 
 ## Submission links and documentation
 
-Public deployment and walkthrough video links are pending. The deployment configuration is documented in [Public deployment](deploy/README.md).
+Public deployment and walkthrough video links are pending: the films are made and ready to upload ([demo/](demo/README.md)). The deployment configuration is documented in [Public deployment](deploy/README.md).
 
 - [Solution and decisions](docs/solution.md)
 - [Per-service documents](docs/services/): one for each of the twelve domain services (boundary, API, events, failure behaviour, measured numbers); the gateway and the ledger are described in the solution document, section 4.2
-- [Three-minute walkthrough: plan and script](docs/walkthrough.md)
+- [Walkthrough films: the three-minute walkthrough and the full tour](docs/walkthrough.md), and [how they are made](demo/README.md)
 - [Public and department API](docs/openapi.yaml)
 - [Event and queue catalogue](docs/events.md)
 - [Operations and capacity](docs/operations.md)

@@ -29,5 +29,4 @@ loadtest/results/
 !/docs/loadtest-results/*.log
 !/docs/scenario-runs/*.log
 /demo/audio/
-/demo/audio-scratch/
 /demo/render/fonts/

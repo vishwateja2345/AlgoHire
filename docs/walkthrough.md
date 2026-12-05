@@ -2,9 +2,13 @@
 
 The brief asks for three minutes or less: the architecture, one candidate from application to published result through the events and queues, then scenario 4 or 11 run live with a worker killed and the invariants holding. It is not a tour of screens.
 
-**The film is made.** [demo/](../demo/README.md) holds it: a 2 minute 56 second picture of exactly those four parts, the narration to record (24 short clips, with a cue sheet and subtitles), and the tool that lays the recorded voice under the picture. The picture is silent until the voice is added. What is real, what is staged and what is sped up is spelled out in [demo/README.md](../demo/README.md#what-is-real-what-is-staged-what-is-sped-up).
+**The film is made.** [demo/](../demo/README.md) holds it: a 2 minute 27 second film of exactly those parts, narrated by the recorded voice-over, with its music, effects, chapters and subtitles; and a longer product tour of every sign-in page and every role's desk. Both are produced by scripts from the running platform, so they can be made again. What is real, what is staged and what is sped up is spelled out in [demo/README.md](../demo/README.md#what-is-real-what-is-staged-what-is-sped-up).
 
-The film speaks in plain language and uses no service, queue or function names. The technical names (46 events, 30 queues, and who consumes what) are in [events.md](events.md), and the control room shows them when **Show technical names** is on.
+The film speaks in plain language and shows no service, queue or function names. The technical names (46 events, 30 queues, and who consumes what) are in [events.md](events.md), and the control room shows them when **Show technical names** is on.
+
+## The narration
+
+The words are one list, [demo/render/narration.js](../demo/render/narration.js), and `demo/voiceover/script.txt` is the same text as one script, a paragraph per screen. The film's pictures land on the spoken words; the timing is measured from the recording ([demo/README.md](../demo/README.md#the-words)).
 
 ## If you would rather record it live
 
@@ -30,7 +34,7 @@ The card worker is killed three times while the cards for the whole exam are iss
 
 ## Numbers to quote
 
-Only numbers that are in [operations.md](operations.md), with how they were measured: card rendering takes about 4 to 5 ms of CPU a card, a full allocation of nine lakh applications takes 83 to 125 s with a 2 GB heap, storing a nine-lakh-row merit list takes about 14 s on a quiet machine. The demo exam has 1,514 applicants; do not present it as the nine-lakh run, and do not claim the two-million-lookup hour was achieved.
+Only numbers that are in [operations.md](operations.md), with how they were measured. The demo exam has 1,514 applicants and 30 centres; it is a demonstration, not a full-scale run, and no claim about capacity is made in the film. Do not claim a result-day lookup load that was not measured.
 
 ## After recording
 

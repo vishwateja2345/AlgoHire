@@ -1,6 +1,6 @@
 
 > parikshahub@1.0.0 scenario
-> tsx scenarios/cli.ts run 4 6 11 12 14 17 --seed 7 --scale tiny --json local/.copilot/session-state/e7bf9682-e33f-4c99-bc2e-0ca834efc758/files/runs/scenarios-batch2.json
+> tsx scenarios/cli.ts run 4 6 11 12 14 17 --seed 7 --scale tiny --json scenarios-batch2.json
 
 
 #04 Admit cards for the whole exam while a worker is SIGKILLed halfway: no gaps, no duplicates

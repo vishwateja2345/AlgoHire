@@ -91,6 +91,6 @@ limiting component: a dependency not measured here (Redis or Postgres: compare `
 cost of a lookup at 4800/s: 0.17 ms of lookup CPU per request (net of idle) -> one core of the lookup service = about 5882/s; 20 lakh in the first hour = 555.6/s on average = 0.1 cores, a 6x peak (3333.3/s) = 0.6 cores
 
 no early answer, no late "not yet", no wrong or leaking document in the whole run
-report: local/.copilot/session-state/e7bf9682-e33f-4c99-bc2e-0ca834efc758/files/runs/quiet-20k-1replica.json
+report: loadtest/results/quiet-20k-1replica.json
 exit: 0
 Sat Dec  5 14:21:21 IST 2026

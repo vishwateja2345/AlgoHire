@@ -1,6 +1,6 @@
 
 > parikshahub@1.0.0 scenario
-> tsx scenarios/cli.ts run 20 21 --seed 7 --scale tiny --json local/.copilot/session-state/e7bf9682-e33f-4c99-bc2e-0ca834efc758/files/runs/scenarios-batch3.json
+> tsx scenarios/cli.ts run 20 21 --seed 7 --scale tiny --json scenarios-batch3.json
 
 
 #20 Rolling outages and back-pressure: every component away in turn, the rest cope; slow or stopped consumers make work wait safely; lookups survive with every upstream service stopped
