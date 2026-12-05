@@ -5,7 +5,8 @@
 import { useCallback, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { api, serverNow } from '../../../lib/api';
+import { examNowMs, examSkew, noteExamNow } from '../../../lib/api';
+import { useExamClockSync } from '../../../lib/examclock';
 import { useNow } from '../../../lib/hooks';
 import { Icon } from '../../../ui/Icon';
 import type { IconName } from '../../../ui/Icon';
@@ -17,43 +18,12 @@ export { PanelBoundary };
 
 /* ------------------------------------------------------------------ the exam clock
    Every timestamp the services send is on the exam clock (which the control room can move). Ages and countdowns have to be
-   measured against that clock, not the browser's, so pages feed in whatever authoritative "now" they receive. */
-let skewMs = 0;
-
-/** The exam clock as of this instant (ms). */
-export const examNowMs = (): number => serverNow() + skewMs;
-
-/** Remember an authoritative exam-clock instant (an `asOf`/`now` field, an ops-clock answer). */
-export function noteExamNow(at: string | number | null | undefined): void {
-  const t = typeof at === 'number' ? at : at ? Date.parse(at) : NaN;
-  if (Number.isFinite(t)) skewMs = t - serverNow();
-}
+   measured against that clock, not the browser's: the state lives in lib/api (shared with the candidate pages), re-exported here. */
+export { examNowMs, noteExamNow, useExamClockSync };
 
 /** Exam-clock "now" that re-renders every `ms`. */
 export function useExamNow(ms = 1000): number {
-  return useNow(ms) + skewMs;
-}
-
-/** Ask the ops API for the exam clock once and then every 30 s. Roles without access (reviewer) and mock mode without it just stay on the browser clock. */
-export function useExamClockSync(examId: string | null): void {
-  useEffect(() => {
-    if (!examId) return;
-    let dead = false;
-    const read = () =>
-      api<{ now?: string }>(`/api/v1/ops/clock?examId=${encodeURIComponent(examId)}`)
-        .then((r) => {
-          if (!dead) noteExamNow(r?.now);
-        })
-        .catch(() => undefined);
-    void read();
-    const id = window.setInterval(() => {
-      if (!document.hidden) void read();
-    }, 30_000);
-    return () => {
-      dead = true;
-      window.clearInterval(id);
-    };
-  }, [examId]);
+  return useNow(ms) + examSkew();
 }
 
 /** "4 min ago" over "4 Dec 2026, 21:20 IST", both measured on the exam clock (the shared `When`, told which clock to use). */

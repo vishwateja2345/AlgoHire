@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { saveBlob } from '../../lib/download';
 import { fmtCount, fmtDelta, fmtDur, fmtMarks2, plural } from '../../lib/format';
-import { useNow } from '../../lib/hooks';
+import { useExamClock } from '../../lib/examclock';
 import type { Query } from '../../lib/hooks';
 import { useTechnicalNames } from '../../lib/labels';
 import { Alert, Badge, Btn, CopyButton, Empty, ErrorNote, Skeleton, Tabs } from '../../ui/comp';
@@ -480,7 +480,7 @@ function PrintList({ doc, diff, deptName, showCategory, hasEarlier }: { doc: Sel
 }
 
 function NotPublished({ announcedAt, serverAddress }: { announcedAt: string | null; serverAddress: { url: string | null; onAdd: () => void } | null }) {
-  const now = useNow(30_000);
+  const now = useExamClock(30_000);
   const left = announcedAt ? (Date.parse(announcedAt) - now) / 1000 : null;
   return (
     <div className="dept-wait">

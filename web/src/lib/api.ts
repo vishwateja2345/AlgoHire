@@ -1,3 +1,4 @@
+import { noteServerDate } from './clock';
 import { MOCK } from './mockflag';
 import { ApiError } from './errors';
 
@@ -55,23 +56,8 @@ export interface ApiResult<T> {
   headers: Headers;
 }
 
-/* ------------------------------------------------------------------ server time
-   Countdowns must agree with the server, not with a phone that is two minutes slow. Every response
-   carries a `Date` header; we keep the offset (and ignore sub-1.5 s jitter, the header has 1 s resolution). */
-let serverOffsetMs = 0;
-let offsetKnown = false;
-export const serverNow = (): number => Date.now() + serverOffsetMs;
-export const setServerOffset = (ms: number): void => {
-  serverOffsetMs = ms;
-  offsetKnown = true;
-};
-function noteServerDate(h: string | null): void {
-  if (!h) return;
-  const t = Date.parse(h);
-  if (Number.isNaN(t)) return;
-  const next = t + 500 - Date.now();
-  if (!offsetKnown || Math.abs(next - serverOffsetMs) > 1500) setServerOffset(next);
-}
+/* server time and the examination's own clock live in ./clock (no browser dependencies); re-exported here so callers keep one import */
+export { examNowMs, examSkew, noteExamNow, serverNow, setServerOffset } from './clock';
 
 /** Fires when the server says our token is no good, so the session provider can sign out. */
 export const UNAUTHORISED_EVENT = 'ph:unauthorised';

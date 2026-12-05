@@ -4,6 +4,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { groupExams, useExam, useExamPath } from '../lib/exam';
 import type { Exam } from '../lib/exam';
 import { fmtDay, fmtDayShort, fmtHm } from '../lib/format';
+import { useExamClockSync } from '../lib/examclock';
 import { useResultsGate } from '../lib/gate';
 import { useApi } from '../lib/hooks';
 import { useMyApplication } from '../lib/portal';
@@ -519,6 +520,7 @@ export function ConsoleShell() {
   const nav = useNavigate();
   const [desksOpen, setDesksOpen] = useState(false);
   const desks = desksFor(session?.role);
+  useExamClockSync(exam?.id ?? null);
   useEffect(() => setDesksOpen(false), [loc.pathname]);
   const signOut = useCallback(() => {
     logout();

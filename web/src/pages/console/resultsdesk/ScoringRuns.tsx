@@ -78,12 +78,18 @@ export function ScoringRunsPanel({ path, runs, summary }: { path: (s: string) =>
     {
       key: 'scored',
       header: 'Sheets scored',
-      cell: (r) => (
-        <span className="num">
-          {fmtCount(r.scoredByChunks ?? Math.round((r.total * r.chunksDone) / Math.max(1, r.chunksTotal)))} <span className="muted">of {fmtCount(r.total)}</span>
-        </span>
-      ),
-      sort: (r) => r.scoredByChunks ?? 0,
+      title: 'Sheets that have a score at this key version, of all eligible sheets. Sheets that arrive after the key is published are scored as they are read.',
+      cell: (r) => {
+        const k = keyOf(r.keyVersion);
+        const scored = k ? k.scored : (r.scoredByChunks ?? Math.round((r.total * r.chunksDone) / Math.max(1, r.chunksTotal)));
+        const of = k ? k.scored + k.pending : r.total;
+        return (
+          <span className="num">
+            {fmtCount(scored)} <span className="muted">of {fmtCount(of)}</span>
+          </span>
+        );
+      },
+      sort: (r) => keyOf(r.keyVersion)?.scored ?? r.scoredByChunks ?? 0,
       align: 'right',
       hide: 'md',
     },

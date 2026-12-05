@@ -7,27 +7,14 @@ import { describeError } from '../../lib/errors';
 import { useExam, useExamPath } from '../../lib/exam';
 import type { Exam, ShiftInfo } from '../../lib/exam';
 import { fmtDay, fmtHm, splitMs } from '../../lib/format';
-import { useApi, useBlobUrl, useNow } from '../../lib/hooks';
+import { useApi, useBlobUrl } from '../../lib/hooks';
 import type { CardStatus } from '../../lib/portal';
 import { Alert, Btn, CopyButton } from '../../ui/comp';
 import { Icon } from '../../ui/Icon';
 import './portal.css';
 
 /* ------------------------------------------------------------------ the examination's clock */
-
-/**
- * "Now" on the examination's own clock. Deadlines (application window, objection window, shift start) are judged by the
- * servers against that clock, which an operator can move in a rehearsal, so a countdown that used this device's clock
- * (or even the web server's wall clock) could disagree with what the servers will do. The exam answers with `now`;
- * we keep the difference to this device and tick locally. Falls back to the server-adjusted wall clock when an answer carries no `now`.
- */
-export function useExamClock(tickMs = 1000): number {
-  const ex = useExamPath();
-  const q = useApi<{ now?: string }>(ex(''), { anonymous: true, pollMs: 60_000 });
-  const wall = useNow(tickMs);
-  const offset = q.data?.now && q.updatedAt ? Date.parse(q.data.now) - q.updatedAt : Number.NaN;
-  return Number.isFinite(offset) ? Date.now() + offset : wall;
-}
+export { useExamClock } from '../../lib/examclock';
 
 /** An IST wall-clock time on a date as an instant. */
 export const istMs = (date: string, hm: string): number => Date.parse(`${date}T${hm || '00:00'}:00+05:30`);

@@ -14,7 +14,7 @@
    Helpers:     useCan, toCsv, downloadCsv, copyText */
 import { Component, useCallback, useDeferredValue, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
-import { ApiError, fmtInr, serverNow } from '../../lib/api';
+import { ApiError, examNowMs, fmtInr } from '../../lib/api';
 import { describeError } from '../../lib/errors';
 import { saveBlob } from '../../lib/download';
 import { useExam } from '../../lib/exam';
@@ -74,8 +74,8 @@ export function Money({ paise, signed }: { paise: number | null | undefined; sig
   return <span className="num">{rupees(paise, { signed })}</span>;
 }
 
-/** "4 min ago" / "in 2 h" against the server clock. */
-export function relTime(t: string | number | Date | null | undefined, now: number = serverNow()): string {
+/** "4 min ago" / "in 2 h" against the exam clock. */
+export function relTime(t: string | number | Date | null | undefined, now: number = examNowMs()): string {
   if (t === null || t === undefined || t === '') return '—';
   const ms = new Date(t).getTime();
   if (Number.isNaN(ms)) return '—';
@@ -138,7 +138,7 @@ export function Age({ since, prefix = 'open for' }: { since: string | number | D
   if (Number.isNaN(ms)) return <span className="muted">—</span>;
   return (
     <span className="num nowrap" title={`since ${fmtLong(ms)}`}>
-      {prefix} {fmtDur(Math.max(0, (serverNow() - ms) / 1000))}
+      {prefix} {fmtDur(Math.max(0, (examNowMs() - ms) / 1000))}
     </span>
   );
 }
