@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useExam, useExamPath } from '../../lib/exam';
 import { fmtCount, fmtDur, fmtHms, plural } from '../../lib/format';
@@ -6,14 +6,14 @@ import { useResultsGate } from '../../lib/gate';
 import { useApi, useDocTitle, useNow } from '../../lib/hooks';
 import { deptName as referenceName, ROLE_LABEL } from '../../lib/reference';
 import { useSession } from '../../lib/session';
-import { Alert, Async, Badge, Tabs } from '../../ui/comp';
+import { Alert, Async, Tabs } from '../../ui/comp';
 import { PageHead } from '../../ui/shell';
 import { DeliveriesPanel } from './DeliveriesPanel';
 import { FeedPanel } from './FeedPanel';
 import { SelectionPanel } from './SelectionPanel';
 import { VerifierPanel } from './VerifierPanel';
 import { TechSwitch } from './kit';
-import { catchUp, entryAsDelivery, explainDeliveryError, fmtWhen, isNotPublished, kindLabel, selectedTotal, useDeliveries, useDeptFeed, useSelection, vacancyTotal } from './types';
+import { catchUp, entryAsDelivery, explainDeliveryError, fmtWhen, hostOf, isNotPublished, kindLabel, selectedTotal, useDeliveries, useDeptFeed, useSelection, useServerAddress, vacancyTotal } from './types';
 import type { FeedEntry } from './types';
 import './dept.css';
 
@@ -87,11 +87,18 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
   const sel = useSelection(deptId);
   const feed = useDeptFeed(deptId);
   const deliveries = useDeliveries(deptId);
+  const address = useServerAddress(deptId);
 
   const setTab = (t: Tab) => {
     setTabState(t);
     window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}#${t}`);
   };
+  // a link such as /dept#deliveries opens that tab even when the page is already showing
+  useEffect(() => {
+    const follow = () => setTabState(tabFromHash());
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, []);
 
   const doc = sel.data;
   const notPublished = !doc && isNotPublished(sel.error);
@@ -107,6 +114,9 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
   const name = doc?.department?.name ?? feed.data?.entries.at(-1)?.body.department.name ?? (known !== deptId ? known : undefined) ?? session?.name ?? 'Your department';
   const behind = !!catchup && (catchup.waiting.length > 0 || catchup.dead.length > 0);
   const firstOpen = catchup?.waiting[0] ?? catchup?.dead[0];
+  // no address registered: what is on file when we can read it, else what the failed attempts say
+  const noAddress = address.data ? address.data.webhookUrl === null : !!catchup?.waiting.some((w) => w.lastError === 'NO_WEBHOOK_URL');
+  const host = hostOf(address.data?.webhookUrl);
   const retryIn = catchup?.nextRetryAt ? (Date.parse(catchup.nextRetryAt) - now) / 1000 : null;
   const reconnecting = [sel, feed, deliveries].some((q) => q.data !== undefined && q.error !== undefined);
 
@@ -117,8 +127,7 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
         title={name}
         lede={
           <>
-            {doc ? <Badge tone={doc.valid ? 'ok' : 'warn'}>{doc.valid ? `Revision ${doc.revision} (current)` : `Revision ${doc.revision} (replaced)`}</Badge> : notPublished ? <Badge>Not published yet</Badge> : null}{' '}
-            Recruiting department. Selection lists and signed notifications for your posts{examName ? ` in ${examName}` : ''}. A correction reaches your server by itself; you never have to ask for one.
+            Recruiting department{examName ? ` for ${examName}` : ''}. Selection lists and signed notifications for your posts appear here as the Board publishes them; a correction reaches your server by itself.
             {onClear ? (
               <>
                 {' '}
@@ -158,12 +167,33 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
             <dt>Acknowledged by your server</dt>
             <dd>
               <b>{catchup && catchup.headSeq > 0 ? (behind ? `${catchup.ackSeq} of ${catchup.headSeq}` : `All ${catchup.headSeq}`) : '—'}</b>
-              <span>{!catchup ? ' ' : catchup.headSeq === 0 ? 'No notification yet' : behind ? `${plural(catchup.headSeq - catchup.ackSeq, 'notification')} still to deliver` : 'You are caught up'}</span>
+              <span>
+                {!catchup ? (
+                  ' '
+                ) : noAddress ? (
+                  <button type="button" className="linkbtn" onClick={() => setTab('deliveries')}>
+                    No server address yet: add it
+                  </button>
+                ) : catchup.headSeq === 0 ? (
+                  host ? `Notifications will go to ${host}` : 'No notification yet'
+                ) : behind ? (
+                  `${plural(catchup.headSeq - catchup.ackSeq, 'notification')} still to deliver`
+                ) : (
+                  'You are caught up'
+                )}
+              </span>
             </dd>
           </div>
         </dl>
 
-        {behind && catchup && firstOpen ? (
+        {behind && catchup && noAddress && !catchup.dead.length ? (
+          <Alert tone="warn" title="Notifications cannot be sent yet" className="dept-banner no-print">
+            The Board has no address for your server, so {catchup.waiting.length === 1 ? 'one signed notification is' : `${catchup.waiting.length} signed notifications are`} waiting. Add the address and they are sent at once. Meanwhile the same notifications are under Notifications.{' '}
+            <button type="button" className="linkbtn" onClick={() => setTab('deliveries')}>
+              Add your server’s address
+            </button>
+          </Alert>
+        ) : behind && catchup && firstOpen ? (
           <Alert tone={catchup.dead.length ? 'bad' : 'warn'} title={catchup.dead.length ? 'Some notifications stopped retrying' : 'Your server is behind'} className="dept-banner no-print">
             Your server has acknowledged notification {catchup.ackSeq} of {catchup.headSeq}.{' '}
             {catchup.waiting.length ? (
@@ -187,7 +217,14 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
         </div>
 
         <div className="dept-panel" role="tabpanel" aria-label={TAB_LABEL.list} hidden={tab !== 'list'}>
-          <SelectionPanel deptId={deptId} deptName={name} sel={sel} feed={feed} announcedAt={gate?.state === 'ANNOUNCED' ? (gate.publishAt ?? null) : null} />
+          <SelectionPanel
+            deptId={deptId}
+            deptName={name}
+            sel={sel}
+            feed={feed}
+            announcedAt={gate?.state === 'ANNOUNCED' ? (gate.publishAt ?? null) : null}
+            serverAddress={address.data ? { url: address.data.webhookUrl, onAdd: () => setTab('deliveries') } : null}
+          />
         </div>
         <div className="dept-panel no-print" role="tabpanel" aria-label={TAB_LABEL.feed} hidden={tab !== 'feed'}>
           <FeedPanel
@@ -201,6 +238,7 @@ function Portal({ deptId, onClear, examName }: { deptId: string | null; onClear?
         <div className="dept-panel no-print" role="tabpanel" aria-label={TAB_LABEL.deliveries} hidden={tab !== 'deliveries'}>
           <DeliveriesPanel
             rows={deliveries}
+            address={address}
             catchup={catchup}
             entries={feed.data?.entries ?? []}
             deptId={deptId}

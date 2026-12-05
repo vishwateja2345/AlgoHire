@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { saveBlob } from '../../lib/download';
-import { fmtCount, fmtDelta, fmtMarks2, plural } from '../../lib/format';
+import { fmtCount, fmtDelta, fmtDur, fmtMarks2, plural } from '../../lib/format';
+import { useNow } from '../../lib/hooks';
 import type { Query } from '../../lib/hooks';
 import { useTechnicalNames } from '../../lib/labels';
 import { Alert, Badge, Btn, CopyButton, Empty, ErrorNote, Skeleton, Tabs } from '../../ui/comp';
 import { Drawer } from '../../ui/dialog';
-import { candidateHistory, compareRevisions, csvOf, fmtWhen, isNotPublished, kindLabel, plainError, previousBody, selectedTotal, useSelection, vacancyTotal } from './types';
+import { candidateHistory, compareRevisions, csvOf, fmtWhen, hostOf, isNotPublished, kindLabel, plainError, previousBody, selectedTotal, useSelection, vacancyTotal } from './types';
 import type { FeedDoc, PostList, RevisionDiff, RowChange, SelectedRow, SelectionDoc, Was } from './types';
 
 type Show = 'all' | 'changed';
@@ -49,7 +50,7 @@ function ChangeCell({ c, row, w }: { c: RowChange; row: SelectedRow; w: Was | un
 }
 
 /** The department's list for one revision: who is selected for each post, what changed since the revision before, an audit trail per candidate, and a CSV or print of it. */
-export function SelectionPanel({ deptId, deptName, sel, feed, announcedAt }: { deptId: string; deptName: string; sel: Query<SelectionDoc>; feed: Query<FeedDoc>; announcedAt: string | null }) {
+export function SelectionPanel({ deptId, deptName, sel, feed, announcedAt, serverAddress }: { deptId: string; deptName: string; sel: Query<SelectionDoc>; feed: Query<FeedDoc>; announcedAt: string | null; serverAddress: { url: string | null; onAdd: () => void } | null }) {
   const [asked, setAsked] = useState<number | null>(null);
   const [postId, setPostId] = useState('');
   const [find, setFind] = useState('');
@@ -86,7 +87,7 @@ export function SelectionPanel({ deptId, deptName, sel, feed, announcedAt }: { d
   }, [printing]);
 
   if (!doc || !diff) {
-    if (isNotPublished(q.error)) return <NotPublished announcedAt={announcedAt} />;
+    if (isNotPublished(q.error)) return <NotPublished announcedAt={announcedAt} serverAddress={serverAddress} />;
     if (q.error) return <ErrorNote error={plainError(q.error)} onRetry={() => void q.reload()} title="We could not load your selection list" />;
     return <Skeleton lines={8} h={20} />;
   }
@@ -478,21 +479,48 @@ function PrintList({ doc, diff, deptName, showCategory, hasEarlier }: { doc: Sel
   );
 }
 
-function NotPublished({ announcedAt }: { announcedAt: string | null }) {
+function NotPublished({ announcedAt, serverAddress }: { announcedAt: string | null; serverAddress: { url: string | null; onAdd: () => void } | null }) {
+  const now = useNow(30_000);
+  const left = announcedAt ? (Date.parse(announcedAt) - now) / 1000 : null;
   return (
-    <Empty title="Your selection list has not been published yet" icon="lock">
-      <p style={{ marginBottom: 6 }}>
+    <div className="dept-wait">
+      <h3>Your selection list has not been published yet</h3>
+      <p>
         {announcedAt ? (
           <>
-            Results are announced for <b>{fmtWhen(announcedAt)}</b>. Until that minute nobody, the Board included, can see a list.
+            Results are announced for <b>{fmtWhen(announcedAt)}</b>
+            {left !== null && left > 60 ? ` (in ${fmtDur(left)})` : ''}. Until that minute nobody, the Board included, can see a list.
           </>
         ) : (
           <>The Board has not announced the minute yet. Until results are published nobody can see a list.</>
         )}
       </p>
-      <p className="small" style={{ margin: 0 }}>
-        This page looks again by itself. At that minute the list appears here, and a signed notification is sent to your server and added to your notifications.
-      </p>
-    </Empty>
+      <h4>At that minute</h4>
+      <ol>
+        <li>The list for each of your posts appears on this page, by itself.</li>
+        <li>
+          A signed notification is sent to your server
+          {serverAddress ? (
+            serverAddress.url ? (
+              <>
+                {' '}
+                at <span className="mono">{hostOf(serverAddress.url)}</span>.
+              </>
+            ) : (
+              <>
+                , but no address is registered yet.{' '}
+                <button type="button" className="linkbtn" onClick={serverAddress.onAdd}>
+                  Add your server’s address
+                </button>
+              </>
+            )
+          ) : (
+            '.'
+          )}{' '}
+          It is also added to your notifications.
+        </li>
+        <li>A later correction arrives as a numbered revision with its reason; earlier lists stay readable and show as replaced.</li>
+      </ol>
+    </div>
   );
 }

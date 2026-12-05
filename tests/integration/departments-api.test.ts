@@ -286,6 +286,25 @@ describe('what a department reads', () => {
     });
   });
 
+  it('GET /departments/:deptId/webhook shows a department the address on file, never another department\'s, never the secret', async () => {
+    await withHarness(async (h) => {
+      await h.http('PUT', DEPT(h, 'dept-01'), { role: 'admin', body: { name: 'Revenue', posts: [] } });
+      await h.http('PUT', DEPT(h, 'dept-02'), { role: 'admin', body: { name: 'Agriculture', posts: [] } });
+      const path = `${DEPT(h, 'dept-01')}/webhook`;
+      expect((await h.http('GET', path)).status).toBe(401);
+      expect((await h.http('GET', path, { role: 'candidate' })).status).toBe(403);
+      const empty = await h.http('GET', path, dept('dept-01'));
+      expect(empty.status).toBe(200);
+      expect(empty.body).toMatchObject({ deptId: 'dept-01', examId: h.examId, webhookUrl: null });
+      await h.http('PUT', '/api/v1/departments/me/webhook', { ...dept('dept-01'), body: { examId: h.examId, url: 'https://dept.example.gov/hook' } });
+      const set = await h.http('GET', path, dept('dept-01'));
+      expect(set.body.webhookUrl).toBe('https://dept.example.gov/hook');
+      expect(JSON.stringify(set.body)).not.toMatch(/secret/i);
+      expect((await h.http('GET', path, dept('dept-02'))).status).toBe(404); // another department's page does not exist for it
+      expect((await h.http('GET', path, { role: 'admin' })).body.webhookUrl).toBe('https://dept.example.gov/hook');
+    });
+  });
+
   it('the invariants endpoint needs the service token and reports DEPT-1..DEPT-4', async () => {
     await withHarness(async (h) => {
       await published(h);

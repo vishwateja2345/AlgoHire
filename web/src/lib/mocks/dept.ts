@@ -281,6 +281,14 @@ reg('GET', `${BASE}/:deptId/deliveries`, ['department'], (c) => {
   return { examId: examId(), deptId: id, deliveries: publishedRevs().filter((r) => r > after).map((r) => deliveryOf(n, r)).filter((d) => !state || d.state === state) };
 });
 
+reg('GET', `${BASE}/:deptId/webhook`, ['department', 'results_officer'], (c) => {
+  const id = c.params.deptId!;
+  ownDepartment(c, id);
+  knownDept(id);
+  const on = endpoints.get(id);
+  return { examId: examId(), deptId: id, webhookUrl: on?.url ?? `https://hooks.${id}.example.gov/notifications`, updatedAt: iso(on?.at ?? mockNow()) };
+});
+
 reg('PUT', '/api/v1/departments/me/webhook', ['department'], (c) => {
   const b = c.body as { examId?: string; url?: string };
   const id = c.session?.deptId;

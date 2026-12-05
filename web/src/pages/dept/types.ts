@@ -226,6 +226,33 @@ export function useDeliveries(deptId: string | null): Query<DeliveryRow[]> {
   return useQuery<DeliveryRow[]>(async (signal) => normaliseDeliveries(await api(path!, { signal })), [path], { enabled: !!path, pollMs: 8000 });
 }
 
+/** Where the Board sends this department's signed notifications (null until the department has registered an address). */
+export interface ServerAddress {
+  webhookUrl: string | null;
+  updatedAt: string | null;
+}
+export function useServerAddress(deptId: string | null): Query<ServerAddress> {
+  const ex = useExamPath();
+  const path = deptId ? ex(`/departments/${encodeURIComponent(deptId)}/webhook`) : null;
+  return useQuery<ServerAddress>(
+    async (signal) => {
+      const r = await api<{ webhookUrl?: unknown; updatedAt?: unknown }>(path!, { signal });
+      return { webhookUrl: typeof r?.webhookUrl === 'string' && r.webhookUrl ? r.webhookUrl : null, updatedAt: typeof r?.updatedAt === 'string' ? r.updatedAt : null };
+    },
+    [path],
+    { enabled: !!path, pollMs: 30_000 },
+  );
+}
+
+/** "hooks.revenue.example" from a full address; the whole address stays on the Deliveries tab. */
+export const hostOf = (url: string | null | undefined): string => {
+  try {
+    return url ? new URL(url).host : '';
+  } catch {
+    return url ?? '';
+  }
+};
+
 /* ------------------------------------------------------------------ what a notification says */
 export const kindLabel = (kind: string): string => (kind === 'SELECTION_LIST' ? 'First list' : kind === 'SELECTION_REVISION' ? 'Correction' : kind || 'Notification');
 

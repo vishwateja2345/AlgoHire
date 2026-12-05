@@ -202,6 +202,23 @@ export function routes(env: DepartmentsEnv): RouteDef[] {
     }),
 
     route({
+      method: 'get',
+      path: `${BASE}/:deptId/webhook`,
+      summary: "The address on file for the department's server (never the secret)",
+      description: 'Lets a department see where its notifications go before and after a result is published. `webhookUrl` is null until an address has been registered.',
+      tags: [TAG],
+      auth: ['department', 'admin', 'results_officer'],
+      params: deptParam,
+      handler: async (c) => {
+        const { examId, deptId } = c.params as { examId: string; deptId: string };
+        ownDepartment(c, deptId);
+        const row = (await pool.query(`select webhook_url, updated_at from departments where exam_id = $1 and dept_id = $2`, [examId, deptId])).rows[0] as { webhook_url: string | null; updated_at: Date } | undefined;
+        if (!row) throw notFound('no such department');
+        return { examId, deptId, webhookUrl: row.webhook_url, updatedAt: row.updated_at.toISOString() };
+      },
+    }),
+
+    route({
       method: 'put',
       path: '/api/v1/departments/me/webhook',
       summary: "Set my department's webhook endpoint for an exam",

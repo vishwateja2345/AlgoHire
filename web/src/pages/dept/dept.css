@@ -81,6 +81,32 @@
   }
 }
 
+/* before the first list: what happens at the announced minute */
+.dept-wait {
+  max-width: 62ch;
+  padding: 8px 0 24px;
+  color: var(--ink-2);
+}
+.dept-wait h3 {
+  margin: 0 0 8px;
+  font-size: 1.15rem;
+  color: var(--navy-900);
+}
+.dept-wait h4 {
+  margin: 20px 0 6px;
+  font-size: 0.95rem;
+  color: var(--navy-900);
+}
+.dept-wait p {
+  margin: 0;
+}
+.dept-wait ol {
+  margin: 0;
+  padding-left: 1.3em;
+  display: grid;
+  gap: 6px;
+}
+
 /* tab bar and the switch for technical details */
 .dept-tabs {
   display: flex;

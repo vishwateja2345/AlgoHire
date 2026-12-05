@@ -1,7 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { useExam, useExamPath } from '../lib/exam';
+import { groupExams, useExam, useExamPath } from '../lib/exam';
+import type { Exam } from '../lib/exam';
 import { fmtDay, fmtDayShort, fmtHm } from '../lib/format';
 import { useResultsGate } from '../lib/gate';
 import { useApi } from '../lib/hooks';
@@ -110,6 +111,23 @@ function UtilityBar() {
   );
 }
 
+/** The options of an examination picker: real examinations, then (for officials only, they are never offered to others) the test runs in a group of their own. */
+function ExamOptions({ exams }: { exams: Exam[] }) {
+  const { real, testRuns } = groupExams(exams);
+  const option = (e: Exam) => (
+    <option key={e.id} value={e.id}>
+      {e.shortName || e.name}
+    </option>
+  );
+  if (!testRuns.length) return <>{real.map(option)}</>;
+  return (
+    <>
+      {real.map(option)}
+      <optgroup label="Test runs">{testRuns.map(option)}</optgroup>
+    </>
+  );
+}
+
 /* ------------------------------------------------------------------ masthead */
 function Masthead() {
   const { exams, exam, setExamId } = useExam();
@@ -129,11 +147,7 @@ function Masthead() {
             {exams.length > 1 ? (
               <select value={exam?.id ?? ''} onChange={(e) => setExamId(e.target.value)} aria-label="Choose examination">
                 {!exam && <option value="" disabled>Select an examination</option>}
-                {exams.map((e) => (
-                  <option key={e.id} value={e.id}>
-                    {e.shortName || e.name}
-                  </option>
-                ))}
+                <ExamOptions exams={exams} />
               </select>
             ) : (
               <div className="v">{exam?.name ?? '—'}</div>
@@ -523,11 +537,7 @@ export function ConsoleShell() {
         {exams.length ? (
           <select value={exam?.id ?? ''} onChange={(e) => setExamId(e.target.value)} aria-label="Examination">
             {!exam && <option value="" disabled>Select an examination</option>}
-            {exams.map((e) => (
-              <option key={e.id} value={e.id}>
-                {e.shortName || e.name}
-              </option>
-            ))}
+            <ExamOptions exams={exams} />
           </select>
         ) : null}
         <div className="role">

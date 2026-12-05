@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { EXAM_KEY, api } from './api';
 import { asArray, isObj, num } from './extract';
 import { useQuery } from './hooks';
+import { useSession } from './session';
 
 export interface ShiftInfo {
   id: number;
@@ -57,6 +58,15 @@ export function normaliseExam(raw: unknown): Exam | null {
   };
 }
 
+/**
+ * Examinations created by the scenario runner and the hardening checks ("s18-1-…", "SCN-…"): engineering test runs, not
+ * examinations a candidate or a department takes part in. They stay reachable for officials, in their own group.
+ */
+export const isTestRun = (e: Pick<Exam, 'id' | 'name'>): boolean => /^s\d{2}-/i.test(e.id) || /^(ParikshaHub scenario exam|Hardening exam)\b/i.test(e.name);
+
+/** Real examinations first (the demonstration examination at the top), test runs after them. */
+export const groupExams = (exams: Exam[]): { real: Exam[]; testRuns: Exam[] } => ({ real: exams.filter((e) => !isTestRun(e)), testRuns: exams.filter(isTestRun) });
+
 interface ExamCtx {
   exams: Exam[];
   exam: Exam | null;
@@ -81,19 +91,59 @@ function remembered(): string | null {
   }
 }
 
+const STAFF = ['admin', 'controller', 'finance', 'scanning_ops', 'reviewer', 'key_expert', 'results_officer', 'helpdesk', 'centre'];
+
 export function ExamProvider({ children }: { children: ReactNode }) {
   const q = useQuery<Exam[]>(async (signal) => asArray<unknown>(await api('/api/v1/exams?limit=100', { signal }), 'exams').map(normaliseExam).filter((e): e is Exam => !!e), []);
   const [chosen, setChosen] = useState<string | null>(remembered);
+  const { session } = useSession();
   const location = useLocation();
   const navigate = useNavigate();
   const requested = new URLSearchParams(location.search).get('exam');
-  const exams = q.data ?? [];
+
+  // The list is the newest 100: after many test runs the demonstration examination (or a bookmarked one) can fall off it, so those are fetched by id.
+  const [extra, setExtra] = useState<Exam[]>([]);
+  const [unknown, setUnknown] = useState<string[]>([]);
+  const missing = useMemo(() => {
+    if (!q.data) return [];
+    const have = new Set([...q.data, ...extra].map((e) => e.id));
+    return [...new Set([DEMO_EXAM_ID, requested, chosen])].filter((id): id is string => !!id && !have.has(id) && !unknown.includes(id));
+  }, [q.data, extra, unknown, requested, chosen]);
+  useEffect(() => {
+    if (!missing.length) return;
+    const stop = new AbortController();
+    void Promise.all(
+      missing.map(async (id) => {
+        try {
+          return { id, exam: normaliseExam(await api(`/api/v1/exams/${encodeURIComponent(id)}`, { signal: stop.signal })) };
+        } catch {
+          return { id, exam: null };
+        }
+      }),
+    ).then((found) => {
+      if (stop.signal.aborted) return;
+      setExtra((prev) => [...prev, ...found.flatMap((f) => (f.exam ? [f.exam] : []))]);
+      setUnknown((prev) => [...prev, ...found.filter((f) => !f.exam).map((f) => f.id)]);
+    });
+    return () => stop.abort();
+  }, [missing]);
+  // no default is chosen while those lookups are in flight: choosing the first of the list now would stick to a leftover test run
+  const settled = !!q.data && missing.length === 0;
+
+  const all = useMemo(() => {
+    const byId = new Map<string, Exam>();
+    for (const e of [...(q.data ?? []), ...extra]) if (!byId.has(e.id)) byId.set(e.id, e);
+    return [...byId.values()].sort((a, b) => Number(b.id === DEMO_EXAM_ID) - Number(a.id === DEMO_EXAM_ID));
+  }, [q.data, extra]);
+  // candidates and departments are only offered real examinations; a test run they were sent a link to still opens
+  const official = !!session && STAFF.includes(session.role);
+  const exams = useMemo(() => all.filter((e) => official || !isTestRun(e) || e.id === requested), [all, official, requested]);
   // A bookmark names a specific examination. Never operate on another exam if that id is unavailable.
   const preferred = requested || chosen;
   const matches = preferred && exams.some((entry) => entry.id === preferred);
   // with nothing chosen yet the demonstration examination comes first, so a visitor lands on the data the demo accounts own
   const fallback = exams.find((entry) => entry.id === DEMO_EXAM_ID) ?? exams[0];
-  const examId = preferred && (matches || !q.data) ? preferred : requested ? null : fallback?.id ?? null;
+  const examId = preferred && (matches || !q.data) ? preferred : requested ? null : settled ? (fallback?.id ?? null) : null;
   const exam = exams.find((entry) => entry.id === examId) ?? null;
 
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { api } from '../../lib/api';
 import { useExam } from '../../lib/exam';
@@ -10,10 +10,10 @@ import { useTechnicalNames } from '../../lib/labels';
 import { useToast } from '../../lib/toast';
 import { Badge, Btn, CopyButton, Empty, ErrorNote, Field, Skeleton } from '../../ui/comp';
 import { deliveryTag, explainDeliveryError, fmtWhen, plainError } from './types';
-import type { Catchup, DeliveryRow, FeedEntry } from './types';
+import type { Catchup, DeliveryRow, FeedEntry, ServerAddress } from './types';
 
 /** How the Board delivers to the department's server, where it stands now, and how to catch up. */
-export function DeliveriesPanel({ rows, catchup, entries, deptId, onChanged }: { rows: Query<DeliveryRow[]>; catchup: Catchup | null; entries: readonly FeedEntry[]; deptId: string; onChanged: () => void }) {
+export function DeliveriesPanel({ rows, address, catchup, entries, deptId, onChanged }: { rows: Query<DeliveryRow[]>; address: Query<ServerAddress>; catchup: Catchup | null; entries: readonly FeedEntry[]; deptId: string; onChanged: () => void }) {
   const now = useNow(15_000);
   const [tech] = useTechnicalNames();
   const { examId } = useExam();
@@ -166,18 +166,24 @@ export function DeliveriesPanel({ rows, catchup, entries, deptId, onChanged }: {
           ) : null}
         </section>
 
-        <EndpointForm deptId={deptId} onSaved={onChanged} />
+        <EndpointForm deptId={deptId} address={address} onSaved={onChanged} />
       </div>
     </div>
   );
 }
 
-function EndpointForm({ deptId, onSaved }: { deptId: string; onSaved: () => void }) {
+function EndpointForm({ deptId, address, onSaved }: { deptId: string; address: Query<ServerAddress>; onSaved: () => void }) {
   const { examId } = useExam();
   const toast = useToast();
+  const onFile = address.data?.webhookUrl ?? null;
   const [url, setUrl] = useState('');
+  const [touched, setTouched] = useState(false);
   const [saved, setSaved] = useState(false);
   const [last, setLast] = useStored<{ url: string; at: number } | null>(`ph.dept.endpoint.${examId ?? ''}.${deptId}`, null);
+  // the box starts with the address on file so a change is an edit, not a retype
+  useEffect(() => {
+    if (!touched && onFile) setUrl(onFile);
+  }, [onFile, touched]);
   const save = useAction(async () => {
     const out = await api<{ webhookUrl?: string }>('/api/v1/departments/me/webhook', { method: 'PUT', body: { examId, url: url.trim() } });
     setLast({ url: out?.webhookUrl ?? url.trim(), at: Date.now() });
@@ -188,18 +194,35 @@ function EndpointForm({ deptId, onSaved }: { deptId: string; onSaved: () => void
     setSaved(false);
     if (await save.run()) {
       setSaved(true);
-      setUrl('');
+      setTouched(false);
       toast.ok('Address saved');
+      void address.reload();
       onSaved();
       // the platform tries waiting notifications at its next tick, a second or two later
       window.setTimeout(onSaved, 2500);
     }
   };
+  const unchanged = !url.trim() || url.trim() === onFile;
   return (
     <section className="stack-sm">
       <h3 className="sec">Where we send notifications</h3>
+      <p style={{ margin: 0 }} role="status">
+        {address.data ? (
+          onFile ? (
+            <>
+              Address on file: <span className="mono">{onFile}</span>
+            </>
+          ) : (
+            'No address is on file yet. Notifications wait until you add one.'
+          )
+        ) : address.error ? (
+          'We cannot read the address on file just now.'
+        ) : (
+          'Reading the address on file…'
+        )}
+      </p>
       <form className="stack-sm" onSubmit={(e) => void submit(e)}>
-        <Field label="Address of your server" hint="An https address that the Board can reach. Saving replaces the address on file; notifications waiting out a retry delay are tried again at once." required>
+        <Field label={onFile ? 'Change the address of your server' : 'Address of your server'} hint="An https address that the Board can reach. Saving replaces the address on file; notifications waiting out a retry delay are tried again at once." required>
           <input
             type="url"
             inputMode="url"
@@ -207,6 +230,7 @@ function EndpointForm({ deptId, onSaved }: { deptId: string; onSaved: () => void
             value={url}
             onChange={(e) => {
               setUrl(e.target.value);
+              setTouched(true);
               setSaved(false);
               save.clear();
             }}
@@ -215,7 +239,7 @@ function EndpointForm({ deptId, onSaved }: { deptId: string; onSaved: () => void
         </Field>
         {save.error ? <ErrorNote error={plainError(save.error)} title="The address was not saved" /> : null}
         <div className="row">
-          <Btn type="submit" busy={save.busy} disabled={!url.trim()}>
+          <Btn type="submit" busy={save.busy} disabled={unchanged}>
             Save address
           </Btn>
           {saved ? (
@@ -224,15 +248,11 @@ function EndpointForm({ deptId, onSaved }: { deptId: string; onSaved: () => void
             </span>
           ) : null}
         </div>
-        <p className="muted small" style={{ margin: 0 }}>
-          {last ? (
-            <>
-              Last address saved from this browser: <span className="mono">{last.url}</span> ({fmtWhen(last.at)}). The portal cannot read back the address on file.
-            </>
-          ) : (
-            'The portal cannot read back the address on file, so this box starts empty.'
-          )}
-        </p>
+        {last && !onFile && !address.data ? (
+          <p className="muted small" style={{ margin: 0 }}>
+            Last address saved from this browser: <span className="mono">{last.url}</span> ({fmtWhen(last.at)}).
+          </p>
+        ) : null}
       </form>
     </section>
   );
