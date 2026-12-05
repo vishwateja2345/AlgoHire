@@ -46,7 +46,22 @@ export const EASE = {
   inOut: bezier(0.65, 0, 0.35, 1),
   soft: bezier(0.4, 0, 0.2, 1),
   step: (p) => (p >= 1 ? 1 : 0),
+  /** a short overshoot, for a stamp landing: the only easing in the film that goes past its target */
+  pop: bezier(0.2, 1.45, 0.4, 1),
+  /** accelerates, then stops hard (a wipe, a slam) */
+  snap: bezier(0.7, 0, 0.2, 1),
 };
+
+/* ------------------------------------------------------------------ seeded random: a scene may scatter things, but the same way on every frame and every worker */
+export function rand(seed = 1) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
 
 /* ------------------------------------------------------------------ DOM helpers */
 export function h(tag, props = {}, ...kids) {
@@ -187,7 +202,7 @@ export async function loadShot(name) {
 
 /** A window onto footage with an animated camera. Source pixels are the recorded frame's own pixels (2560x1440 for a 1280x720 page). */
 export class Pane {
-  constructor(parent, { w, h: height, radius = 0, bg = '#0b1220', x = 0, y = 0 }) {
+  constructor(parent, { w, h: height, radius = 0, bg = '#eef2f8', x = 0, y = 0 }) {
     this.w = w;
     this.h = height;
     this.img = makeImg();
@@ -218,6 +233,14 @@ export class Pane {
     const fit = Math.min(this.w / sw, this.h / sh);
     const need = Math.min(this.w / (rect.w * air), this.h / (rect.h * air));
     return { cx: rect.x + rect.w / 2, cy: rect.y + rect.h / 2, z: need / fit };
+  }
+  /** a view that fills the pane with the frame (no bars), centred on a point of the source (default: the middle); the camera never shows beyond the recorded frame */
+  cover(fx = null, fy = null) {
+    const first = this.plays[0]?.shot;
+    const sw = first?.width ?? 2560, sh = first?.height ?? 1440;
+    const fit = Math.min(this.w / sw, this.h / sh);
+    const need = Math.max(this.w / sw, this.h / sh);
+    return { cx: fx ?? sw / 2, cy: fy ?? sh / 2, z: need / fit };
   }
   camAt(t) {
     const c = this.cams;
@@ -283,18 +306,29 @@ const makeImg = () => {
   return img;
 };
 
-/* ------------------------------------------------------------------ scenes and the timeline */
+/* ------------------------------------------------------------------ scenes and the timeline
+   A scene is  wrap > bg + root.  `bg` is the paper or ink with the film's recurring marks (the Timeline's `decorate` hook fills it); `root` is where a scene puts
+   its content. The engine animates `wrap` (wipes, fades) and `root` (pushes) at the boundaries between scenes: a scene must never key them itself. */
 export class Scene {
-  constructor(tl, id, start, end) {
+  constructor(tl, id, start, end, opts = {}) {
     this.tl = tl;
     this.id = id;
     this.start = start;
     this.end = end;
+    this.opts = opts;
+    this.tone = opts.tone === undefined ? 'paper' : opts.tone;
+    this.wrap = h('div', { class: `swrap${this.tone ? ` tone-${this.tone}` : ''}`, 'data-scene': id });
+    this.bg = h('div', { class: 'sbg' });
     this.root = h('section', { class: `scene scene-${id}`, 'data-scene': id });
-    tl.stage.append(this.root);
+    this.wrap.append(this.bg, this.root);
+    tl.stage.insertBefore(this.wrap, tl.overlay);
     this.tracks = new Map();
     this.fns = [];
     this.panes = [];
+    this.enter = null;
+    this.pre = 0;
+    this.post = 0;
+    tl.decorate?.(this);
   }
   /** time relative to the start of the scene */
   t(rel) {
@@ -302,6 +336,7 @@ export class Scene {
   }
   /** add one keyframe. `prop` is x, y, s, sx, sy, r, o (opacity), blur, reveal, revealY, dash, w, h */
   key(el, prop, t, v, ease = 'out') {
+    if (el === this.root || el === this.wrap) throw new Error(`scene ${this.id}: the scene's own layers belong to the engine (transitions); animate an element inside it`);
     const id = prop;
     let perEl = this.tracks.get(el);
     if (!perEl) this.tracks.set(el, (perEl = new Map()));
@@ -310,7 +345,7 @@ export class Scene {
     tr.add(t, v, ease);
     return this;
   }
-  /** called every frame the scene is on screen with the video time */
+  /** called every frame the scene is on screen with the video time (held inside the scene's own range) */
   fn(f) {
     this.fns.push(f);
     return this;
@@ -320,37 +355,34 @@ export class Scene {
     this.panes.push(p);
     return p;
   }
-  /* ---- common motions, all in video time ---- */
-  fade(el, t, dur = 0.5, ease = 'out') {
+  /* ---- common motions, all in video time. The film is fast: entrances are 0.3 to 0.45 s, never slower (DESIGN.md section 7) ---- */
+  fade(el, t, dur = 0.3, ease = 'out') {
     return this.key(el, 'o', t, 0, 'linear').key(el, 'o', t + dur, 1, ease);
   }
-  rise(el, t, dur = 0.65, dy = 26, ease = 'out') {
-    return this.fade(el, t, dur * 0.8).key(el, 'y', t, dy, 'linear').key(el, 'y', t + dur, 0, ease);
+  rise(el, t, dur = 0.42, dy = 22, ease = 'out') {
+    return this.fade(el, t, dur * 0.7).key(el, 'y', t, dy, 'linear').key(el, 'y', t + dur, 0, ease);
   }
-  slide(el, t, dur = 0.7, dx = -40, ease = 'out') {
-    return this.fade(el, t, dur * 0.8).key(el, 'x', t, dx, 'linear').key(el, 'x', t + dur, 0, ease);
+  slide(el, t, dur = 0.42, dx = -36, ease = 'out') {
+    return this.fade(el, t, dur * 0.7).key(el, 'x', t, dx, 'linear').key(el, 'x', t + dur, 0, ease);
   }
-  pop(el, t, dur = 0.5, from = 0.92, ease = 'out') {
+  pop(el, t, dur = 0.34, from = 0.92, ease = 'out') {
     return this.fade(el, t, dur * 0.7).key(el, 's', t, from, 'linear').key(el, 's', t + dur, 1, ease);
   }
   /** fade out; `hold` it at full opacity until then */
-  out(el, t, dur = 0.4, ease = 'in') {
+  out(el, t, dur = 0.25, ease = 'in') {
     return this.key(el, 'o', t, 1, 'linear').key(el, 'o', t + dur, 0, ease);
   }
   /** draw a stroked path/line on */
   draw(el, t, dur = 0.8, ease = 'inOut') {
     return this.key(el, 'dash', t, 1, 'linear').key(el, 'dash', t + dur, 0, ease).key(el, 'o', t, 0, 'linear').key(el, 'o', t + 0.01, 1, 'linear');
   }
-  /** hold an element invisible until t (so it can enter later) */
-  hideUntil(el) {
-    return this;
-  }
   evaluate(t) {
     for (const [el, props] of this.tracks) {
       const st = stateOf(el);
       for (const [prop, tr] of props) st[prop] = tr.value(t);
     }
-    for (const f of this.fns) f(t);
+    const held = Math.min(this.end, Math.max(this.start, t));
+    for (const f of this.fns) f(held, t);
   }
   flushAll() {
     for (const el of this.tracks.keys()) flush(el, stateOf(el));
@@ -363,26 +395,115 @@ export class Scene {
 export class Timeline {
   constructor(stage) {
     this.stage = stage;
+    this.overlay = h('div', { class: 'toverlay' });
+    stage.append(this.overlay);
+    this.bar = h('div', { class: 'wipebar' });
+    this.barH = h('div', { class: 'wipebar h' });
+    this.overlay.append(this.bar, this.barH);
     this.scenes = [];
+    this.byId = new Map();
     this.duration = 0;
+    this.decorate = null;
   }
-  scene(id, start, end) {
-    const sc = new Scene(this, id, start, end);
+  scene(id, start, end, opts) {
+    const sc = new Scene(this, id, start, end, opts);
     this.scenes.push(sc);
+    this.byId.set(id, sc);
     this.duration = Math.max(this.duration, end);
     return sc;
   }
+  has(id) {
+    return this.byId.has(id);
+  }
+  /** How scene `id` arrives. The change is centred on `at` (the scene's start) and lasts `dur` (keep it to 0.3 to 0.45 s: the film is fast); the previous scene stays under it until it is over.
+   *    wipe / wipeUp / wipeDown   a saffron scan line reveals the new scene (left to right, bottom to top, top to bottom)
+   *    push   the new scene slides in from the right as the old one slides away: the next step of the same story
+   *    rise   the new scene rises from below as the old one lifts away: the next part
+   *    zoom   the old scene swells and dissolves, the new one settles into place: going deeper
+   *    fade, cut                                                                                                    */
+  transition(id, { kind = 'wipe', at, dur = 0.45 }) {
+    const sc = this.byId.get(id);
+    if (!sc) return;
+    sc.enter = { kind, at, dur, t0: at - dur / 2, t1: at + dur / 2 };
+    sc.pre = dur / 2;
+    const prev = this.scenes.find((x) => x !== sc && Math.abs(x.end - at) < 1e-6);
+    if (prev) {
+      prev.post = Math.max(prev.post, dur / 2);
+      prev.leaves = sc;
+    }
+  }
   async seek(t) {
     const active = [];
+    let bar = null;
     for (const sc of this.scenes) {
-      const on = t >= sc.start - 1e-6 && t < sc.end + 1e-6;
-      sc.root.style.display = on ? 'block' : 'none';
-      if (on) active.push(sc);
-    }
-    for (const sc of active) {
+      const on = t >= sc.start - sc.pre - 1e-6 && t < sc.end + sc.post + 1e-6;
+      sc.wrap.style.display = on ? 'block' : 'none';
+      if (!on) continue;
+      active.push(sc);
+      let clip = 'none', wo = 1, bgo = 1, rx = 0, ry = 0, rs = 1, ro = 1;
+      const e = sc.enter;
+      if (e && t < e.t1) {
+        const q = clamp((t - e.t0) / e.dur);
+        if (e.kind === 'wipe') {
+          const p = EASE.inOut(q);
+          clip = `inset(0 ${((1 - p) * 100).toFixed(3)}% 0 0)`;
+          bar = { x: p * 1920 };
+        } else if (e.kind === 'wipeUp') {
+          const p = EASE.inOut(q);
+          clip = `inset(${((1 - p) * 100).toFixed(3)}% 0 0 0)`;
+          bar = { y: (1 - p) * 1080 };
+        } else if (e.kind === 'wipeDown') {
+          const p = EASE.inOut(q);
+          clip = `inset(0 0 ${((1 - p) * 100).toFixed(3)}% 0)`;
+          bar = { y: p * 1080 };
+        } else if (e.kind === 'fade') {
+          wo = EASE.inOut(q);
+        } else if (e.kind === 'push') {
+          const p = EASE.out(q);
+          rx = (1 - p) * 200;
+          ro = p;
+          bgo = p;
+        } else if (e.kind === 'rise') {
+          const p = EASE.out(q);
+          ry = (1 - p) * 130;
+          ro = p;
+          bgo = p;
+        } else if (e.kind === 'zoom') {
+          const p = EASE.out(q);
+          rs = 0.93 + 0.07 * p;
+          ro = p;
+          bgo = p;
+        }
+      }
+      const out = sc.leaves?.enter;
+      if (out && t >= out.t0 && t < out.t1) {
+        const q = clamp((t - out.t0) / out.dur);
+        if (out.kind === 'push') {
+          const p = EASE.inOut(q);
+          rx = -p * 200;
+          ro = 1 - p;
+        } else if (out.kind === 'rise') {
+          const p = EASE.inOut(q);
+          ry = -p * 70;
+          ro = 1 - p;
+        } else if (out.kind === 'zoom') {
+          const p = EASE.in(q);
+          rs = 1 + 0.08 * p;
+          ro = 1 - p;
+        }
+      }
+      sc.wrap.style.clipPath = clip;
+      sc.wrap.style.opacity = wo === 1 ? '' : wo.toFixed(4);
+      sc.bg.style.opacity = bgo === 1 ? '' : bgo.toFixed(4);
+      sc.root.style.transform = rx || ry || rs !== 1 ? `translate(${rx.toFixed(2)}px,${ry.toFixed(2)}px) scale(${rs.toFixed(4)})` : '';
+      sc.root.style.opacity = ro === 1 ? '' : ro.toFixed(4);
       sc.evaluate(t);
       sc.flushAll();
     }
+    this.bar.style.display = bar && bar.x !== undefined ? 'block' : 'none';
+    this.barH.style.display = bar && bar.y !== undefined ? 'block' : 'none';
+    if (bar?.x !== undefined) this.bar.style.transform = `translateX(${(bar.x - 5).toFixed(1)}px)`;
+    if (bar?.y !== undefined) this.barH.style.transform = `translateY(${(bar.y - 5).toFixed(1)}px)`;
     await Promise.all(active.map((sc) => sc.settle(t)));
   }
 }

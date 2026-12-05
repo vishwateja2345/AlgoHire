@@ -1,4 +1,4 @@
-/* Shared pieces of the video: the emblem, a browser window for footage, the chapter marker and the progress rail. */
+/* The platform's mark: the one piece of artwork shared by the film and the portal. Everything else is in ../kit.js. */
 import { h, s } from '../engine.js';
 
 let uidn = 0;
@@ -31,38 +31,4 @@ export function emblem(size = 96, { ink = '#ffffff', accent = '#f2a21a', paper =
     s('path', { d: 'M82 134l8 7 16-16', fill: 'none', stroke: ink, 'stroke-width': 4.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }),
   );
   return svg;
-}
-
-/** A browser window around footage. Returns the frame element and the Pane that plays inside it. */
-export function browser(S, { x, y, w, h: height, url = '', dark = false, radius = 16 }) {
-  const bar = 54;
-  const frame = h('div', { class: `frame${dark ? ' dark' : ''}`, style: `left:${x}px;top:${y}px;width:${w}px;height:${height}px;border-radius:${radius}px` });
-  const dots = h('div', { class: 'frame-dots' }, h('i'), h('i'), h('i'));
-  const pill = h('div', { class: 'frame-url', text: url });
-  frame.append(h('div', { class: 'frame-bar', style: `height:${bar}px` }, dots, pill));
-  S.root.append(frame);
-  const pane = S.pane({ parent: frame, w, h: height - bar, x: 0, y: bar, radius: 0 });
-  return { frame, pane, bar };
-}
-
-/** top-left chapter marker: 02 · ONE CANDIDATE */
-export function chapter(S, number, label, { light = false } = {}) {
-  const el = h('div', { class: `chapter${light ? ' on-light' : ''}` }, h('b', { text: number }), h('span', { text: label }));
-  S.root.append(el);
-  return el;
-}
-
-/** thin rail along the bottom edge showing where we are in the video (4 chapters) */
-export function rail(S, { chapters, now, light = false }) {
-  const el = h('div', { class: `rail${light ? ' on-light' : ''}` });
-  const segs = chapters.map((c) => {
-    const seg = h('div', { class: 'rail-seg', style: `flex:${c.end - c.start}` }, h('i'));
-    el.append(seg);
-    return { seg: seg.firstChild, ...c };
-  });
-  S.root.append(el);
-  S.fn((t) => {
-    for (const c of segs) c.seg.style.width = `${Math.max(0, Math.min(1, (t - c.start) / (c.end - c.start))) * 100}%`;
-  });
-  return el;
 }

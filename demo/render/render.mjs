@@ -2,11 +2,13 @@
  *
  *   node render.mjs --out ../out/demo.mp4                 full render
  *   node render.mjs --stills 12,40.5,90 --dir ../work/stills   PNG stills of single moments (design review)
+ *   node render.mjs --range 10,12,9 --sheet ../work/stills/s.png --only s02   nine stills from 10 s to 12 s, tiled into one picture (--cols 3 --tile 640)
+ *   node render.mjs --film tour ...                        the long tour instead of the 3-minute film
  *   node render.mjs --from 30 --to 60 --out ../out/part.mp4    a part
  *   node render.mjs --scale 0.5 ...                       half-size preview (4x faster)
  * Options: --jobs 4  --fps 30  --crf 15  --only s01,s02 (build only these scenes)  --shot png|jpeg
  */
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,13 +26,21 @@ const CRF = String(args.crf ?? 15);
 const SHOT = args.shot ?? 'png';
 const footage = path.resolve(here, '..', 'work', 'footage');
 
-/* the one typeface of the film comes from the web app's own dependency; it is copied here rather than committed */
-const font = path.join(here, 'fonts', 'NotoSans-var.woff2');
-if (!existsSync(font)) {
-  const source = ['node_modules', path.join('web', 'node_modules')].map((d) => path.resolve(here, '..', '..', d, '@fontsource-variable', 'noto-sans', 'files', 'noto-sans-latin-wght-normal.woff2')).find(existsSync);
-  if (!source) throw new Error('Noto Sans is missing: run npm ci in the repository root');
-  mkdirSync(path.dirname(font), { recursive: true });
-  copyFileSync(source, font);
+/* the film uses the portal's own typefaces (Noto Sans, Noto Serif for documents, Noto Sans Mono for consoles); they come from the web app's dependencies
+   and are copied next to the renderer rather than committed */
+for (const [file, scope, pkg, src] of [
+  ['NotoSans-var.woff2', '@fontsource-variable', 'noto-sans', 'noto-sans-latin-wght-normal.woff2'],
+  ['NotoSerif-var.woff2', '@fontsource-variable', 'noto-serif', 'noto-serif-latin-wght-normal.woff2'],
+  ['NotoSansMono-400.woff2', '@fontsource', 'noto-sans-mono', 'noto-sans-mono-latin-400-normal.woff2'],
+  ['NotoSansMono-500.woff2', '@fontsource', 'noto-sans-mono', 'noto-sans-mono-latin-500-normal.woff2'],
+  ['NotoSansMono-600.woff2', '@fontsource', 'noto-sans-mono', 'noto-sans-mono-latin-600-normal.woff2'],
+]) {
+  const dest = path.join(here, 'fonts', file);
+  if (existsSync(dest)) continue;
+  const source = ['node_modules', path.join('web', 'node_modules')].map((d) => path.resolve(here, '..', '..', d, scope, pkg, 'files', src)).find(existsSync);
+  if (!source) throw new Error(`${pkg} is missing: run npm ci in the repository root`);
+  mkdirSync(path.dirname(dest), { recursive: true });
+  copyFileSync(source, dest);
 }
 const { server, port, close } = await serve({ root: here, mounts: { '/footage': footage } });
 const base = `http://127.0.0.1:${port}/`;
@@ -42,22 +52,39 @@ async function openPage() {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => console.error('page error:', e.message));
   page.on('console', (m) => m.type() === 'error' && console.error('console:', m.text()));
-  const q = args.only ? `?only=${encodeURIComponent(args.only)}` : '';
+  const q = `?film=${encodeURIComponent(args.film ?? 'short')}${args.only ? `&only=${encodeURIComponent(args.only)}` : ''}`;
   await page.goto(base + q);
   const duration = await page.evaluate(() => window.__ready);
   return { page, duration };
 }
 
 try {
-  if (args.stills) {
+  if (args.stills || args.range) {
     const dir = path.resolve(args.dir ?? path.join(here, '..', 'work', 'stills'));
     mkdirSync(dir, { recursive: true });
-    const { page } = await openPage();
-    for (const t of String(args.stills).split(',').map(Number)) {
-      await page.evaluate((x) => window.__seek(x), t);
+    const { page, duration } = await openPage();
+    const times = args.range
+      ? (([a, b, n]) => Array.from({ length: n }, (_, i) => +(a + ((b - a) * i) / Math.max(1, n - 1)).toFixed(3)))(String(args.range).split(',').map(Number))
+      : String(args.stills).split(',').map(Number);
+    const files = [];
+    for (const t of times) {
+      await page.evaluate((x) => window.__seek(x), Math.min(t, duration - 1 / FPS));
       const file = path.join(dir, `t${t.toFixed(2).padStart(7, '0')}.png`);
       await page.screenshot({ path: file, type: 'png' });
+      files.push(file);
       console.log(file);
+    }
+    if (args.sheet) {
+      // all the stills as one picture, in time order: `--sheet ../work/stills/sheet.png --cols 3 --tile 640`
+      const cols = Number(args.cols ?? 3);
+      const tile = Number(args.tile ?? 640);
+      const list = path.join(dir, '_sheet.txt');
+      writeFileSync(list, files.map((f) => `file '${f}'\nduration 1`).join('\n') + `\nfile '${files.at(-1)}'\n`);
+      const out = path.resolve(args.sheet);
+      mkdirSync(path.dirname(out), { recursive: true });
+      const r = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', list, '-vf', `fps=1,scale=${tile}:-1,tile=${cols}x${Math.ceil(files.length / cols)}`, '-frames:v', '1', out], { stdio: 'inherit' });
+      rmSync(list, { force: true });
+      if (r.status === 0) console.log(`sheet ${out}`);
     }
   } else {
     const first = await openPage();

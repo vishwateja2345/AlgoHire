@@ -1,113 +1,218 @@
-/* The look of the demo video: the same navy, paper and one saffron accent as the portal. Flat colour, hairlines, no gradients, nothing glows. */
+/* The look of the film: the portal's own design language (web/src/styles/tokens.css, components.css, shell.css) at film scale.
+   Hill-blue and saffron, Noto Sans, white cards on hairlines, uppercase tags, navy table headers, the saffron rule under every page title, the answer-sheet backdrop of the home page.
+   Flat colour and hairlines only: no gradients, no glow, no glass. See ../DESIGN.md before adding anything here. */
 @font-face { font-family: 'Noto Sans Variable'; src: url('/fonts/NotoSans-var.woff2') format('woff2'); font-weight: 100 900; font-display: block; }
+@font-face { font-family: 'Noto Serif Variable'; src: url('/fonts/NotoSerif-var.woff2') format('woff2'); font-weight: 100 900; font-display: block; }
+@font-face { font-family: 'Noto Sans Mono'; src: url('/fonts/NotoSansMono-400.woff2') format('woff2'); font-weight: 400; font-display: block; }
+@font-face { font-family: 'Noto Sans Mono'; src: url('/fonts/NotoSansMono-500.woff2') format('woff2'); font-weight: 500; font-display: block; }
+@font-face { font-family: 'Noto Sans Mono'; src: url('/fonts/NotoSansMono-600.woff2') format('woff2'); font-weight: 600; font-display: block; }
 
 :root {
-  --navy-950: #081326;
-  --navy-900: #0d2144;
-  --navy-800: #13306a;
-  --navy-700: #1a418a;
-  --navy-600: #2455ad;
-  --blue-500: #3d74d6;
-  --blue-300: #9dbbee;
-  --blue-200: #c3d6f3;
-  --blue-100: #e1ebfb;
-  --blue-50: #f0f5fd;
-  --sun-500: #f2a21a;
-  --sun-400: #ffb83d;
-  --sun-100: #ffefcf;
-  --red-500: #ff7a82;
-  --red-600: #c22f39;
-  --green-500: #6fd3a0;
-  --ink: #16203a;
-  --ink-2: #44506b;
-  --ink-3: #5e6b85;
-  --line: #d3dae7;
-  --bg: #f3f6fb;
-  --paper: #ffffff;
+  /* the portal's tokens, verbatim */
+  --navy-950: #081326; --navy-900: #0d2144; --navy-800: #13306a; --navy-700: #1a418a; --navy-600: #2455ad;
+  --blue-500: #3d74d6; --blue-300: #9dbbee; --blue-100: #e1ebfb; --blue-50: #f0f5fd;
+  --sun-700: #b86d00; --sun-600: #d98300; --sun-500: #f2a21a; --sun-400: #ffb83d; --sun-100: #ffefcf; --sun-50: #fff8e8;
+  --maroon-800: #66141f; --maroon-700: #7f1b2b; --maroon-100: #f8e1e5;
+  --green-800: #0f5a31; --green-700: #17683b; --green-600: #1e7d49; --green-100: #dcf1e3;
+  --red-700: #a5222b; --red-600: #c22f39; --red-100: #fbe3e5;
+  --amber-100: #fff1c9; --amber-800: #7a5300;
+  --ink: #16203a; --ink-2: #44506b; --ink-3: #5e6b85; --ink-4: #8d97ad;
+  --line: #d3dae7; --line-2: #e6ebf3; --bg: #f3f6fb; --bg-strip: #e7ecf4; --paper: #ffffff;
+  /* the portal's text colours on navy (hero lede, footer) and the one extra: a green and a red that read on navy */
+  --on-navy: #ffffff; --on-navy-2: #d6e1f8; --on-navy-3: #9fb1d6;
+  --green-on-navy: #5fd3a0; --red-on-navy: #ff7a82;
   --sans: 'Noto Sans Variable', 'Noto Sans', system-ui, sans-serif;
-  --ease: cubic-bezier(0.22, 0.8, 0.28, 1);
+  --serif: 'Noto Serif Variable', 'Noto Serif', Georgia, serif;
+  --mono: 'Noto Sans Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  --shadow-win: 0 28px 56px -22px rgba(13, 33, 68, 0.5), 0 2px 6px rgba(13, 33, 68, 0.14);
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; background: #000; overflow: hidden; }
-#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: var(--sans); color: var(--ink); background: var(--navy-900); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
-.scene { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: none; overflow: hidden; }
-.scene.dark { background: var(--navy-900); color: #fff; }
-.scene.light { background: var(--bg); color: var(--ink); }
+#stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; font-family: var(--sans); color: var(--ink); background: var(--bg); -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; font-variant-numeric: lining-nums tabular-nums; }
+
+/* ---- scene layers: wrap > bg + root.  Tones: paper = the portal's page, white, ink = the portal's hero navy, deep = its footer navy */
+.swrap { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; display: none; overflow: hidden; }
+.sbg { position: absolute; inset: 0; }
+.tone-paper .sbg { background: var(--bg); }
+.tone-white .sbg { background: var(--paper); }
+.tone-ink .sbg { background: var(--navy-900); }
+.tone-deep .sbg { background: var(--navy-950); }
+.scene { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; overflow: hidden; color: var(--ink); }
+.tone-ink .scene, .tone-deep .scene { color: var(--on-navy); }
 .abs { position: absolute; }
+.nowrap { white-space: nowrap; }
+.w { display: inline-block; }
 .pane { position: absolute; overflow: hidden; }
 .pane img.cam { position: absolute; left: 0; top: 0; transform-origin: 0 0; max-width: none; display: block; }
-.w { display: inline-block; }
-.nowrap { white-space: nowrap; }
 
-/* ---- browser window around footage */
-.frame { position: absolute; overflow: hidden; background: #fff; box-shadow: 0 44px 100px rgba(3, 10, 24, 0.5), 0 0 0 1px rgba(13, 33, 68, 0.12); }
-.frame-bar { position: absolute; left: 0; top: 0; right: 0; display: flex; align-items: center; gap: 22px; padding: 0 22px; background: #e8edf5; border-bottom: 1px solid #d3dae7; }
-.frame.dark { background: #0b1220; }
-.frame.dark .frame-bar { background: #162a52; border-bottom-color: #22407a; }
-.frame-dots { display: flex; gap: 9px; }
-.frame-dots i { width: 13px; height: 13px; border-radius: 50%; background: #c3ccdb; display: block; }
-.frame.dark .frame-dots i { background: #3a5589; }
-.frame-url { height: 32px; line-height: 32px; padding: 0 16px; border-radius: 16px; background: #fff; color: #44506b; font-size: 19px; letter-spacing: 0.01em; }
-.frame.dark .frame-url { background: #0d2144; color: #9dbbee; }
+/* ---- the masthead: the portal's header as a persistent frame (emblem, name, board, the part of the film), with the film's progress as its saffron rule */
+.mast { position: absolute; left: 0; top: 0; width: 1920px; height: 76px; display: flex; align-items: center; gap: 18px; padding: 0 96px 4px; background: var(--paper); border-bottom: 2px solid var(--line); }
+.tone-ink .mast, .tone-deep .mast { background: transparent; border-bottom-color: rgba(255, 255, 255, 0.14); }
+.mast .emblem { flex: none; }
+.mast-name { font: 800 30px/1 var(--sans); letter-spacing: -0.015em; color: var(--navy-900); }
+.mast-org { margin-left: 4px; padding-left: 20px; border-left: 2px solid var(--line); font: 600 24px/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-3); }
+.mast-part { margin-left: auto; font: 700 24px/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--navy-800); }
+.tone-ink .mast-name, .tone-deep .mast-name { color: var(--on-navy); }
+.tone-ink .mast-org, .tone-deep .mast-org { border-left-color: rgba(255, 255, 255, 0.22); color: var(--on-navy-3); }
+.tone-ink .mast-part, .tone-deep .mast-part { color: var(--sun-400); }
+.mast-rule { position: absolute; left: 0; right: 0; bottom: -2px; height: 4px; display: flex; gap: 6px; }
+.mast-rule .seg { position: relative; background: transparent; overflow: hidden; }
+.mast-rule .seg i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--sun-500); display: block; }
 
-/* ---- chapter marker and rail */
-.chapter { position: absolute; left: 96px; top: 62px; display: flex; align-items: center; gap: 16px; font-size: 22px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--blue-300); font-weight: 600; }
-.chapter b { color: var(--sun-500); font-weight: 600; letter-spacing: 0.04em; }
-.chapter.on-light { color: var(--ink-3); }
-.rail { position: absolute; left: 0; right: 0; bottom: 0; height: 8px; display: flex; gap: 4px; padding: 0 0; background: transparent; }
-.rail-seg { background: rgba(157, 187, 238, 0.22); position: relative; overflow: hidden; }
-.rail-seg i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--sun-500); display: block; }
-.rail.on-light .rail-seg { background: rgba(13, 33, 68, 0.14); }
+/* ---- type */
+.h1 { font: 800 96px/1.04 var(--sans); letter-spacing: -0.02em; color: var(--navy-900); }
+.tone-ink .h1, .tone-deep .h1 { color: var(--on-navy); }
+.h2 { font: 700 56px/1.12 var(--sans); letter-spacing: -0.012em; color: var(--navy-900); }
+.tone-ink .h2, .tone-deep .h2 { color: var(--on-navy); }
+.kicker { display: inline-block; border-left: 6px solid var(--sun-500); padding: 3px 0 3px 18px; font: 700 26px/1.15 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--sun-700); }
+.tone-ink .kicker, .tone-deep .kicker { color: var(--sun-400); }
+.lab { font: 700 24px/1.2 var(--sans); letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-3); }
+.tone-ink .lab, .tone-deep .lab { color: var(--on-navy-3); }
+.body { font: 400 36px/1.42 var(--sans); color: var(--ink-2); }
+.tone-ink .body, .tone-deep .body { color: var(--on-navy-2); }
+.num { font-weight: 800; letter-spacing: -0.02em; line-height: 1; color: var(--navy-900); }
+.tone-ink .num, .tone-deep .num { color: var(--on-navy); }
+.mono { font-family: var(--mono); }
+.serif { font-family: var(--serif); }
+.muted { color: var(--ink-3); }
+.tone-ink .muted, .tone-deep .muted { color: var(--on-navy-3); }
+.sun { color: var(--sun-600); }
+.tone-ink .sun, .tone-deep .sun { color: var(--sun-400); }
+.good { color: var(--green-700); }
+.bad { color: var(--red-700); }
+.tone-ink .good, .tone-deep .good { color: var(--green-on-navy); }
+.tone-ink .bad, .tone-deep .bad { color: var(--red-on-navy); }
+.wm { display: inline-block; overflow: hidden; vertical-align: top; padding-bottom: 0.14em; margin-bottom: -0.14em; }
+.wi { display: inline-block; will-change: transform; }
+/* the page title's rule: the 56 x 4 saffron bar of the portal, at film scale */
+.head-rule { height: 8px; width: 120px; border-radius: 4px; background: var(--sun-500); }
 
-/* ---- journey (scene 3): rail of ten beats, event-flow card, headline */
-.jr-node { position: absolute; width: 30px; height: 30px; margin: -15px 0 0 -15px; border-radius: 50%; border: 2px solid rgba(157, 187, 238, 0.5); color: rgba(157, 187, 238, 0.75); font: 700 15px/26px var(--sans); text-align: center; background: var(--navy-900); }
-.jr-node.done { background: var(--blue-300); border-color: var(--blue-300); color: var(--navy-950); }
-.jr-node.on { background: var(--sun-500); border-color: var(--sun-500); color: var(--navy-950); transform: scale(1.22); }
-.jr-label { position: absolute; width: 140px; margin-left: -70px; text-align: center; font: 600 15px/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: rgba(157, 187, 238, 0.6); }
-.jr-label.on { color: #fff; }
-.jr-line { position: absolute; height: 2px; background: rgba(157, 187, 238, 0.26); }
-.flowcard { position: absolute; border: 1px solid #22407a; border-radius: 16px; background: #0a1a38; }
-.fc-cap { position: absolute; left: 34px; top: 28px; font: 700 15px/1 var(--sans); letter-spacing: 0.16em; color: var(--blue-300); text-transform: uppercase; }
-.fchip { position: absolute; display: inline-block; white-space: nowrap; font: 600 22px/1 var(--sans); padding: 12px 16px; border-radius: 9px; }
-.fchip.svc { background: var(--blue-100); color: var(--navy-900); font-weight: 700; }
-.fchip.ev { background: var(--navy-800); color: var(--sun-400); border: 1px solid var(--navy-700); font-weight: 700; }
-.fchip.q { background: transparent; color: var(--blue-100); border: 1px solid #2a4c93; font-weight: 500; font-size: 20px; padding: 11px 15px; }
-.fc-to { position: absolute; font: 600 19px/1 var(--sans); color: var(--blue-300); white-space: nowrap; }
-.fc-note { position: absolute; left: 34px; right: 30px; bottom: 28px; font: 400 20px/1.4 var(--sans); color: var(--blue-200); }
-.fc-note b { color: #fff; font-weight: 600; }
-.hl-n { position: absolute; font: 700 26px/1 var(--sans); color: var(--sun-500); letter-spacing: 0.06em; }
-.hl-t { position: absolute; font: 700 62px/1 var(--sans); color: #fff; letter-spacing: -0.015em; white-space: nowrap; }
-.hl-s { position: absolute; font: 400 27px/1.35 var(--sans); color: var(--blue-200); }
-.cutmask { position: absolute; background: var(--navy-900); opacity: 0; pointer-events: none; }
-.tablet { position: absolute; background: #050d1c; border-radius: 38px; box-shadow: 0 40px 90px rgba(3, 10, 24, 0.55), inset 0 0 0 2px #1d3566; }
-.tablet i { position: absolute; left: 50%; top: 11px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: #1a2d52; }
+/* ---- the portal's components at film scale */
+.f-card { position: absolute; background: var(--paper); border: 2px solid var(--line); border-radius: 8px; box-shadow: 0 2px 4px rgba(13, 33, 68, 0.08); overflow: hidden; color: var(--ink); }
+.f-card-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px 26px; border-bottom: 2px solid var(--line-2); font: 700 30px/1.2 var(--sans); color: var(--navy-900); }
+.f-card-head .lab { font-size: 24px; }
+.f-card-body { padding: 24px 26px; }
+.f-card-foot { padding: 14px 26px; border-top: 2px solid var(--line-2); background: var(--blue-50); font: 500 26px/1.3 var(--sans); color: var(--ink-2); }
+.f-card.dark { background: var(--navy-950); border-color: rgba(255, 255, 255, 0.16); color: var(--on-navy); box-shadow: none; }
+.f-card.dark .f-card-head { color: var(--on-navy); border-bottom-color: rgba(255, 255, 255, 0.12); }
+.f-stat { position: absolute; display: flex; flex-direction: column; gap: 8px; padding: 22px 28px 20px; background: var(--paper); border: 2px solid var(--line); border-radius: 8px; box-shadow: 0 2px 4px rgba(13, 33, 68, 0.08); }
+.f-stat .v { font: 800 96px/1 var(--sans); letter-spacing: -0.02em; color: var(--navy-900); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.f-stat .k { font: 600 26px/1.25 var(--sans); color: var(--ink-3); }
+.f-stat.bad .v { color: var(--red-700); }
+.f-stat.good .v { color: var(--green-700); }
+.f-stat.dark { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.18); box-shadow: none; }
+.f-stat.dark .v { color: var(--on-navy); }
+.f-stat.dark .k { color: var(--on-navy-3); }
+.f-stat.dark.good .v { color: var(--green-on-navy); }
+.f-stat.dark.bad .v { color: var(--red-on-navy); }
+.f-tag { display: inline-block; font: 700 24px/1.25 var(--sans); letter-spacing: 0.04em; text-transform: uppercase; padding: 9px 16px 8px; border-radius: 4px; white-space: nowrap; background: var(--bg-strip); color: var(--navy-900); }
+.f-tag.doing { background: transparent; box-shadow: inset 0 0 0 2px var(--navy-700); color: var(--navy-800); }
+.f-tag.todo { background: transparent; box-shadow: inset 0 0 0 2px var(--line); color: var(--ink-2); }
+.f-tag.now { background: var(--sun-500); color: var(--navy-950); }
+.f-tag.ok { background: var(--green-100); color: var(--green-700); }
+.f-tag.warn { background: var(--amber-100); color: var(--amber-800); }
+.f-tag.bad { background: var(--red-100); color: var(--red-700); }
+.f-tag.navy { background: var(--navy-800); color: #fff; }
+.tone-ink .f-tag, .tone-deep .f-tag { background: rgba(255, 255, 255, 0.1); color: var(--on-navy); }
+.tone-ink .f-tag.now, .tone-deep .f-tag.now { background: var(--sun-500); color: var(--navy-950); }
+.tone-ink .f-tag.ok, .tone-deep .f-tag.ok { background: rgba(95, 211, 160, 0.16); color: var(--green-on-navy); }
+.tone-ink .f-tag.bad, .tone-deep .f-tag.bad { background: rgba(255, 122, 130, 0.16); color: var(--red-on-navy); }
+.f-btn { display: inline-flex; align-items: center; justify-content: center; gap: 12px; min-height: 68px; padding: 14px 34px; font: 700 30px/1 var(--sans); background: var(--navy-800); color: #fff; border: 3px solid var(--navy-800); border-radius: 6px; white-space: nowrap; }
+.f-btn.cta { background: var(--sun-500); border-color: var(--sun-500); color: var(--navy-950); }
+.f-btn.outline { background: transparent; color: var(--navy-800); border-color: var(--navy-800); }
+.tone-ink .f-btn.outline, .tone-deep .f-btn.outline { color: #fff; border-color: rgba(255, 255, 255, 0.55); }
+.pill { display: inline-flex; align-items: center; gap: 10px; padding: 10px 20px 11px; border-radius: 6px; font: 600 26px/1 var(--sans); background: var(--paper); color: var(--navy-900); border: 2px solid var(--line); white-space: nowrap; }
+.pill.mono { font-family: var(--mono); font-weight: 500; }
+.pill.saffron { background: var(--sun-500); border-color: var(--sun-500); color: var(--navy-950); }
+.pill.navy { background: var(--navy-800); border-color: var(--navy-800); color: #fff; }
+.tone-ink .pill, .tone-deep .pill { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.22); color: var(--on-navy); }
+.tone-ink .pill.saffron, .tone-deep .pill.saffron { background: var(--sun-500); border-color: var(--sun-500); color: var(--navy-950); }
+/* a table as the portal draws it: navy header row in capitals, zebra rows */
+.f-dt { position: absolute; border-collapse: collapse; background: var(--paper); font: 500 28px/1.25 var(--sans); color: var(--ink); border: 2px solid var(--line); }
+.f-dt th { background: var(--navy-800); color: #fff; text-align: left; font: 600 24px/1 var(--sans); letter-spacing: 0.04em; text-transform: uppercase; padding: 16px 20px; white-space: nowrap; }
+.f-dt td { padding: 15px 20px; border-bottom: 2px solid var(--line-2); text-align: left; white-space: nowrap; }
+.f-dt tr:nth-child(even) td { background: var(--blue-50); }
+.f-dt .r { text-align: right; font-variant-numeric: tabular-nums; }
+/* a definition list as the portal draws it */
+.f-kv { position: absolute; display: grid; grid-template-columns: max-content 1fr; border: 2px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--paper); font: 500 28px/1.3 var(--sans); color: var(--ink); }
+.f-kv dt, .f-kv dd { margin: 0; padding: 14px 22px; border-bottom: 2px solid var(--line-2); }
+.f-kv dt { background: var(--blue-50); border-right: 2px solid var(--line-2); color: var(--ink-3); font-weight: 600; }
+/* the portal's timeline: events on a thin rule, "now" with the one saffron marker, a problem in red */
+.f-tl { position: absolute; margin: 0; padding: 0 0 0 28px; list-style: none; border-left: 2px solid var(--line); }
+.f-tl li { position: relative; padding: 0 0 20px; }
+.f-tl li.now::before { content: ''; position: absolute; left: -31px; top: 0; bottom: 20px; width: 6px; background: var(--sun-500); }
+.f-tl .when { font: 500 24px/1.2 var(--sans); color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.f-tl .what { font: 600 30px/1.25 var(--sans); color: var(--ink); }
+.f-tl li.bad .what { color: var(--red-700); }
+/* the portal's segmented bar */
+.f-seg { position: absolute; display: flex; height: 20px; border-radius: 3px; overflow: hidden; background: var(--bg-strip); }
+.f-seg > i { display: block; height: 100%; }
+/* the portal's console: monospace on the deepest navy */
+.f-term { position: absolute; background: var(--navy-950); color: var(--on-navy-2); border: 2px solid rgba(255, 255, 255, 0.14); border-radius: 8px; font: 500 28px/1.45 var(--mono); overflow: hidden; }
+.f-term .ok { color: var(--green-on-navy); }
+.f-term .no { color: var(--red-on-navy); }
+.f-term .dim { color: var(--on-navy-3); }
+.bub { position: absolute; border-radius: 50%; }
+.bub i { position: absolute; inset: 20%; border-radius: 50%; display: block; transform: scale(0); }
+/* the portal's line-art tiles (art.js) */
+.art .l { fill: none; stroke: var(--navy-800); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.art .f0, .art .l.f0 { fill: var(--paper); }
+.art .f1, .art .l.f1 { fill: var(--blue-100); }
+.art .f2, .art .l.f2 { fill: var(--sun-500); }
+.art .f3, .art .l.f3 { fill: var(--maroon-700); }
 
-/* ---- scenario 4: run log, KPI strip, chart */
-.term { position: absolute; background: #07142b; border: 1px solid #1d3566; border-radius: 14px; overflow: hidden; box-shadow: 0 40px 90px rgba(3, 10, 24, 0.5); }
-.term-bar { position: absolute; left: 0; right: 0; top: 0; height: 50px; background: #0b1a38; border-bottom: 1px solid #1d3566; display: flex; align-items: center; gap: 18px; padding: 0 20px; font: 600 17px/1 var(--sans); color: #c3d6f3; }
-.term-bar .frame-dots i { background: #2a4c93; }
-.term-tag { margin-left: auto; font: 500 15px/1 var(--sans); color: #9dbbee; letter-spacing: 0.04em; }
-.term-body { position: absolute; left: 24px; right: 24px; top: 68px; bottom: 16px; overflow: hidden; }
-.term-in { position: absolute; left: 0; top: 0; right: 0; }
-.tl { height: 28px; line-height: 28px; font: 500 20px/28px var(--sans); color: #c3d6f3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tl.step { color: #fff; font-weight: 700; }
-.tl.hot { color: #ffb83d; font-weight: 700; }
-.tl.head { color: #f2a21a; font-weight: 700; }
-.tl.fin { color: #6fd3a0; font-weight: 700; }
-.tl.dim { color: #6f8ec4; font-weight: 500; }
-.tl .ok { color: #6fd3a0; font-weight: 700; }
-.kpi { position: absolute; border: 1px solid #22407a; border-radius: 12px; background: #0a1a38; }
-.kpi .k { position: absolute; left: 18px; top: 15px; font: 700 13px/1 var(--sans); letter-spacing: 0.14em; color: #9dbbee; text-transform: uppercase; }
-.kpi .v { position: absolute; left: 18px; top: 40px; font: 700 40px/1 var(--sans); color: #fff; letter-spacing: -0.02em; white-space: nowrap; }
-.kpi .v small { font: 500 20px/1 var(--sans); color: #9dbbee; letter-spacing: 0; }
-.kpi .v.bad { color: #ff7a82; }
-.kpi .v.good { color: #6fd3a0; }
-.chartbox { position: absolute; border: 1px solid #22407a; border-radius: 14px; background: #0a1a38; overflow: hidden; }
-.kc { position: absolute; display: flex; gap: 18px; align-items: flex-start; }
-.kc b { font: 700 28px/1.1 var(--sans); color: #ff7a82; min-width: 24px; }
-.kc span { font: 400 27px/1.3 var(--sans); color: #c3d6f3; }
+/* ---- the answer-sheet backdrop of the portal's home page (web/src/ui/graphics.css), usable at any size on a navy scene */
+.omr { position: absolute; pointer-events: none; -webkit-mask-image: linear-gradient(90deg, transparent, #000 42%); mask-image: linear-gradient(90deg, transparent, #000 42%); }
+.omr .omr-marks rect { fill: rgba(255, 255, 255, 0.16); }
+.omr .omr-b { fill: none; stroke: rgba(255, 255, 255, 0.17); stroke-width: 1.4; }
+.omr .omr-on { fill: rgba(242, 162, 26, 0.34); stroke: rgba(242, 162, 26, 0.6); stroke-width: 1.4; }
+.omr .omr-on.strong { fill: var(--sun-500); stroke: var(--sun-500); }
+.omr .omr-l, .omr .omr-n { fill: rgba(255, 255, 255, 0.2); font-family: var(--sans); font-weight: 600; }
 
-/* ---- journey flow card: step labels, plain window title */
-.fc-step { position: absolute; font: 700 14px/1 var(--sans); letter-spacing: 0.14em; color: #6f8ec4; text-transform: uppercase; }
-.fc-side { position: absolute; right: 34px; font: 500 18px/1 var(--sans); color: #6f8ec4; }
-.frame-url { font-family: var(--sans); font-weight: 600; font-size: 20px; letter-spacing: 0.01em; }
+/* ---- a window onto recorded footage (the real screen), and a tablet */
+.fw { position: absolute; background: #fff; border-radius: 10px; overflow: hidden; box-shadow: var(--shadow-win); }
+.fw::after { content: ''; position: absolute; inset: 0; border-radius: 10px; box-shadow: inset 0 0 0 2px var(--navy-900); pointer-events: none; }
+.fw-bar { position: absolute; left: 0; top: 0; right: 0; display: flex; align-items: center; gap: 18px; padding: 0 24px; background: var(--navy-900); color: #fff; font: 600 24px/1 var(--sans); }
+.fw-title { white-space: nowrap; }
+.fw-tag { margin-left: auto; display: flex; align-items: center; gap: 10px; font: 700 20px/1 var(--sans); letter-spacing: 0.12em; text-transform: uppercase; color: var(--sun-400); }
+.fw-tag::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--sun-500); }
+.tablet { position: absolute; background: #0a1426; border-radius: 46px; box-shadow: var(--shadow-win), inset 0 0 0 3px #26385f; }
+.tablet i { position: absolute; left: 50%; top: 12px; width: 8px; height: 8px; margin-left: -4px; border-radius: 50%; background: #1a2d52; }
+
+/* ---- annotations that sit on the footage and follow it as the camera moves (the portal's saffron focus ring, with a label) */
+.co { position: absolute; left: 0; top: 0; pointer-events: none; }
+.co-box { position: absolute; border: 4px solid var(--sun-500); border-radius: 8px; }
+.co.green .co-box { border-color: var(--green-600); }
+.co.red .co-box { border-color: var(--red-600); }
+.co.navy .co-box { border-color: var(--navy-800); }
+.co-tag { position: absolute; left: -4px; bottom: calc(100% + 10px); background: var(--navy-900); color: #fff; font: 700 30px/1.12 var(--sans); padding: 10px 16px 11px; border-radius: 4px; white-space: nowrap; }
+.co.below .co-tag { bottom: auto; top: calc(100% + 10px); }
+.co.right .co-tag { left: auto; right: -4px; }
+.co.green .co-tag { background: var(--green-700); }
+.co.red .co-tag { background: var(--red-700); }
+.co.saffron .co-tag { background: var(--sun-500); color: var(--navy-950); }
+
+/* ---- a verdict: the portal's status banner (VALID, SEALED, SELECTED) at film scale. It lands with a short settle. */
+.f-status { position: absolute; display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0.18em; padding: 0.3em 0.62em 0.32em; border: 0.075em solid currentColor; border-radius: 0.14em; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; line-height: 1; white-space: nowrap; background: var(--paper); transform-origin: 0 50%; }
+.f-status small { display: block; font: 600 0.34em/1.1 var(--sans); letter-spacing: 0.1em; opacity: 0.85; }
+.f-status.green { color: var(--green-700); background: var(--green-100); }
+.f-status.red { color: var(--red-700); background: var(--red-100); }
+.f-status.navy { color: var(--navy-900); background: var(--blue-100); }
+.f-status.saffron { color: var(--amber-800); background: var(--sun-100); }
+.tone-ink .f-status.green, .tone-deep .f-status.green { color: var(--green-on-navy); background: rgba(95, 211, 160, 0.14); }
+.tone-ink .f-status.red, .tone-deep .f-status.red { color: var(--red-on-navy); background: rgba(255, 122, 130, 0.14); }
+.tone-ink .f-status.navy, .tone-deep .f-status.navy { color: #fff; background: rgba(255, 255, 255, 0.1); }
+.tone-ink .f-status.saffron, .tone-deep .f-status.saffron { color: var(--sun-400); background: rgba(242, 162, 26, 0.14); }
+
+/* ---- the change from one scene to the next: a saffron line carries the new scene across */
+.toverlay { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; pointer-events: none; }
+.wipebar { position: absolute; left: 0; top: 0; width: 10px; height: 1080px; background: var(--sun-500); display: none; }
+.wipebar.h { width: 1920px; height: 10px; }
+.scene { transform-origin: 50% 50%; }
+
+/* ---- the journey's header: the candidate, and a ten-step tracker in the portal's progress style (done = navy, now = saffron, to come = outline) */
+.jm { position: absolute; top: 108px; height: 14px; border-radius: 3px; background: var(--bg-strip); }
+.jm.done { background: var(--navy-800); }
+.jm.on { background: var(--sun-500); }
+.jl { position: absolute; top: 134px; width: 300px; margin-left: -150px; text-align: center; font: 700 24px/1 var(--sans); letter-spacing: 0.1em; text-transform: uppercase; white-space: nowrap; color: var(--navy-800); }
+.jtoken { position: absolute; top: 86px; display: none; }
