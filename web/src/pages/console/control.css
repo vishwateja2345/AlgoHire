@@ -56,15 +56,46 @@
   border-bottom: 1px solid var(--line);
 }
 .ctl-fig > div {
+  position: relative;
   min-width: 0;
-  padding: 12px 18px 12px 0;
+  padding: 12px 18px;
 }
 .ctl-fig > div + div {
-  padding-left: 18px;
   border-left: 1px solid var(--line);
+}
+.ctl-fig > div:hover {
+  background: var(--blue-50);
+}
+.ctl-fig > div:has(.ctl-cell:focus-visible) {
+  outline: 2px solid var(--blue-500);
+  outline-offset: -2px;
 }
 .ctl-fig dt {
   font-size: 0.9rem;
+}
+/* the label is the way into the tab and stretches over the whole cell; an action inside the cell stays clickable above it */
+.ctl-cell {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink-2);
+  text-align: left;
+  cursor: pointer;
+}
+.ctl-cell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.ctl-cell:focus-visible {
+  outline: none;
+}
+.ctl-fig .n button,
+.ctl-fig .n a {
+  position: relative;
+  z-index: 1;
 }
 .ctl-fig dd {
   margin: 0;
@@ -101,24 +132,65 @@
   list-style: none;
 }
 .ctl-att li {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: 5.4em minmax(0, 1fr) auto;
+  grid-template-areas: 'sev what act';
   align-items: center;
-  justify-content: space-between;
-  gap: 6px 16px;
-  padding: 6px 0;
+  gap: 4px 14px;
+  padding: 10px 0;
   border-top: 1px solid var(--line-2);
 }
 .ctl-att li:first-child {
   border-top: 0;
   padding-top: 0;
 }
+.ctl-sev {
+  grid-area: sev;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.ctl-what {
+  grid-area: what;
+  display: grid;
+  min-width: 0;
+}
+.ctl-what > span {
+  font-size: 0.92rem;
+  color: var(--ink-3);
+}
+.ctl-att li > .btn {
+  grid-area: act;
+  min-width: 6.5em;
+  justify-content: center;
+}
+.ctl-pair {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+}
+.ctl-overview {
+  container-type: inline-size;
+}
+@container (min-width: 960px) {
+  .ctl-pair {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 36px;
+    align-items: start;
+  }
+}
+@media (max-width: 560px) {
+  .ctl-att li {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'sev act' 'what what';
+  }
+}
 @media (max-width: 900px) {
   .ctl-fig {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .ctl-fig > div:nth-child(odd) {
-    padding-left: 0;
     border-left: 0;
   }
   .ctl-fig > div:nth-child(n + 3) {

@@ -3,10 +3,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
+import { desksFor } from '../../../lib/reference';
+import { useSession } from '../../../lib/session';
 import { fmtCount, fmtDay, fmtHm, fmtHms, fmtStamp, fromIstInput, plural, toIstInput } from '../../../lib/format';
 import { LineChart } from '../../../ui/charts';
 import { Dialog, useAsk } from '../../../ui/dialog';
-import { levelOf, stateText, useAttention, useStages } from './attention';
+import { STAGE_DESK, levelOf, stateText, useAttention, useStages } from './attention';
 import type { AttentionItem, Level, TabId } from './attention';
 import { SLOW_MS, useControl, useTick } from './data';
 import { evaluateInvariants, latestRate, waitingSeries } from './derive';
@@ -35,7 +37,7 @@ function Figure({ label, tab, go, value, unit, level, note, noteLevel }: { label
   return (
     <div>
       <dt>
-        <button type="button" className="linkbtn" onClick={() => go(tab)}>
+        <button type="button" className="ctl-cell" onClick={() => go(tab)}>
           {label}
         </button>
       </dt>
@@ -114,6 +116,7 @@ function Figures({ go }: { go: (t: TabId) => void }) {
 
 /* ------------------------------------------------------------------ what needs attention */
 function NextStep({ item, go }: { item: AttentionItem; go: (t: TabId) => void }) {
+  const named = item.next ? { 'aria-label': `${item.next.label}: ${item.what}, ${item.why}` } : {};
   const { overview, departments, examId } = useControl();
   const [search] = useSearchParams();
   const next = item.next;
@@ -123,7 +126,7 @@ function NextStep({ item, go }: { item: AttentionItem; go: (t: TabId) => void })
     const mock = search.get('mock');
     if (mock) target.searchParams.set('mock', mock);
     return (
-      <Link className="btn sm outline" to={target.pathname + target.search}>
+      <Link className="btn sm outline" to={target.pathname + target.search} {...named}>
         {next.label}
       </Link>
     );
@@ -131,7 +134,7 @@ function NextStep({ item, go }: { item: AttentionItem; go: (t: TabId) => void })
   const tab = next?.tab;
   if (tab) {
     return (
-      <button type="button" className="btn sm outline" onClick={() => go(tab)}>
+      <button type="button" className="btn sm outline" onClick={() => go(tab)} {...named}>
         {next.label}
       </button>
     );
@@ -149,9 +152,10 @@ function Items({ items, go }: { items: AttentionItem[]; go: (t: TabId) => void }
     <ul className="ctl-att">
       {items.map((item) => (
         <li key={item.id}>
-          <span className={levelClass(item.level)}>
-            <span className="sr-only">{item.level === 'bad' ? 'Problem: ' : 'Warning: '}</span>
-            <b>{item.what}</b>: {item.why}.
+          <span className={`ctl-sev ${levelClass(item.level)}`}>{item.level === 'bad' ? 'Problem' : 'Warning'}</span>
+          <span className="ctl-what">
+            <b>{item.what}</b>
+            <span>{item.why}.</span>
           </span>
           <NextStep item={item} go={go} />
         </li>
@@ -383,6 +387,13 @@ function Backlog() {
 /* ------------------------------------------------------------------ the process, stage by stage */
 function Stages() {
   const stages = useStages();
+  const { session } = useSession();
+  const [search] = useSearchParams();
+  const desks = desksFor(session?.role);
+  const deskOf = (id: string) => {
+    const path = STAGE_DESK[id as keyof typeof STAGE_DESK];
+    return path ? desks.find((d) => d.to === path) : undefined;
+  };
   return (
     <section aria-labelledby="ov-stages">
       <h2 id="ov-stages">The process, stage by stage</h2>
@@ -393,6 +404,9 @@ function Stages() {
               <th scope="col">Stage</th>
               <th scope="col">Main figure</th>
               <th scope="col">State</th>
+              <th scope="col">
+                <span className="sr-only">Open</span>
+              </th>
             </tr>
           </thead>
           <tbody>
@@ -408,6 +422,20 @@ function Stages() {
                     {stateText(s.tag)}
                     {s.note ? <div className="small">{s.note}</div> : flagged.length ? <div className="small">{flagged.map((l) => `${l.label}: ${l.value}`).join(', ')}</div> : null}
                   </td>
+                  <td className="r">
+                    {(() => {
+                      const desk = deskOf(s.id);
+                      if (!desk) return null;
+                      const target = new URL(desk.to, window.location.origin);
+                      const mock = search.get('mock');
+                      if (mock) target.searchParams.set('mock', mock);
+                      return (
+                        <Link to={target.pathname + target.search} aria-label={`Open ${desk.label}: ${s.label}`}>
+                          Open
+                        </Link>
+                      );
+                    })()}
+                  </td>
                 </tr>
               );
             })}
@@ -422,9 +450,11 @@ export default function Overview({ go }: { go: (tab: TabId) => void }) {
   return (
     <div className="ctl-stack ctl-overview">
       <Figures go={go} />
-      <Attention go={go} />
+      <div className="ctl-pair">
+        <Attention go={go} />
+        <Backlog />
+      </div>
       <ExamTime />
-      <Backlog />
       <Stages />
     </div>
   );
