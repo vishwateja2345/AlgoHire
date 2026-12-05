@@ -277,7 +277,13 @@ describe('operations endpoints', () => {
     await h.deliver(R, staged(x, 1, 1, T0));
     await h.deliver(R, rowsEvent(x, 1, [1]));
     const before = (await h.call('GET', `/api/v1/exams/${x}/readmodel/checksum`, { role: 'admin' })).body.checksum;
-    const r = await h.call('POST', `/api/v1/exams/${x}/readmodel/rebuild`, { role: 'admin' });
+    // nothing listens on the discard port, whatever else runs on this machine or inside this container network (a running ledger would answer)
+    const saved = process.env.SERVICE_URL_LEDGER;
+    process.env.SERVICE_URL_LEDGER = 'http://127.0.0.1:9';
+    const r = await h.call('POST', `/api/v1/exams/${x}/readmodel/rebuild`, { role: 'admin' }).finally(() => {
+      if (saved === undefined) delete process.env.SERVICE_URL_LEDGER;
+      else process.env.SERVICE_URL_LEDGER = saved;
+    });
     expect(r.status).toBe(503);
     expect(r.body.error.code).toBe('LEDGER_UNAVAILABLE');
     expect((await h.call('GET', `/api/v1/exams/${x}/readmodel/checksum`, { role: 'admin' })).body.checksum).toBe(before);
