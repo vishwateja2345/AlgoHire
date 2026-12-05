@@ -358,6 +358,18 @@ export default function Desk({ examId, centreId, onChangeCentre }: { examId: str
   const district = districtName(c.district);
   const place = c.address ? (district !== '—' && !c.address.includes(district) ? `${district} · ${c.address}` : c.address) : district === '—' ? '' : district;
   const sentence = current ? shiftSentence(current, nowMs) : '';
+  // with the camera open the answer sits under the preview, so it is in view while the cards are scanned
+  const answer = (
+    <Result
+      outcome={outcome}
+      markBusy={markBusy}
+      onMark={() => void markNow()}
+      onNext={() => {
+        setOutcome({ kind: 'idle' });
+        admitted.current = null;
+      }}
+    />
+  );
 
   return (
     <div className="ck-desk">
@@ -400,10 +412,7 @@ export default function Desk({ examId, centreId, onChangeCentre }: { examId: str
       {tab === 'scan' ? (
         <div className="ck-grid">
           <div className="ck-main">
-            <Result outcome={outcome} markBusy={markBusy} onMark={() => void markNow()} onNext={() => {
-              setOutcome({ kind: 'idle' });
-              admitted.current = null;
-            }} />
+            {camera ? null : answer}
             <Panel title="Check in a candidate" icon="qr">
               <div className="ck-modes">
                 <Btn icon="camera" disabled={camera} onClick={() => setCamera(true)}>
@@ -414,7 +423,11 @@ export default function Desk({ examId, centreId, onChangeCentre }: { examId: str
                 </Btn>
                 <input ref={fileRef} type="file" accept="image/*" hidden onChange={(e) => void onFile(e)} />
               </div>
-              {camera ? <VerifyCamera keepOpen onCode={readCode} onClose={() => setCamera(false)} onChooseImage={() => fileRef.current?.click()} /> : null}
+              {camera ? (
+                <VerifyCamera keepOpen onCode={readCode} onClose={() => setCamera(false)} onChooseImage={() => fileRef.current?.click()}>
+                  {answer}
+                </VerifyCamera>
+              ) : null}
               <form className="ck-type" onSubmit={submitTyped} noValidate>
                 <Field label="Roll number or card link" error={typedError || undefined} hint="Type the roll number printed on the admit card. A USB scanner can type the card link here.">
                   {(id) => (

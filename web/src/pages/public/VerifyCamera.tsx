@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { Alert, Btn } from '../../ui/comp';
 import { loadQrReader } from './card-qr';
 
@@ -15,8 +16,8 @@ function cameraError(error: unknown): string {
 
 const SCAN_INTERVAL_MS = 180;
 
-/** `keepOpen`: the camera stays on after a code is accepted (a desk checking one candidate after another); the caller ignores a card it has just read. */
-export default function VerifyCamera({ onCode, onClose, onChooseImage, keepOpen }: { onCode: (code: string) => boolean; onClose: () => void; onChooseImage: () => void; keepOpen?: boolean }) {
+/** `keepOpen`: the camera stays on after a code is accepted (a desk checking one candidate after another); the caller ignores a card it has just read. `children` sit between the preview and the buttons, so the answer is in view with the camera. */
+export default function VerifyCamera({ onCode, onClose, onChooseImage, keepOpen, children }: { onCode: (code: string) => boolean; onClose: () => void; onChooseImage: () => void; keepOpen?: boolean; children?: ReactNode }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const guideRef = useRef<HTMLSpanElement>(null);
@@ -156,6 +157,7 @@ export default function VerifyCamera({ onCode, onClose, onChooseImage, keepOpen 
           )}
         </>
       )}
+      {children}
       <div className="vscanner-actions">
         <Btn variant="outline" onClick={onClose}>{error ? 'Close scanner' : 'Stop camera'}</Btn>
         <Btn variant="outline" onClick={onChooseImage}>Choose a QR image</Btn>
