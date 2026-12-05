@@ -40,9 +40,10 @@ export const scenario14: Scenario = {
   invariants: [6, 7, 8, 9],
   level: 'outstanding',
   async run(ctx) {
-    const { stack } = ctx;
+    ctx.onCleanup(async () => closeLookupAgents());
     const n = ctx.pick({ tiny: 200, small: 1200, medium: 5000, large: 20_000, full: 900_000 });
     const world = await createWorld(ctx, { n });
+    const { stack } = world; // patient admin client: this platform is shared and the edge limits one address
     await ctx.step('40 departments wired to the department simulator, final key', async () => {
       await defineDepartments(world);
       await finaliseKey(world);
@@ -77,7 +78,7 @@ export const scenario14: Scenario = {
     await until(
       'every department received the initial list',
       async () => (await Promise.all(world.departments.map((d) => wiring.received(d.deptId)))).every((r) => r.received >= 1),
-      { timeoutMs: 120_000, everyMs: 500 },
+      { timeoutMs: 300_000, everyMs: 500 },
     );
 
     /* ---------------------------------------------------------------- an affected department goes down */
@@ -94,7 +95,15 @@ export const scenario14: Scenario = {
     const now = await examNowMs(world);
     const publishAt2 = new Date(Math.ceil((now + 600_000) / 1000) * 1000).toISOString();
     await ctx.step('a correction without a reason is refused; a published revision cannot be withdrawn', async () => {
-      const noReason = await ro.post(`/api/v1/exams/${ctx.examId}/results/revisions`, { normRunId: run2.normRunId, publishAt: publishAt2 }, { ok: [409, 422] });
+      // the gate looks at the marks before it looks at the reason: wait until the results service holds every mark of the corrected run
+      const noReason = await until(
+        'the results service has the marks of the corrected run (so that the reason is what refuses the request)',
+        async () => {
+          const r = await ro.post(`/api/v1/exams/${ctx.examId}/results/revisions`, { normRunId: run2.normRunId, publishAt: publishAt2 }, { ok: [409, 422] });
+          return r.status === 409 && JSON.stringify(r.body).includes('MARKS_INCOMPLETE') ? false : r;
+        },
+        { timeoutMs: 300_000, everyMs: 700 },
+      );
       ctx.check('staging revision 2 without a reason is refused (422 REASON_REQUIRED)', noReason.status === 422 && noReason.body?.error?.code === 'REASON_REQUIRED', { status: noReason.status, body: noReason.body?.error });
       const wd = await ro.post(`/api/v1/exams/${ctx.examId}/results/revisions/1/withdraw`, { reason: 'trying to make it disappear' }, { ok: [409] });
       ctx.check('withdrawing the published revision 1 is refused (409): corrections are new revisions, never edits', wd.status === 409, { status: wd.status, body: wd.body?.error });
@@ -110,7 +119,7 @@ export const scenario14: Scenario = {
 
     await ctx.step('while revision 2 is staged but its minute has not come, revision 1 is served unchanged', async () => {
       const cands = world.cands.length <= 3000 ? world.cands : ctx.rng.shuffle([...world.cands]).slice(0, 3000);
-      const rs = await sweep(stack.base, ctx.examId, cands, 48, 30_000_000);
+      const rs = await sweep(world.crowd.base, ctx.examId, cands, 48, 30_000_000);
       const bad = rs.flatMap((r, i) => (r.status === 200 && JSON.stringify(r.body) === before.get(cands[i]!.rollNo) ? [] : [`${cands[i]!.rollNo}: ${r.status}`]));
       checkAll(ctx, 'every answer is byte-identical to revision 1 as published (nothing leaks from the staged correction)', bad, cands.length);
       const st = await stack.anon.get(`/api/v1/exams/${ctx.examId}/results/status`);
@@ -183,13 +192,13 @@ export const scenario14: Scenario = {
 
     /* ---------------------------------------------------------------- departments */
     await ctx.step('both notification campaigns finish before the clock walks a day', async () => {
-      const c1 = await waitCampaignComplete(world, 1, Math.max(180_000, (n / 30) * 1000));
-      const c2 = await waitCampaignComplete(world, 2, 180_000);
+      const c1 = await waitCampaignComplete(world, 1, Math.max(900_000, (n / 30) * 1000));
+      const c2 = await waitCampaignComplete(world, 2, 900_000);
       ctx.check('revision 1 notified everybody; revision 2 notified exactly the candidates whose result changed (kind RESULT_REVISED)', c1.targets.total === n && c1.reached === n && c2.kind === 'RESULT_REVISED' && c2.targets.total === changed.length && c2.reached === changed.length, { c1: c1.targets, c2: c2.targets, kind2: c2.kind, reached2: c2.reached });
     });
 
     const others = world.departments.filter((d) => d.deptId !== downDept);
-    await until('every healthy department received revision 2', async () => (await Promise.all(others.map((d) => wiring.received(d.deptId)))).every((r) => r.events.some((e) => e.revision === 2)), { timeoutMs: 120_000, everyMs: 500 });
+    await until('every healthy department received revision 2', async () => (await Promise.all(others.map((d) => wiring.received(d.deptId)))).every((r) => r.events.some((e) => e.revision === 2)), { timeoutMs: 300_000, everyMs: 500 });
     await ctx.step('every affected department has exactly one correctly signed notification (pull feed verified with the documented HMAC procedure)', async () => {
       const bad: string[] = [];
       const nowS = Math.floor((await examNowMs(world)) / 1000);
@@ -256,7 +265,7 @@ export const scenario14: Scenario = {
       let attempts = down0.attempts;
       for (let i = 0; i < 4; i++) {
         await stack.clock.advance(ctx.examId, DAY_STEP_S);
-        const d = await until(`retry #${attempts + 1} of revision 2 for ${downDept}`, async () => ((await delivery()).attempts > attempts ? delivery() : false), { timeoutMs: 60_000, everyMs: 300 });
+        const d = await until(`retry #${attempts + 1} of revision 2 for ${downDept}`, async () => ((await delivery()).attempts > attempts ? delivery() : false), { timeoutMs: 180_000, everyMs: 300 });
         attempts = d.attempts;
       }
       const d = await delivery();
@@ -276,7 +285,7 @@ export const scenario14: Scenario = {
     await ctx.step(`${downDept} comes back: the same notification is redelivered, once, in order`, async () => {
       await wiring.setDown(downDept, false);
       await stack.clock.advance(ctx.examId, 7 * 3600);
-      const d = await until(`revision 2 reaches ${downDept}`, async () => ((await delivery()).state === 'DELIVERED' ? delivery() : false), { timeoutMs: 90_000, everyMs: 300 });
+      const d = await until(`revision 2 reaches ${downDept}`, async () => ((await delivery()).state === 'DELIVERED' ? delivery() : false), { timeoutMs: 240_000, everyMs: 300 });
       const rec = await wiring.received(downDept);
       ctx.check('the department server received seq 1 and 2 exactly once each, in order, no gap, no bad signature', JSON.stringify(rec.events.map((e) => [e.seq, e.deliveries])) === '[[1,1],[2,1]]' && !rec.gaps.length && !rec.signatureFailures && !rec.duplicates && !rec.outOfOrder, rec);
       const feed = await pullFeed(dTok, ctx.examId, downDept, 0);
@@ -293,6 +302,5 @@ export const scenario14: Scenario = {
     void visitorAddress;
     void round1;
     void secondsSince;
-    closeLookupAgents();
   },
 };

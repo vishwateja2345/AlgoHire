@@ -6,7 +6,7 @@ import { existsSync, readdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import YAML from 'yaml';
 import { z } from 'zod';
-import { SERVICE_PORTS } from '@ph/contracts';
+import { GATEWAY_ROUTES, SERVICE_PORTS } from '@ph/contracts';
 import type { RouteDef, ServiceDef } from '@ph/kernel';
 
 process.env.PH_DUMP_SERVICE_DEF = '1';
@@ -66,6 +66,8 @@ async function main(): Promise<void> {
   let count = 0;
   for (const { service, route: r } of all) {
     if (r.path.startsWith('/internal/') || service.startsWith('sim:')) continue; // internal + simulator control planes are documented elsewhere
+    const gatewayTarget = GATEWAY_ROUTES.find(({ match }) => match.test(r.path))?.service;
+    if (service !== 'gateway' && gatewayTarget !== service) continue;
     const params = [...r.path.matchAll(/:([A-Za-z0-9_]+)/g)].map((m) => m[1]!);
     const pschema = json(r.params) as { properties?: Record<string, unknown> } | undefined;
     const parameters: unknown[] = params.map((n) => ({ name: n, in: 'path', required: true, schema: (pschema?.properties?.[n] as object) ?? { type: 'string' } }));
@@ -90,6 +92,7 @@ async function main(): Promise<void> {
     if (r.rawBody) op.requestBody = { required: true, content: { 'application/octet-stream': { schema: { type: 'string', format: 'binary' } } } };
     else if (r.body) op.requestBody = { required: true, content: { 'application/json': { schema: json(r.body) } } };
     const key = toOpenApiPath(r.path);
+    if (paths[key]?.[r.method]) throw new Error(`Duplicate gateway operation ${r.method.toUpperCase()} ${key}`);
     (paths[key] ??= {})[r.method] = op;
     for (const t of (op.tags as string[])) if (!tagDescriptions.has(t)) tagDescriptions.set(t, '');
     count++;

@@ -18,7 +18,8 @@
  *      and equals the oracle;
  *   3. a FINAL normalisation is refused (409) with the blocking reason, and so is staging a result revision (publication gate), while
  *      items are unresolved - at the start, halfway through the transcription and while only corrupt images are left;
- *   4. transcription through the review API (claim conflict -> 409, repeating a decision is idempotent, a different one -> 409) gives the
+ *   4. transcription through the review API (claim conflict -> 409, a claim that lapses on the exam clock, a transcription of the wrong length refused
+ *      with 422, repeating a decision is idempotent, a different one -> 409) gives the
  *      sheet its score, equal to the oracle's for the transcribed answers, read by HUMAN;
  *   5. once the queue is drained (transcribed, voided, rescanned) the final normalisation is accepted, equals the oracle exactly, excludes the
  *      voided sheet, is withheld from candidates until results publishes it, and the publication gate no longer names scanning.
@@ -43,6 +44,8 @@ import {
   oracleNormalise,
   oracleRaw,
   oracleSheets,
+  candidateTokensOf,
+  mintToken,
   patient,
   planSheets,
   publishFirstKey,
@@ -60,7 +63,7 @@ import {
   waitScored,
   waitSheetsProcessed,
 } from '../lib/scanworld';
-import { mapPool } from '../lib/world';
+import { advanceExamClock, mapPool } from '../lib/world';
 import { until } from '../lib/http';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -156,7 +159,7 @@ export const scenario08: Scenario = {
         pub.status === 409 && pub.body?.error?.code === 'PREFLIGHT_FAILED' && !!scanning && (unreadableLeft === 0 || scanning.includes(`${unreadableLeft} unreadable`)),
         pub,
       );
-      const staged = (await w.staff.results.get(`${exam}/results/revisions`)).body.revisions as unknown[];
+      const staged = (await patient(() => w.staff.results.get(`${exam}/results/revisions`))).body.revisions as unknown[];
       ctx.eq(`${label}: nothing was staged`, staged.length, 0);
     };
     await ctx.step('finality and publication wait for the queue', async () => {
@@ -165,7 +168,7 @@ export const scenario08: Scenario = {
     });
 
     /* ------------------------------------------------------------ people work the queue */
-    const reviewers = await Promise.all([1, 2, 3].map((i) => w.stack.mint({ role: 'reviewer', sub: `reviewer-${i}`, name: `Reviewer ${i}` })));
+    const reviewers = await Promise.all([1, 2, 3].map((i) => mintToken(w, { role: 'reviewer', sub: `reviewer-${i}`, name: `Reviewer ${i}` })));
     const claimUrl = (id: string) => `${exam}/review/items/${id}/claim`;
     const resolveUrl = (id: string) => `${exam}/review/items/${id}/resolve`;
     const answersOf = (rollNo: string) => plan.expected[rollNo]!.responses;
@@ -192,19 +195,36 @@ export const scenario08: Scenario = {
       );
       ctx.check('a reviewer can open the stored image of each unreadable sheet: the PNG the hub rendered, which the OMR cannot decode', looked.every((l) => l.status === 200 && l.png && l.servedBytesMatchStoredHash && l.storedHashIsWhatTheHubRendered && l.machineCannotRead), looked);
       const first = queue[0]!;
-      const c1 = await reviewers[0]!.post(claimUrl(first.id), {});
+      const c1 = await patient(() => reviewers[0]!.post(claimUrl(first.id), {}));
       ctx.eq('the first reviewer holds the item', c1.body.state, 'CLAIMED');
       const c2 = await tryReq(() => reviewers[1]!.post(claimUrl(first.id), {}));
       ctx.check('a second reviewer cannot claim it (409 CLAIMED_BY_OTHER)', c2.status === 409 && c2.body?.error?.code === 'CLAIMED_BY_OTHER', c2);
       const r2 = await tryReq(() => reviewers[1]!.post(resolveUrl(first.id), { answers: answersOf(first.rollNo) }));
       ctx.check('... nor resolve it', r2.status === 409 && r2.body?.error?.code === 'CLAIMED_BY_OTHER', r2);
       const body = { answers: answersOf(first.rollNo), note: 'transcribed from the image' };
-      const done = await reviewers[0]!.post(resolveUrl(first.id), body);
+      const done = await patient(() => reviewers[0]!.post(resolveUrl(first.id), body));
       ctx.eq('the holder transcribes it', done.body.state, 'RESOLVED');
-      const again = await reviewers[0]!.post(resolveUrl(first.id), body);
+      const again = await patient(() => reviewers[0]!.post(resolveUrl(first.id), body));
       ctx.check('resolving again with the same decision is a replay (idempotent)', again.status === 200 && again.headers.get('idempotent-replay') === 'true', again.body);
       const other = await tryReq(() => reviewers[2]!.post(resolveUrl(first.id), { answers: answersOf(first.rollNo).replace(/^./, (c) => (c === 'A' ? 'B' : 'A')) }));
       ctx.check('a different decision about a resolved item is refused (409 ALREADY_RESOLVED)', other.status === 409 && other.body?.error?.code === 'ALREADY_RESOLVED', other);
+
+      // a human can be wrong or walk away: a bad transcription never reaches scoring, and a claim lapses on the EXAM clock
+      const second = queue[1]!;
+      await patient(() => reviewers[0]!.post(claimUrl(second.id), {}));
+      const short = await tryReq(() => reviewers[0]!.post(resolveUrl(second.id), { answers: answersOf(second.rollNo).slice(1) }));
+      ctx.check('a transcription of the wrong length is refused (422 WRONG_ANSWER_COUNT): nothing half-read reaches scoring', short.status === 422 && short.body?.error?.code === 'WRONG_ANSWER_COUNT', short);
+      const stillOpen = await sheetView(w, second.rollNo);
+      ctx.eq('... the sheet is still unreadable', stillOpen.status, 'UNREADABLE');
+      const blocked = await tryReq(() => reviewers[1]!.post(claimUrl(second.id), {}));
+      ctx.check('while the first reviewer holds the claim nobody else can take the item', blocked.status === 409 && blocked.body?.error?.code === 'CLAIMED_BY_OTHER', blocked);
+      await advanceExamClock(ctx, 11 * 60);
+      const taken = await patient(() => reviewers[1]!.post(claimUrl(second.id), {}));
+      ctx.eq('ten minutes of the exam clock later the claim has lapsed and a second reviewer holds the item', [taken.body.state, taken.body.claimedBy], ['CLAIMED', 'reviewer-2']);
+      const late = await tryReq(() => reviewers[0]!.post(resolveUrl(second.id), { answers: answersOf(second.rollNo) }));
+      ctx.check('the first reviewer, back from the break, cannot transcribe it over the second one (409 CLAIMED_BY_OTHER)', late.status === 409 && late.body?.error?.code === 'CLAIMED_BY_OTHER', late);
+      const resolved = await patient(() => reviewers[1]!.post(resolveUrl(second.id), { answers: answersOf(second.rollNo) }));
+      ctx.eq('the second reviewer transcribes it', resolved.body.state, 'RESOLVED');
     });
 
     const transcribe = async (item: (typeof queue)[number], k: number) => {
@@ -214,7 +234,7 @@ export const scenario08: Scenario = {
     };
     const tr0 = Date.now();
     await ctx.step(`three reviewers transcribe half of the queue (${half} of ${u})`, async () => {
-      await mapPool(queue.slice(1, half), 9, (item, k) => transcribe(item, k));
+      await mapPool(queue.slice(2, half), 9, (item, k) => transcribe(item, k));
       const s = await scanSummary(w);
       ctx.eq('the queue shrank by exactly what was resolved', s.coverage.unreadableOpen, u - half);
       await waitScored(w, 1, nReadable + half);
@@ -240,7 +260,7 @@ export const scenario08: Scenario = {
       await expectRefused('only the corrupt images are left', 0, v);
       const items = await reviewItems(w, { kind: 'CORRUPT', state: 'UNRESOLVED' });
       const voidItem = items.find((i) => i.rollNo === corruptVoid)!;
-      const res = await reviewers[0]!.post(resolveUrl(voidItem.id), { decision: 'VOID', note: 'image destroyed, candidate cannot be rescanned' });
+      const res = await patient(() => reviewers[0]!.post(resolveUrl(voidItem.id), { decision: 'VOID', note: 'image destroyed, candidate cannot be rescanned' }));
       ctx.eq('the reviewer voided the sheet', res.body.state, 'RESOLVED');
       const rescan = (await runHubJobs(w, [{ hubId: 'HUB-RESCAN', batchId: 'rescan-1', sheets: [rescanOf(specOf.get(corruptRescan)!)], concurrency: 1 }]))[0]!;
       ctx.check('the hub rescanned the other one (the clean image replaced the corrupt one)', rescan.state === 'DONE' && rescan.replaced === 1 && rescan.errors.length === 0, rescan);
@@ -272,9 +292,9 @@ export const scenario08: Scenario = {
     await ctx.step('nobody sees marks of the final run before publication; the publication gate no longer names scanning', async () => {
       const transcribed = w.byRoll.get(unreadable[0]!)!;
       const machine = w.byRoll.get(readable[0]!)!;
-      const tokens = await w.stack.candidateTokens([transcribed.candidateId, machine.candidateId]);
-      const mineTranscribed = (await tokens.get(transcribed.candidateId)!.get(`${exam}/scoring/marks/me`)).body;
-      const mineMachine = (await tokens.get(machine.candidateId)!.get(`${exam}/scoring/marks/me`)).body;
+      const tokens = await candidateTokensOf(w, [transcribed.candidateId, machine.candidateId]);
+      const mineTranscribed = (await patient(() => tokens.get(transcribed.candidateId)!.get(`${exam}/scoring/marks/me`))).body;
+      const mineMachine = (await patient(() => tokens.get(machine.candidateId)!.get(`${exam}/scoring/marks/me`))).body;
       ctx.check('the transcribed candidate sees no normalised mark yet (final run not published), only the raw history', mineTranscribed.marks.length === 0 && mineTranscribed.rawHistory.length === 1, mineTranscribed);
       ctx.check('the other candidate sees the provisional mark only, never the final one', mineMachine.marks.length === 1 && mineMachine.marks[0].final === false, mineMachine.marks);
       const at = await publishAt();

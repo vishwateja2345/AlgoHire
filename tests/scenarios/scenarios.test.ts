@@ -10,8 +10,10 @@ import { SCENARIOS } from '../../scenarios/scenarios';
  *
  *   BASE_URL=http://localhost:8080 SCENARIO_SEED=1 SCENARIO_SCALE=tiny npx vitest run --project scenarios
  *   SCENARIO_ONLY=4,11 ...   to select scenarios
+ * (vitest itself defines BASE_URL as "/" when the variable is not set: only an absolute http(s) address is taken, otherwise localhost:8080.)
  */
-const base = process.env.BASE_URL ?? 'http://localhost:8080';
+const configured = process.env.SCENARIO_BASE_URL ?? process.env.BASE_URL ?? '';
+const base = /^https?:\/\//.test(configured) ? configured : 'http://localhost:8080';
 const seed = process.env.SCENARIO_SEED ?? '1';
 const scale = process.env.SCENARIO_SCALE ?? 'tiny';
 const only = process.env.SCENARIO_ONLY?.split(',').map(Number);

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { EVENTS_EXCHANGE, registry } from '@ph/contracts';
+import { connect } from 'amqplib';
+import { EVENTS_EXCHANGE, RETRY, registry } from '@ph/contracts';
 import type { Envelope, QueueDef } from '@ph/contracts';
 import { Broker, ConsumerHost, DOWNCAST_HEADER, OutboxRelay, SystemClock, createLogger, createRedis, createTestDb, emit, setDualPublish, setRuntime, sleep } from '@ph/kernel';
 import type { Redis, TestDb } from '@ph/kernel';
@@ -16,7 +17,12 @@ const AMQP = process.env.AMQP_URL ?? 'amqp://ph:ph@localhost:5672';
 const REDIS = process.env.REDIS_URL ?? 'redis://localhost:6379';
 const log = createLogger('kernel-dual-publish-test', 'test', 'error');
 const uniq = () => randomUUID().slice(0, 8);
-const eventQueue = (name: string, bindings: QueueDef['bindings']): QueueDef => ({ name: `test.events.${name}.${uniq()}`, owner: 'test', kind: 'events', bindings, prefetch: 5, description: 'test' });
+const made: string[] = [];
+const eventQueue = (name: string, bindings: QueueDef['bindings']): QueueDef => {
+  const q: QueueDef = { name: `test.events.${name}.${uniq()}`, owner: 'test', kind: 'events', bindings, prefetch: 5, description: 'test' };
+  made.push(q.name);
+  return q;
+};
 
 async function until(cond: () => boolean | Promise<boolean>, ms = 15_000, step = 50): Promise<void> {
   const t0 = Date.now();
@@ -50,6 +56,11 @@ describe('dual publishing and consumers that understand both versions', () => {
     await setDualPublish(redis, 'card.issued', []).catch(() => undefined);
     redis.disconnect();
     await db.drop();
+    // the queues (retry tiers and dead-letter queue included) hold messages: the global teardown only removes idle ones
+    const conn = await connect(AMQP);
+    const ch = await conn.createChannel();
+    for (const base of made) for (const name of [base, `${base}.dlq`, ...RETRY.tiersMs.map((_, i) => `${base}.retry.${i + 1}`)]) await ch.deleteQueue(name).catch(() => undefined);
+    await conn.close();
   });
 
   const harness = async () => {

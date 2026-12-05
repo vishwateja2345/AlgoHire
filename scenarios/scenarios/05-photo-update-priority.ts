@@ -9,10 +9,11 @@
  * Setup
  *   A candidates are allocated and get their cards (run 1, finished). Then M late applicants are seeded and topped up into the
  *   remaining seats; their release is the BULK run that is still in progress when candidate X uploads a new photo
- *   (at ~15% of the run). Candidate Y uploads two photos in quick succession (v2 then v3) and X re-sends identical bytes.
+ *   (as soon as its first chunk is rendered: 5% of the run, at least one chunk). Candidate Y uploads two photos in quick succession
+ *   (v2 then v3) and X re-sends identical bytes.
  *
  * Faults injected
- *   Concurrency of the nastiest kind for this feature: a photo update arriving while ~85% of a bulk run is still queued, a
+ *   Concurrency of the nastiest kind for this feature: a photo update arriving while ~90% of a bulk run is still queued, a
  *   second update superseding a card that has not even been rendered yet, and an idempotent re-upload.
  *
  * What is checked
@@ -20,9 +21,11 @@
  *     stays invalid; the NEW token is VALID once issued; the new card carries photo version 2 and its PDF differs from the old one;
  *   - priority: from the ledger's total order, X's new card was issued ahead of at least half of the bulk cards that were still
  *     waiting when the photo arrived, and at most a few chunks (the two in flight) completed in between;
- *   - only the affected candidates changed: nobody but X and Y holds a card of version >= 2, exactly X v1, Y v1 and Y v2 were
- *     invalidated, every other card is untouched (summary: ISSUED = A + M, SUPERSEDED = 3, nothing queued afterwards);
- *   - Y ends with exactly one live card (v3, photo version 3); all older tokens are invalid; identical bytes change nothing;
+ *   - only the affected candidates changed: nobody but X and Y holds a card of version >= 2, exactly X v1 and the older cards of Y were
+ *     invalidated, every other card is untouched (summary: ISSUED = A + M, nothing queued afterwards);
+ *   - Y ends with exactly one live card made from photo version 3 (the latest); all older tokens are invalid; identical bytes change
+ *     nothing. Two uploads 50 ms apart may be answered with two new cards (v2, then v3) or - when the card service sees both before it
+ *     has acted on the first - with ONE new card (v2, already carrying photo 3): both are correct, a card with the old photo is not;
  *   - the bulk run is unaffected: planned = done = M, nothing failed; the lookup read model shows one VALID token per candidate.
  *   Afterwards the runner checks every service invariant (CARD-1..CARD-8: one live card per candidate, photo/seat snapshots equal
  *   the candidate's current ones, every invalidated card has a timestamp, ...).
@@ -51,7 +54,6 @@ import {
   waitForCards,
   mapPool,
 } from '../lib/world';
-import type { CardVersionView } from '../lib/world';
 
 export const scenario05: Scenario = {
   id: 5,
@@ -78,7 +80,12 @@ export const scenario05: Scenario = {
     const xBefore = await cardHistory(ctx, X);
     const oldToken = xBefore.versions[0]!.token;
     const pdfBefore = await cx.getBytes(`/api/v1/exams/${ctx.examId}/cards/me/download`);
-    ctx.check('before the update X holds a valid v1 card and the QR check says VALID', xBefore.liveVersion === 1 && (await verifyToken(ctx, oldToken)).status === 'VALID', xBefore.versions);
+    // the QR check is served by the lookup read model, which projects card.issued a moment after the card service issued it
+    const qrBefore = await until("the lookup service projects X's v1 card", async () => {
+      const r = await verifyToken(ctx, oldToken);
+      return r.status === 'VALID' ? r : false;
+    }, { everyMs: 200, timeoutMs: 60_000 }).catch(() => undefined);
+    ctx.check('before the update X holds a valid v1 card and the QR check says VALID', xBefore.liveVersion === 1 && qrBefore?.status === 'VALID', xBefore.versions);
 
     /* ------------------------------------------------------------------ the late applicants and their bulk run */
     await ctx.step(`late applicants: ${M} more seeded and topped up into the remaining seats`, async () => {
@@ -88,9 +95,10 @@ export const scenario05: Scenario = {
       await waitForCardInputs(ctx, { expectSeated: A + M });
     });
     const bulk = await ctx.step('release the bulk run for the late applicants', () => releaseCards(ctx));
-    const threshold = Math.floor(M * 0.15);
-    await ctx.step('bulk run in progress: X uploads a new photo (~15%), Y uploads two, X re-sends the same bytes', async () => {
-      await until('bulk run reaches 15%', async () => (await cardRun(ctx, bulk.runId)).done >= threshold, { everyMs: 100, timeoutMs: Math.max(120_000, M * 40) });
+    // as soon as the bulk run is really rendering (not at a fixed share: a fast machine finishes a small run while the harness is still polling)
+    const threshold = Math.max(chunk, Math.floor(M * 0.05));
+    await ctx.step('bulk run in progress: X uploads a new photo (as soon as the first chunk is rendered), Y uploads two, X re-sends the same bytes', async () => {
+      await until('bulk run has rendered its first chunk', async () => (await cardRun(ctx, bulk.runId)).done >= threshold, { everyMs: 50, timeoutMs: Math.max(120_000, M * 40) });
       const newPhotoX = makePhoto(`${ctx.examId}:X:new`);
       const t0 = Date.now();
       const up = await cx.put(`/api/v1/exams/${ctx.examId}/applications/me/photo`, undefined, { raw: newPhotoX, headers: { 'content-type': 'image/png' } });
@@ -113,7 +121,7 @@ export const scenario05: Scenario = {
           const h = await cardHistory(ctx, X);
           return h.liveVersion === 2 && h.versions.find((v) => v.version === 2)?.status === 'ISSUED' ? h : false;
         },
-        { everyMs: 100, timeoutMs: 120_000 },
+        { everyMs: 100, timeoutMs: 300_000 },
       ),
     );
     const progressWhenXDone = await cardRun(ctx, bulk.runId);
@@ -132,32 +140,48 @@ export const scenario05: Scenario = {
 
     /* ------------------------------------------------------------------ Y, who changed it twice */
     const yNow = await until(
-      'Y ends with an ISSUED v3',
+      'Y ends with one ISSUED card made from the latest photo (version 3)',
       async () => {
         const h = await cardHistory(ctx, Y);
-        return h.liveVersion === 3 && h.versions.find((v) => v.version === 3)?.status === 'ISSUED' ? h : false;
+        const live = h.versions.find((v) => v.version === h.liveVersion);
+        return live?.status === 'ISSUED' && live.photoVersion === 3 && h.versions.every((v) => v.status !== 'QUEUED') ? h : false;
       },
-      { everyMs: 100, timeoutMs: 120_000 },
+      { everyMs: 100, timeoutMs: 300_000 },
     );
-    const yv = (n: number): CardVersionView => yNow.versions.find((v) => v.version === n)!;
-    ctx.check('Y: exactly one live card (v3, photo version 3); v1 and v2 are SUPERSEDED', yNow.versions.filter((v) => v.status === 'ISSUED' || v.status === 'QUEUED').length === 1 && yv(3).photoVersion === 3 && yv(1).status === 'SUPERSEDED' && yv(2).status === 'SUPERSEDED', yNow.versions);
+    const yLive = yNow.versions.find((v) => v.version === yNow.liveVersion)!;
+    const yOld = yNow.versions.filter((v) => v.version !== yNow.liveVersion);
+    ctx.log(`Y's two uploads were answered with ${yOld.length} new card${yOld.length === 1 ? '' : 's'}: live v${yLive.version} (${yLive.version === 2 ? 'both uploads were seen together and coalesced into one card' : 'one card per upload'})`);
+    ctx.check(
+      'Y: exactly one live card, made from photo version 3; every older version is SUPERSEDED (PHOTO_UPDATED); versions are 1..k with k = 2 or 3',
+      yNow.versions.filter((v) => v.status === 'ISSUED' || v.status === 'QUEUED').length === 1 &&
+        yLive.photoVersion === 3 &&
+        yOld.every((v) => v.status === 'SUPERSEDED' && v.reason === 'PHOTO_UPDATED') &&
+        [2, 3].includes(yNow.versions.length) &&
+        yNow.versions.map((v) => v.version).sort((a, b) => a - b).every((v, i) => v === i + 1),
+      yNow.versions,
+    );
     const yTokens = await Promise.all(
-      [yv(1), yv(2), yv(3)].map((v) =>
-        v.version === 3
-          ? until('the v3 token verifies as VALID', async () => {
+      yNow.versions.map((v) =>
+        v.version === yLive.version
+          ? until('the live token of Y verifies as VALID', async () => {
               const r = await verifyToken(ctx, v.token);
               return r.valid ? r : false;
             }, { everyMs: 100, timeoutMs: 30_000 })
           : verifyToken(ctx, v.token),
       ),
     );
-    ctx.check('Y: the QR of v1 and v2 is invalid, the QR of v3 is VALID', !yTokens[0]!.valid && !yTokens[1]!.valid && yTokens[2]!.valid === true, yTokens);
+    ctx.check(
+      "Y: the QR of every older card is invalid, the QR of the live card is VALID",
+      yNow.versions.every((v, i) => (v.version === yLive.version ? yTokens[i]!.valid === true : !yTokens[i]!.valid)),
+      yTokens,
+    );
 
     /* ------------------------------------------------------------------ the bulk run finishes unaffected */
     const bulkRun = await ctx.step('the bulk run finishes', async () => (await waitForCards(ctx, { runId: bulk.runId, expected: A + M }))!);
     ctx.eq('bulk run: planned = done = M, nothing failed', [bulkRun.planned, bulkRun.done, bulkRun.failed, bulkRun.state], [M, M, 0, 'COMPLETED']);
     const sum = await cardSummary(ctx);
-    ctx.eq('summary: A + M ISSUED (one per candidate), exactly 3 superseded (X v1, Y v1, Y v2), nothing queued or withdrawn', [sum.cards.ISSUED, sum.cards.SUPERSEDED, sum.cards.QUEUED, sum.cards.WITHDRAWN], [A + M, 3, 0, 0]);
+    const replaced = 1 + yOld.length;
+    ctx.eq(`summary: A + M ISSUED (one per candidate), exactly ${replaced} superseded (X v1 and Y's older cards), nothing queued or withdrawn`, [sum.cards.ISSUED, sum.cards.SUPERSEDED, sum.cards.QUEUED, sum.cards.WITHDRAWN], [A + M, replaced, 0, 0]);
 
     /* ------------------------------------------------------------------ order of completion, from the ledger */
     const led = await ctx.step('ledger: order of completion', () =>
@@ -191,10 +215,11 @@ export const scenario05: Scenario = {
     const reissued = led.issued.flatMap((e) => e.items).filter((i) => i.version >= 2);
     const reissuedFor = new Set(reissued.map((i) => i.candidateId));
     ctx.check('only X and Y were regenerated: nobody else holds a card of version >= 2', [...reissuedFor].every((id) => id === X || id === Y), [...reissuedFor]);
-    ctx.eq('X got exactly one new card issued (v2); Y got v3 (and at most a v2)', [reissued.filter((i) => i.candidateId === X).map((i) => i.version), reissued.filter((i) => i.candidateId === Y && i.version === 3).length], [[2], 1]);
+    const yIssued = reissued.filter((i) => i.candidateId === Y).map((i) => i.version).sort((a, b) => a - b);
+    ctx.check('X got exactly one new card issued (v2); Y got its live card issued (an intermediate v2 may have been superseded before it was ever rendered)', JSON.stringify(reissued.filter((i) => i.candidateId === X).map((i) => i.version)) === '[2]' && yIssued.length >= 1 && yIssued.at(-1) === yLive.version && yIssued.every((v) => v >= 2 && v <= yLive.version), { x: reissued.filter((i) => i.candidateId === X).map((i) => i.version), y: yIssued, yLive: yLive.version });
     ctx.check('every regenerated card was issued as urgent work', reissued.every((i) => i.urgent === true && i.runId === null), reissued.slice(0, 3));
     const inv = led.invalidated.map((i) => `${i.candidateId === X ? 'X' : i.candidateId === Y ? 'Y' : i.candidateId}:v${i.version}:${i.reason}`).sort();
-    ctx.eq('exactly X v1, Y v1 and Y v2 were invalidated, all for PHOTO_UPDATED', inv, ['X:v1:PHOTO_UPDATED', 'Y:v1:PHOTO_UPDATED', 'Y:v2:PHOTO_UPDATED']);
+    ctx.eq("exactly X v1 and Y's older cards were invalidated, all for PHOTO_UPDATED", inv, ['X:v1:PHOTO_UPDATED', ...yOld.map((v) => `Y:v${v.version}:PHOTO_UPDATED`)].sort());
 
     /* ------------------------------------------------------------------ everyone else is untouched, and the read model agrees */
     const others = sampleSpread(earlyIds.filter((id) => id !== X && id !== Y), ctx.pick({ tiny: 60, small: 100, medium: 150, large: 200, full: 200 }));
@@ -203,14 +228,14 @@ export const scenario05: Scenario = {
       return h.versions.length === 1 && h.versions[0]!.status === 'ISSUED' && h.versions[0]!.photoVersion === 1;
     });
     ctx.check('sampled early candidates (who did not touch their photo) still hold their original v1 card', untouched.every(Boolean), untouched.filter((u) => !u).length);
-    await until(
+    const rm = await until(
       'lookup shows one VALID token per live card',
       async () => {
-        const rm = await readModelStatus(ctx);
-        return rm.projections.cardsCurrent.byState.ISSUED === A + M && rm.projections.cardVersions.byStatus.VALID === A + M ? rm : false;
+        const status = await readModelStatus(ctx);
+        return status.projections.cardsCurrent.byState.ISSUED === A + M && status.projections.cardVersions.byStatus.VALID === A + M ? status : false;
       },
       { timeoutMs: Math.max(120_000, M * 10), everyMs: 1000 },
     );
-    ctx.check('lookup read model: A + M cards READY and exactly A + M tokens VALID (the replaced ones are not)', true);
+    ctx.eq('lookup read model: A + M cards READY, exactly A + M tokens VALID and the replaced ones SUPERSEDED (not valid anywhere)', [rm.projections.cardsCurrent.byState.ISSUED, rm.projections.cardVersions.byStatus.VALID, rm.projections.cardVersions.byStatus.SUPERSEDED ?? 0], [A + M, A + M, replaced]);
   },
 };

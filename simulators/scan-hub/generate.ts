@@ -92,12 +92,12 @@ export const defaultShiftOf = (rollNo: string): number => {
 /** Candidate answers: mostly A-D, some blanks and multi-marks, like a real answer sheet. */
 export function answersFor(examId: string, seed: string, rollNo: string, questions = EXAM_FACTS.questionsPerShift, blankRate = 0.06, multiMarkRate = 0.03): string {
   const r = rng(`${seed}:${examId}:${rollNo}:answers`);
-  let out = '';
+  const out: string[] = [];
   for (let q = 0; q < questions; q++) {
     const x = r();
-    out += x < blankRate ? '-' : x < blankRate + multiMarkRate ? '*' : 'ABCD'[Math.floor(r() * 4)];
+    out.push(x < blankRate ? '-' : x < blankRate + multiMarkRate ? '*' : 'ABCD'[Math.floor(r() * 4)]!);
   }
-  return out;
+  return out.join('');
 }
 
 export function buildSheetBatch(o: BuildSheetBatchOptions): BatchPlan {
@@ -108,20 +108,22 @@ export function buildSheetBatch(o: BuildSheetBatchOptions): BatchPlan {
     return { rollNo, shift };
   });
   const n = entries.length;
-  // deterministic ranking: the same rolls are chosen for a given seed whatever else is in the list
-  const ranked = (kind: string) => [...entries].sort((a, b) => h32(`${seed}:${o.examId}:${kind}:${a.rollNo}`) - h32(`${seed}:${o.examId}:${kind}:${b.rollNo}`) || (a.rollNo < b.rollNo ? -1 : 1));
+  // Rank by one deterministic hash per roll, with the roll number as the tie-breaker.
+  const ranked = (kind: string, count: number, excluded: (roll: string) => boolean) => {
+    if (count === 0) return [];
+    return entries
+      .filter(({ rollNo }) => !excluded(rollNo))
+      .map(({ rollNo }) => ({ rollNo, order: h32(`${seed}:${o.examId}:${kind}:${rollNo}`) }))
+      .sort((a, b) => a.order - b.order || (a.rollNo < b.rollNo ? -1 : a.rollNo > b.rollNo ? 1 : 0))
+      .slice(0, count)
+      .map(({ rollNo }) => rollNo);
+  };
   const take = (count: number | undefined, rate: number | undefined) => Math.max(0, Math.min(n, count ?? Math.round((rate ?? 0) * n)));
 
   const absent = new Set<string>(o.absentRolls ?? []);
-  for (const e of ranked('absent').slice(0, take(o.absentCount, o.absentRate))) absent.add(e.rollNo);
-  const rest = () => ranked('unreadable').filter((e) => !absent.has(e.rollNo));
-  const unreadable = new Set(rest().slice(0, take(o.unreadableCount, o.unreadableRate)).map((e) => e.rollNo));
-  const corrupt = new Set(
-    ranked('corrupt')
-      .filter((e) => !absent.has(e.rollNo) && !unreadable.has(e.rollNo))
-      .slice(0, take(o.corruptCount, o.corruptRate))
-      .map((e) => e.rollNo),
-  );
+  for (const rollNo of ranked('absent', take(o.absentCount, o.absentRate), () => false)) absent.add(rollNo);
+  const unreadable = new Set(ranked('unreadable', take(o.unreadableCount, o.unreadableRate), (rollNo) => absent.has(rollNo)));
+  const corrupt = new Set(ranked('corrupt', take(o.corruptCount, o.corruptRate), (rollNo) => absent.has(rollNo) || unreadable.has(rollNo)));
 
   const questions = o.questions ?? EXAM_FACTS.questionsPerShift;
   const modes = o.degradeModes?.filter((d) => d !== 'none') ?? DEGRADES.filter((d) => d !== 'none');
@@ -132,12 +134,14 @@ export function buildSheetBatch(o: BuildSheetBatchOptions): BatchPlan {
 
   for (const e of entries) {
     const responses = answersFor(o.examId, seed, e.rollNo, questions, o.blankRate, o.multiMarkRate);
-    const pick = rng(`${seed}:${o.examId}:${e.rollNo}:kind`);
     const kind: SheetKind = absent.has(e.rollNo) ? 'ABSENT' : unreadable.has(e.rollNo) ? 'UNREADABLE' : corrupt.has(e.rollNo) ? 'CORRUPT' : 'OK';
     const spec: SheetSpec = { rollNo: e.rollNo, shift: e.shift, responses };
     const exp: ExpectedSheet = { rollNo: e.rollNo, shift: e.shift, responses, kind };
-    if (kind === 'UNREADABLE') spec.degrade = exp.degrade = modes[Math.floor(pick() * modes.length)]!;
-    if (kind === 'CORRUPT') spec.corrupt = exp.corrupt = kinds[Math.floor(pick() * kinds.length)]!;
+    if (kind === 'UNREADABLE' || kind === 'CORRUPT') {
+      const pick = rng(`${seed}:${o.examId}:${e.rollNo}:kind`)();
+      if (kind === 'UNREADABLE') spec.degrade = exp.degrade = modes[Math.floor(pick * modes.length)]!;
+      else spec.corrupt = exp.corrupt = kinds[Math.floor(pick * kinds.length)]!;
+    }
     expected[e.rollNo] = exp;
     plan[kind === 'OK' ? 'ok' : (kind.toLowerCase() as 'unreadable' | 'corrupt' | 'absent')].push(e.rollNo);
     if (kind !== 'ABSENT' || o.includeAbsentSheets) sheets.push(spec);

@@ -9,6 +9,10 @@ coverage/
 test-results/
 tmp/
 loadtest/results/
+/.hlogs/
+/scratch-*.mjs
+/tests/integration/admitcards-bundle-tmp*/
+/tests/integration/zz-scratch-*.test.ts
 /scratch/
 /scratch-w1/
 /scenarios/_scratch.ts

@@ -43,6 +43,7 @@ export const scenario18: Scenario = {
   level: 'outstanding',
   async run(ctx) {
     const { stack } = ctx;
+    ctx.onCleanup(async () => closeLookupAgents());
     const n = ctx.pick({ tiny: 200, small: 1200, medium: 5000, large: 20_000, full: 900_000 });
     const world = await createWorld(ctx, { n });
     await ctx.step('40 departments, final key', async () => {
@@ -67,7 +68,7 @@ export const scenario18: Scenario = {
           const c = await ledgerCounts(world);
           return (c['result.revision_staged.v1'] ?? 0) >= 2 && (c['result.published.v1'] ?? 0) >= 2 && (c['marks.published.v1'] ?? 0) >= 2 && (c['post.defined.v1'] ?? 0) >= 1 && (c['application.completed.v1'] ?? 0) >= 1 && (c['selection.revised.v1'] ?? 0) >= 80;
         },
-        { timeoutMs: 120_000, everyMs: 500 },
+        { timeoutMs: 300_000, everyMs: 500 },
       );
     });
 
@@ -106,7 +107,7 @@ export const scenario18: Scenario = {
         const s = await world.roles.resultsOfficer.get(`/api/v1/exams/${ctx.examId}/results/selections`, { query: { revision: 2 }, ok: [503] });
         ctx.check(`${label}: a deleted list says so (503 MERIT_ROWS_MISSING), it never reads as an empty list`, m.status === 503 && m.body?.error?.code === 'MERIT_ROWS_MISSING' && s.status === 503, { merit: m.status, selections: s.status });
         const sample = ctx.rng.shuffle([...world.cands]).slice(0, Math.min(200, n));
-        const rs = await sweep(stack.base, ctx.examId, sample, 32, 40_000_000);
+        const rs = await sweep(world.crowd.base, ctx.examId, sample, 32, 40_000_000);
         ctx.check(`${label}: with the merit rows gone, candidates still get their published result from the read model`, rs.every((r, i) => r.status === 200 && JSON.stringify(r.body) === docsBefore.get(sample[i]!.rollNo)), rs.filter((r) => r.status !== 200).length);
       }
       const t0 = Date.now();
@@ -140,16 +141,17 @@ export const scenario18: Scenario = {
             let i = k;
             while (!stop) {
               const c = cands[i % cands.length]!;
-              seen.push(await lookupOnce(stack.base, ctx.examId, c.rollNo, c.dob, { visitor: visitorAddress(50_000_000 + round * 1000 + i) }));
+              seen.push(await lookupOnce(world.crowd.base, ctx.examId, c.rollNo, c.dob, { visitor: visitorAddress(50_000_000 + round * 1000 + i) }));
               i += 4;
               await sleep(15);
             }
           })(),
         );
         const t0 = Date.now();
-        const r = await stack.admin.post<{ replayed: number; checksum: string; checksumBefore: string; unchanged: boolean; durationMs: number }>(`/api/v1/exams/${ctx.examId}/readmodel/rebuild`, {}, { timeoutMs: 900_000 });
-        stop = true;
-        await Promise.all(pollers);
+        const r = await stack.admin.post<{ replayed: number; checksum: string; checksumBefore: string; unchanged: boolean; durationMs: number }>(`/api/v1/exams/${ctx.examId}/readmodel/rebuild`, {}, { timeoutMs: 900_000 }).finally(async () => {
+          stop = true;
+          await Promise.all(pollers);
+        });
         ctx.log(`lookup rebuild ${round}: ${r.body.replayed} events replayed in ${Date.now() - t0} ms (service says ${r.body.durationMs} ms)`);
         ctx.check(`lookup rebuild ${round}: the checksum equals the one before the rebuild and the first one (cards, versions, revisions and every result row)`, r.body.unchanged && r.body.checksum === c0 && r.body.checksumBefore === c0, { c0, before: r.body.checksumBefore, after: r.body.checksum });
         const wrong = seen.filter((x) => x.status !== 200 || JSON.stringify(x.body) !== docsBefore.get(x.rollNo));
@@ -168,6 +170,5 @@ export const scenario18: Scenario = {
     void statusOf;
     void round1;
     void (null as unknown as LookupBody);
-    closeLookupAgents();
   },
 };

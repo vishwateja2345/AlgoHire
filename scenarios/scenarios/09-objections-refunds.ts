@@ -10,7 +10,9 @@
  *   (N questions = N x ₹100, one payment) at the simulated bank, and the objections become FILED when the payment is captured. Then the key experts
  *   publish a REVISED key that changes the answer of some of the contested questions, accepts a second answer for some and drops some; the keys service
  *   decides every FILED objection in that same step (rule D4: upheld iff the contested question's key entry changed) and payments refunds the upheld
- *   ones ₹100 each.
+ *   ones ₹100 each. A fifth of the candidates are slow payers: their objections are filed and their orders created before the revision, but their money
+ *   only reaches the bank WHILE the revised key is being published (each of their batches is decided exactly once: by the publication if their money
+ *   had landed, otherwise by their own payment, against the newest key at once).
  *
  * Injected faults
  *   - payment gateway simulator: EVERY callback (payment captured, refund processed) is delivered twice with the same event id, the second copy an
@@ -18,7 +20,8 @@
  *   - chaos: the payments worker is SIGKILLed while the decisions are processed - after the effects of a message committed and before it was
  *     acknowledged (redelivery), before the next message started, and at a random moment - up to 3 times (the supervisor / docker restarts it);
  *   - the decision is asked for again (POST objections/decide) and reconciliation is forced twice after everything settled;
- *   - a candidate double-clicks "pay" (a second request with another Idempotency-Key) and re-sends the filing request.
+ *   - a candidate double-clicks "pay" (a second request with another Idempotency-Key), re-sends the filing request, and objects again to a question
+ *     already objected to (one objection per question: refused, nothing created).
  *
  * Checked (independent oracle: the objections the scenario filed, the key diff, ₹100/question; the gateway simulator's `_stats` as ground truth)
  *   fee per batch = questions x ₹100 and charged once (one CHARGE per batch, one capture per receipt at the bank); the decisions equal the oracle's
@@ -39,6 +42,7 @@ import {
   createWorld,
   examNow,
   ledgerEvents,
+  candidateTokensOf,
   patient,
   publishFirstKey,
   randomKey,
@@ -156,6 +160,11 @@ export const scenario09: Scenario = {
     const nBatches = filings.length;
     const nObjections = filings.reduce((s, f) => s + f.questions.length, 0);
     ctx.eq('the plan has the number of objections the scale asks for', nObjections, total);
+    // every fifth candidate is slow to pay: their objections are filed (and the order is created) now, but the money only reaches the bank while the revised key is being published
+    const isLate = (i: number): boolean => i % 5 === 4;
+    const late = filings.filter((_, i) => isLate(i));
+    const nLateObjections = late.reduce((s, f) => s + f.questions.length, 0);
+    const nEarlyObjections = nObjections - nLateObjections;
 
     await ctx.step('publish the provisional key with an objection window', async () => {
       const deadline = new Date((await examNow(w)) + 7 * 86_400_000).toISOString();
@@ -164,12 +173,13 @@ export const scenario09: Scenario = {
 
     // the simulated bank delivers every callback twice (the copy an hour later) and refunds are unreliable for a while
     await setSim(ctx, 'payment-gateway', { callbacksPerCapture: 2, duplicateDelaySec: 3600 });
-    const tokens = await w.stack.candidateTokens(w.cands.map((c) => c.candidateId));
+    const tokens = await candidateTokensOf(w, w.cands.map((c) => c.candidateId));
     const http = (f: Filing): Http => tokens.get(f.candidateId)!;
 
     /* ------------------------------------------------------------ file and pay */
     const t0 = Date.now();
     const clicks = { pending202: 0, retried: 0 };
+    let duplicateRefusal: { status: number; code?: string } | undefined;
     await ctx.step(`${nBatches} candidates file ${nObjections} objections (₹100 each) and pay at the bank`, async () => {
       await mapPool(filings, 16, async (f, i) => {
         // 1. file (the keys service learns the seat from an event: a moment of "no seat on record" is normal)
@@ -189,6 +199,12 @@ export const scenario09: Scenario = {
           // the candidate's request was lost: the same request again returns the same batch (replay), it never creates a second one
           const again = await http(f).post(`${exam}/objections`, { questions: f.questions.map((x) => ({ q: x.q, claimed: x.claimed, reason: `my answer ${x.claimed} is right for Q${x.q}` })) });
           if (again.body.batchId !== f.batchId) throw new Error('re-sending the filing created another batch');
+        }
+        if (i === 0) {
+          // one objection per question: the same question again, even with another claimed answer, is refused and creates nothing (nobody pays twice for one question)
+          const q0 = f.questions[0]!;
+          const dup = await tryReq(() => http(f).post(`${exam}/objections`, { questions: [{ q: q0.q, claimed: q0.claimed === 'A' ? 'B' : 'A', reason: 'I changed my mind' }] }));
+          duplicateRefusal = { status: dup.status, code: dup.body?.error?.code };
         }
         // 2. pay: create the order
         let intent: { id: string; status: string; amountPaise: number; orderId: string | null } | undefined;
@@ -215,27 +231,36 @@ export const scenario09: Scenario = {
           const dbl = await http(f).post(`${exam}/payments/objection-fee`, { batchId: f.batchId }, { headers: { 'idempotency-key': uuid() }, ok: [202] });
           if (dbl.body.intent.id !== f.intentId) throw new Error('a second click created another payment');
         }
+        if (isLate(i)) return; // stands at the payment page: pays later
         // 3. at the bank
         const paid = await patient(() => sim.post(`/v1/orders/${f.orderId}/pay`, { outcome: 'success' }));
         if ((paid as { status?: string }).status === 'FAILED') throw new Error(`the bank refused ${f.orderId}`);
       });
     });
 
-    await ctx.step('every payment is captured and every objection is FILED', async () => {
-      const s = await until(`all ${nObjections} objections FILED`, async () => {
+    await ctx.step('every payment made so far is captured and its objections are FILED; the slow payers\' objections wait for their money', async () => {
+      const waited = await until(`${nEarlyObjections} objections FILED`, async () => {
         const r = (await patient(() => w.staff.keyExpert.get(`${exam}/objections/summary`))).body as { byStatus: Record<string, number>; batches: Array<{ status: string; batches: number; amountPaise: number }> };
-        return r.byStatus.FILED === nObjections ? r : undefined;
+        if (r.byStatus.FILED === nEarlyObjections) return { r };
+        // the bank is a shared simulator: if somebody else's scenario makes its callback and its status query disagree, the platform (rightly) parks the payments
+        // as DISPUTED for finance instead of capturing them, and nothing here can ever be FILED: say so instead of waiting for the timeout
+        const p = await paymentsSummary(w);
+        return p.disputes.open > 0 ? { disputed: p.disputes.open } : undefined;
       }, { timeoutMs: 900_000, everyMs: 1000 });
+      if ('disputed' in waited) throw new Error(`${waited.disputed} payment(s) are DISPUTED (a callback said paid, the status query said otherwise): the payment-gateway simulator is being used by another scenario with its statusDisagree switch on; run this scenario on its own`);
+      const s = waited.r;
       const filedMs = Date.now() - t0;
-      ctx.log(`objections: ${nObjections} filed and paid (${nBatches} payments) in ${(filedMs / 1000).toFixed(1)}s = ${rate(nBatches, filedMs)} payments/s, ${rate(nObjections, filedMs)} objections/s (${clicks.pending202} pending-verification answers, ${clicks.retried} waits for the seat event)`);
-      ctx.eq('no objection is left awaiting payment; all batches PAID for exactly questions x ₹100', [s.byStatus.AWAITING_PAYMENT, s.batches.find((b) => b.status === 'PAID')?.batches, s.batches.find((b) => b.status === 'PAID')?.amountPaise], [0, nBatches, nObjections * FEE]);
+      ctx.log(`objections: ${nObjections} filed, ${nEarlyObjections} of them paid (${nBatches - late.length} payments) in ${(filedMs / 1000).toFixed(1)}s = ${rate(nBatches - late.length, filedMs)} payments/s, ${rate(nEarlyObjections, filedMs)} objections/s (${clicks.pending202} pending-verification answers, ${clicks.retried} waits for the seat event)`);
+      const paid = s.batches.find((b) => b.status === 'PAID');
+      ctx.eq('the paid batches are PAID for exactly questions x ₹100; the slow payers\' objections are still awaiting payment', [s.byStatus.AWAITING_PAYMENT ?? 0, paid?.batches ?? 0, paid?.amountPaise ?? 0], [nLateObjections, nBatches - late.length, nEarlyObjections * FEE]);
       const p = await paymentsSummary(w);
-      ctx.eq('payments: one captured payment per batch, none failed or disputed, ₹100 per question charged', [p.intents.byPurposeAndStatus.OBJECTION_FEE, p.ledger.objectionFee.chargedPaise, p.ledger.objectionFee.refundedPaise, p.disputes.open], [{ CAPTURED: nBatches }, nObjections * FEE, 0, 0]);
+      ctx.eq('payments: one captured payment per paid batch, none failed or disputed, ₹100 per question charged, nothing refunded yet', [p.intents.byPurposeAndStatus.OBJECTION_FEE?.CAPTURED, p.ledger.objectionFee.chargedPaise, p.ledger.objectionFee.refundedPaise, p.disputes.open], [nBatches - late.length, nEarlyObjections * FEE, 0, 0]);
     });
 
     /* ------------------------------------------------------------ the revised key */
     const all1 = await listObjections(w);
     ctx.eq('the keys service holds every objection exactly once', [all1.length, new Set(all1.map((o) => o.objectionId)).size], [nObjections, nObjections]);
+    ctx.check('one objection per question: objecting again to a question already objected to was refused (409 DUPLICATE_OBJECTION) and created nothing', duplicateRefusal?.status === 409 && duplicateRefusal.code === 'DUPLICATE_OBJECTION', duplicateRefusal);
     const contested = new Map<string, number>();
     for (const f of filings) for (const x of f.questions) contested.set(`${f.shift}:${x.q}`, (contested.get(`${f.shift}:${x.q}`) ?? 0) + 1);
     const ranked = [...contested.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
@@ -262,8 +287,19 @@ export const scenario09: Scenario = {
     /* ------------------------------------------------------------ decisions, refunds, faults */
     const tRev = Date.now();
     const probe = await KillProbe.start(w, worker);
-    const pub = await ctx.step('the key experts publish the revised key; unreliable refunds, a worker killed three times', async () => {
+    const earlyUpheld = filings.filter((_, i) => !isLate(i)).reduce((s, f) => s + f.questions.filter((x) => changed.has(`${f.shift}:${x.q}`)).length, 0);
+    const pub = await ctx.step('the slow payers pay while the key experts publish the revised key; unreliable refunds, a worker killed three times', async () => {
       await setSim(ctx, 'payment-gateway', { refundTimeoutCount: 3, refundFailCount: 3, createTimeoutMs: 6000 });
+      // the slow payers' money reaches the bank while the key is being revised: each of their batches is decided exactly once, either by the publication
+      // (their money had landed) or by their own payment (the keys service then decides it against the newest key at once)
+      let paidLate = 0;
+      const latePayments = mapPool(late, 6, async (f) => {
+        const paid = await patient(() => sim.post(`/v1/orders/${f.orderId}/pay`, { outcome: 'success' }));
+        if ((paid as { status?: string }).status === 'FAILED') throw new Error(`the bank refused ${f.orderId}`);
+        paidLate++;
+      });
+      latePayments.catch(() => undefined); // awaited (and so reported) below
+      if (late.length > 0) await until('a quarter of the slow payers have paid at the bank', async () => (paidLate >= Math.ceil(late.length / 4) ? true : undefined), { timeoutMs: 300_000, everyMs: 200 });
       const armNext = async (k: number): Promise<void> => {
         if (k === 0) await crashAfterMessages(ctx, worker, 2, 'after-handler');
         else if (k === 1 && expectedUpheld >= 6) await crashAfterMessages(ctx, worker, 3, 'before-handler');
@@ -284,12 +320,36 @@ export const scenario09: Scenario = {
         onRestart: armNext,
         timeoutMs: 20 * 60_000,
       });
+      await latePayments;
       return body;
     });
     const refundMs = Date.now() - tRev;
-    ctx.eq('the revision decided every filed objection, exactly the oracle\'s number upheld', [pub.version, pub.decisions?.decided, pub.decisions?.upheld, pub.decisions?.rejected], [2, nObjections, expectedUpheld, nObjections - expectedUpheld]);
+    ctx.check(
+      'the publication decided every objection that was FILED at that moment (all the paid ones, and those slow payers whose money had already landed), upheld exactly where the oracle says',
+      pub.version === 2 &&
+        !!pub.decisions &&
+        pub.decisions.decided >= nEarlyObjections &&
+        pub.decisions.decided <= nObjections &&
+        pub.decisions.upheld >= earlyUpheld &&
+        pub.decisions.upheld <= expectedUpheld &&
+        pub.decisions.decided === pub.decisions.upheld + pub.decisions.rejected,
+      { pub, nEarlyObjections, earlyUpheld, expectedUpheld },
+    );
     ctx.check('the payments worker really was killed while refunds were processed', probe.kills.length >= 1 || expectedUpheld === 0, { kills: probe.kills });
-    ctx.log(`refunds: ${expectedUpheld} upheld objections refunded in ${(refundMs / 1000).toFixed(1)}s = ${rate(expectedUpheld, refundMs)} refunds/s (3 refund calls timed out after being issued, 3 got 503, ${probe.kills.length} worker kill(s))`);
+    ctx.log(`refunds: ${expectedUpheld} upheld objections refunded in ${(refundMs / 1000).toFixed(1)}s = ${rate(expectedUpheld, refundMs)} refunds/s (3 refund calls timed out after being issued, 3 got 503, ${probe.kills.length} worker kill(s)); ${late.length} slow payers paid during the publication (the publication itself decided ${pub.decisions?.decided} of ${nObjections})`);
+
+    await ctx.step('the slow payers\' money is captured once and each of their objections is decided exactly once', async () => {
+      const s = await until(`all ${nObjections} objections decided`, async () => {
+        const r = (await patient(() => w.staff.keyExpert.get(`${exam}/objections/summary`))).body as { byStatus: Record<string, number> };
+        return (r.byStatus.UPHELD ?? 0) + (r.byStatus.REJECTED ?? 0) === nObjections ? r : undefined;
+      }, { timeoutMs: 600_000, everyMs: 1000 });
+      ctx.eq('nothing is left awaiting payment, filed or undecided', [s.byStatus.AWAITING_PAYMENT ?? 0, s.byStatus.FILED ?? 0], [0, 0]);
+      const p = await until('every batch is captured', async () => {
+        const x = await paymentsSummary(w);
+        return x.intents.byPurposeAndStatus.OBJECTION_FEE?.CAPTURED === nBatches ? x : undefined;
+      }, { timeoutMs: 300_000, everyMs: 1000 });
+      ctx.eq('payments: one captured payment per batch, none failed or disputed, ₹100 per question charged', [p.intents.byPurposeAndStatus.OBJECTION_FEE, p.ledger.objectionFee.chargedPaise, p.disputes.open], [{ CAPTURED: nBatches }, nObjections * FEE, 0]);
+    });
 
     /* ------------------------------------------------------------ late duplicates, re-decision, forced reconciliation: nothing changes */
     const before = await paymentsSummary(w);
@@ -353,6 +413,8 @@ export const scenario09: Scenario = {
       ctx.eq('the ledger reconciles with the bank to the paisa: charged, refunded and net', [chargedPaise, refundedPaise, chargedPaise - refundedPaise], [bankCaptured, bankRefunded, bankCaptured - bankRefunded]);
       const multi = refundCalls.filter((r) => (r?.calls ?? 0) > 1).length;
       ctx.log(`the bank was asked more than once for ${multi} refund(s) (timeouts, 503s, redelivered jobs) and issued each only once`);
+      // the first calls of a refund time out after the bank issued it and are asked again with the same reference: that is the fault, and it must have happened
+      ctx.check('the faults were really injected: the bank was asked for at least one refund more than once (late answers, redelivered jobs) and still issued it once', expectedUpheld < 4 || multi >= 1, { multi, expectedUpheld });
     });
 
     await ctx.step('the history agrees: each objection decided once, each payment captured once, each refund announced once', async () => {

@@ -6,7 +6,7 @@
  *   crash-loop the OMR workers, be retried forever, dead-letter in silence or hold up the sheets that were uploaded after it.
  *
  * Injected faults
- *   K images are damaged on the way (truncated, bad checksum, garbage... the generator picks the kind per sheet) and sit SCATTERED
+ *   K images are damaged on the way (every kind in turn: truncated, wrong signature, bad CRC, wrong dimensions, garbage) and sit SCATTERED
  *   through a batch of N sheets, so most of the good sheets are queued behind a corrupt one. They are uploaded (the bytes arrive intact:
  *   the hub's checksum is of the damaged file) and only the OMR reader finds out. A warm-up batch of clean sheets gives the baseline pace.
  *
@@ -15,16 +15,18 @@
  *      nothing is dead-lettered, no hub job fails and every batch can be declared complete;
  *   2. each corrupt sheet lands in the review queue as CORRUPT ("rescan needed", hub and batch named) and is NOT scored;
  *   3. someone is told: one `ops.alert` (CORRUPT_SHEET) per corrupt sheet reaches the operators' alert list, naming the roll, hub and batch,
- *      referencing its review item (and exactly one: no alert storm from retries);
+ *      referencing its review item (and exactly one: no alert storm from retries); the control-room overview counts them as open and
+ *      acknowledging one (twice: idempotent) leaves the others open;
  *   4. the damaged bytes are quarantined for staff (byte-identical to what was uploaded) and are never served to the candidate; a candidate
  *      cannot open somebody else's sheet (invariant 10);
  *   5. the way out works: AWAIT_RESCAN keeps the exam from completing until the rescan arrives, a rescan replaces the corrupt image (read,
  *      scored, review item closed by itself), a reviewer can VOID; in the end scanning is complete and every mark equals the oracle.
  *
  * Invariants covered: 4 (nothing lost, nothing scored twice), 10 (nobody sees another candidate's sheet), plus the platform's own checks.
- * Scale (sheets / corrupt): tiny 80/4 | small 400/8 | medium 4,000/40 | large 20,000/100 | full 100,000/300.
+ * Scale (sheets / corrupt): tiny 80/5 | small 400/10 | medium 4,000/40 | large 20,000/100 | full 100,000/300.
  */
 import { createHash } from 'node:crypto';
+import { CORRUPT_KINDS } from '@ph/domain';
 import type { Scenario } from '../lib/runner';
 import { rescanOf } from '../../simulators/scan-hub/generate';
 import {
@@ -40,6 +42,8 @@ import {
   oracleNormalise,
   oracleRaw,
   oracleSheets,
+  candidateTokensOf,
+  mintToken,
   patient,
   planSheets,
   publishFirstKey,
@@ -69,7 +73,7 @@ export const scenario16: Scenario = {
   level: 'strong',
   async run(ctx) {
     const n = ctx.pick({ tiny: 80, small: 400, medium: 4000, large: 20000, full: 100000 });
-    const k = ctx.pick({ tiny: 4, small: 8, medium: 40, large: 100, full: 300 });
+    const k = ctx.pick({ tiny: 5, small: 10, medium: 40, large: 100, full: 300 });
     const warm = Math.max(10, Math.round(n * 0.2));
     const w = await createWorld(ctx, { candidates: n });
     const key = randomKey(ctx.rng, w.shifts);
@@ -83,6 +87,9 @@ export const scenario16: Scenario = {
 
     // the corrupt sheets are chosen by the generator; the order of the main batch scatters them evenly so most good sheets are behind one
     const plan = planSheets(w, w.cands, { corrupt: k });
+    // every way an image can arrive damaged is exercised (truncated, wrong signature, bad CRC, wrong dimensions, garbage), not just whatever the generator drew
+    const KINDS = CORRUPT_KINDS.filter((x) => x !== 'empty'); // an empty file cannot even be declared (size >= 1)
+    plan.sheets.filter((s) => s.corrupt).forEach((s, i) => void (s.corrupt = KINDS[i % KINDS.length]!));
     const corrupt = sortedRolls(plan.rolls.corrupt);
     const clean = plan.sheets.filter((s) => !s.corrupt);
     const damaged = plan.sheets.filter((s) => s.corrupt);
@@ -170,6 +177,18 @@ export const scenario16: Scenario = {
       ctx.eq('each alert names the roll, the hub and batch it came from and points at its review item', wellFormed.length, k);
       const history = await ledgerEvents(w, ['ops.alert']);
       ctx.eq('the history holds exactly one alert event per corrupt sheet', history.filter((e) => (e.payload as { kind: string }).kind === 'CORRUPT_SHEET').length, k);
+
+      // visible through the ops API, to the people whose job it is: the control room's overview counts them, the scanning desk lists and acknowledges them
+      const overview = (await patient(() => w.staff.admin.get('/api/v1/ops/overview', { query: { examId: w.examId } }))).body as { notifications?: { alerts?: { open: number } } };
+      ctx.check('the control room (ops overview) counts the open alerts', (overview.notifications?.alerts?.open ?? 0) >= k, overview.notifications);
+      const desk = (await patient(() => w.staff.scanningOps.get(`${exam}/notifications/alerts`, { query: { state: 'open', limit: 500 } }))).body as { alerts: Array<{ id: string; kind: string }> };
+      ctx.eq('the scanning desk sees the same open alerts', desk.alerts.filter((a) => a.kind === 'CORRUPT_SHEET').length, k);
+      const mine = found[0]!;
+      const ack = await patient(() => w.staff.scanningOps.post(`${exam}/notifications/alerts/${mine.id}/ack`, {}));
+      const again = await patient(() => w.staff.scanningOps.post(`${exam}/notifications/alerts/${mine.id}/ack`, {}));
+      ctx.check('an operator acknowledges one (and acknowledging it again changes nothing)', ack.body.acked === true && ack.body.alreadyAcked === false && again.body.alreadyAcked === true && again.body.ackedBy === ack.body.ackedBy, [ack.body, again.body]);
+      const open = (await patient(() => w.staff.scanningOps.get(`${exam}/notifications/alerts`, { query: { state: 'open', limit: 500 } }))).body as { alerts: Array<{ kind: string }> };
+      ctx.eq('... and the others are still open', open.alerts.filter((a) => a.kind === 'CORRUPT_SHEET').length, k - 1);
     });
 
     /* ------------------------------------------------------------ quarantine and privacy */
@@ -178,7 +197,7 @@ export const scenario16: Scenario = {
       const badC = w.byRoll.get(bad)!;
       const good = clean[0]!.rollNo;
       const goodC = w.byRoll.get(good)!;
-      const tokens = await w.stack.candidateTokens([badC.candidateId, goodC.candidateId]);
+      const tokens = await candidateTokensOf(w, [badC.candidateId, goodC.candidateId]);
       const staffImg = await fetchImage(w, w.staff.reviewer, bad);
       ctx.check('staff get the quarantined bytes, identical to what was uploaded', staffImg.status === 200 && createHash('sha256').update(staffImg.bytes).digest('hex') === imageShaOf(spec.get(bad)!, 'scan-hub'), { status: staffImg.status });
       const own = await fetchImage(w, tokens.get(goodC.candidateId)!, good);
@@ -196,7 +215,7 @@ export const scenario16: Scenario = {
     const toAwait = corrupt.filter((_, i) => group(i) === 'await+rescan');
     const toRescan = corrupt.filter((_, i) => group(i) !== 'void');
     await ctx.step('reviewers decide: await a rescan / void; then the hub rescans', async () => {
-      const reviewer = await w.stack.mint({ role: 'reviewer', sub: 'reviewer-16', name: 'Reviewer 16' });
+      const reviewer = await mintToken(w, { role: 'reviewer', sub: 'reviewer-16', name: 'Reviewer 16' });
       const byRoll = new Map(items.map((i) => [i.rollNo, i]));
       await mapPool(toVoid, 8, (r) => patient(() => reviewer.post(`${exam}/review/items/${byRoll.get(r)!.id}/resolve`, { decision: 'VOID', note: 'image destroyed' })));
       await mapPool(toAwait, 8, (r) => patient(() => reviewer.post(`${exam}/review/items/${byRoll.get(r)!.id}/resolve`, { decision: 'AWAIT_RESCAN', note: 'hub asked to rescan' })));

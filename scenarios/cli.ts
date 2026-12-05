@@ -7,7 +7,7 @@ import { SCENARIOS } from './scenarios';
 /**
  * Scenario runner.
  *   scenario list
- *   scenario run <id...|all> [--seed 42] [--scale tiny|small|medium|large|full|<n>] [--base URL] [--json file] [--keep-going]
+ *   scenario run <id...|all> [--seed 42] [--scale tiny|small|medium|large|full|<n>] [--base URL] [--json file]
  *   scenario invariants <examId>
  * Every run provisions its own exam (isolated namespace), injects the scenario's faults, and finishes by
  * checking every platform invariant plus simulator ground truth. Same seed => same data and same faults.
@@ -55,8 +55,10 @@ async function main(): Promise<number> {
   if (cmd === 'run') {
     const ids = pos.slice(1);
     if (ids.length === 0) throw new Error('usage: run <id...|all>');
-    const selected = ids.includes('all') ? SCENARIOS : SCENARIOS.filter((s) => ids.includes(String(s.id)));
-    if (selected.length === 0) throw new Error(`no such scenario: ${ids.join(' ')} (try: list)`);
+    const all = ids.length === 1 && ids[0] === 'all';
+    const unknown = all ? [] : ids.filter((id) => !SCENARIOS.some((scenario) => String(scenario.id) === id));
+    if (unknown.length > 0) throw new Error(`no such scenario: ${unknown.join(' ')} (try list)`);
+    const selected = all ? SCENARIOS : SCENARIOS.filter((scenario) => ids.includes(String(scenario.id)));
     const seed = String(flags.seed ?? '1');
     const scale = String(flags.scale ?? 'small');
     const reports: ScenarioReport[] = [];
@@ -64,9 +66,6 @@ async function main(): Promise<number> {
       const r = await runScenario(stack, sc, { seed, scale, quiet: Boolean(flags.quiet) });
       reports.push(r);
       console.log(formatReport(r));
-      if (!r.ok && !flags['keep-going'] && selected.length > 1 && !flags.continue) {
-        // keep going by default: one failing scenario must not hide the others
-      }
     }
     const failed = reports.filter((r) => !r.ok);
     console.log(`\n${reports.length - failed.length}/${reports.length} scenarios passed (seed ${seed}, scale ${scale})`);

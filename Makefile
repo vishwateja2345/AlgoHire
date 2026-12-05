@@ -1,4 +1,4 @@
-# ParikshaHub - convenience targets. Everything runs in containers; the only prerequisite is Docker.
+# ParikshaHub - convenience targets. Live fault scenarios use Node on the Compose host.
 COMPOSE ?= docker compose
 .DEFAULT_GOAL := help
 
@@ -27,17 +27,21 @@ test: ## unit + property + integration tests (inside the compose network)
 test-unit: ## unit + property tests only
 	$(COMPOSE) --profile tools run --rm --build tests npx vitest run --project unit --project property
 
-scenarios: ## run all registered scenarios against the running stack (seeded, repeatable)
-	$(COMPOSE) --profile tools run --rm --build scenario run all --seed $(or $(seed),1) --scale $(or $(scale),small)
+scenarios: ## run all registered scenarios from the Compose host (requires npm ci)
+	SCENARIO_PROCESS_CONTROL=compose npm run scenario -- run all --seed $(or $(seed),1) --scale $(or $(scale),small)
 
 scenario: ## run one scenario: make scenario n=4 seed=7 scale=medium
+ifneq ($(filter 17 20,$(n)),)
+	SCENARIO_PROCESS_CONTROL=compose npm run scenario -- run $(n) --seed $(or $(seed),1) --scale $(or $(scale),small)
+else
 	$(COMPOSE) --profile tools run --rm --build scenario run $(n) --seed $(or $(seed),1) --scale $(or $(scale),small)
+endif
 
-scenario-tests: ## the same scenarios as vitest tests
-	$(COMPOSE) --profile tools run --rm --build scenario-tests
+scenario-tests: ## run the live Vitest scenarios from the Compose host (requires npm ci)
+	SCENARIO_PROCESS_CONTROL=compose npm run test:scenarios
 
-loadtest: ## result-lookup load test (needs a published exam: make scenario n=12 prints its exam id)
-	$(COMPOSE) --profile tools run --rm --build loadtest --exam $(exam)
+loadtest: ## result-lookup load test: make loadtest exam=<id> (a published exam, e.g. the one scenario 12 leaves) | make loadtest build=1000 (builds a fixture) [target=lookup|gateway|edge] [args="--rates 100,400,800"]
+	$(COMPOSE) --profile tools run --rm --build loadtest $(if $(exam),--exam $(exam),--build $(or $(build),1000)) --target $(or $(target),lookup) $(args)
 
 scale: ## scale a worker: make scale w=cards-worker n=3
 	$(COMPOSE) up -d --no-recreate --scale $(w)=$(n) $(w)

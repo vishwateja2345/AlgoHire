@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 import { randomUUID } from 'node:crypto';
-import { JOBS_EXCHANGE } from '@ph/contracts';
+import { connect } from 'amqplib';
+import { JOBS_EXCHANGE, RETRY } from '@ph/contracts';
 import type { QueueDef } from '@ph/contracts';
 import { Broker, createLogger, sleep } from '@ph/kernel';
 
@@ -12,7 +13,20 @@ import { Broker, createLogger, sleep } from '@ph/kernel';
  */
 const AMQP = process.env.AMQP_URL ?? 'amqp://ph:ph@localhost:5672';
 const log = createLogger('kernel-broker-recovery', 'test', 'error');
-const jobQueue = (name: string): QueueDef => ({ name: `test.jobs.${name}.${randomUUID().slice(0, 8)}`, owner: 'test', kind: 'jobs', prefetch: 5, description: 'test' });
+const made: string[] = [];
+const jobQueue = (name: string): QueueDef => {
+  const q: QueueDef = { name: `test.jobs.${name}.${randomUUID().slice(0, 8)}`, owner: 'test', kind: 'jobs', prefetch: 5, description: 'test' };
+  made.push(q.name);
+  return q;
+};
+
+// the queues (and their retry tiers and dead-letter queue) are created by the broker's own topology: leave none behind
+afterAll(async () => {
+  const conn = await connect(AMQP);
+  const ch = await conn.createChannel();
+  for (const base of made) for (const name of [base, `${base}.dlq`, ...RETRY.tiersMs.map((_, i) => `${base}.retry.${i + 1}`)]) await ch.deleteQueue(name).catch(() => undefined);
+  await conn.close();
+});
 
 async function until(cond: () => boolean | Promise<boolean>, ms = 20_000, step = 50): Promise<void> {
   const t0 = Date.now();

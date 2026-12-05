@@ -25,6 +25,7 @@ import type { SimulatorName } from '@ph/contracts';
 import { digestOf, errMsg, hash32, sleep, uuid, uuidv5 } from '@ph/kernel';
 import { Http, HttpError, until } from './http';
 import type { ReqOpts, Res } from './http';
+import type { OracleApplicant, OracleCentre, OracleSeat } from './oracle-allocation';
 import type { ScenarioCtx } from './runner';
 
 /* ======================================================================================== generic utilities */
@@ -117,6 +118,19 @@ async function pace(): Promise<void> {
   if (at > now) await sleep(at - now);
 }
 
+/** A timeout or dropped connection that says which request it was (the bare "operation was aborted due to timeout" names nothing). */
+function nameRequest(e: unknown, method: string, path: string): unknown {
+  return e instanceof Error && !(e instanceof HttpError) && /aborted due to timeout|timed out|fetch failed|ECONN|socket/i.test(`${e.message} ${String((e as { cause?: unknown }).cause ?? '')}`)
+    ? new Error(`${method} ${path}: ${e.message}${(e as { cause?: unknown }).cause ? ` (${String((e as { cause?: unknown }).cause)})` : ''}`, { cause: e })
+    : e;
+}
+
+/** The edge says a component is restarting or busy (502/503/504), or the connection failed: worth another try (unless the caller asked to see exactly those statuses). */
+function transientFailure(e: unknown, accepted: readonly number[] = []): boolean {
+  if (e instanceof HttpError) return [502, 503, 504].includes(e.status) && !accepted.includes(e.status);
+  return /fetch failed|ECONNRESET|ECONNREFUSED|socket|aborted due to timeout|timed out/i.test(`${(e as Error)?.message ?? e} ${String((e as { cause?: unknown })?.cause ?? '')}`);
+}
+
 export class Client extends Http {
   constructor(
     base: string,
@@ -129,7 +143,14 @@ export class Client extends Http {
   override as(token: string, label = 'user'): Client {
     return new Client(this.base, token, label, this.fixedHeaders);
   }
+  /**
+   * Behaves like a patient browser: a 429 is retried after a short wait, and so is a 502/503/504 or a dropped connection (for up to 30 s)
+   * - but only for a read, or for a write that carries its Idempotency-Key (repeating that is harmless by the platform's design).
+   */
   override async req<T = any>(method: string, path: string, o: ReqOpts = {}): Promise<Res<T>> {
+    const t0 = Date.now();
+    let delay = 500;
+    const repeatable = method === 'GET' || Object.keys(o.headers ?? {}).some((k) => k.toLowerCase() === 'idempotency-key');
     for (let attempt = 0; ; attempt++) {
       await pace();
       try {
@@ -139,17 +160,43 @@ export class Client extends Http {
           await sleep(1000 + attempt * 500);
           continue;
         }
-        throw e;
+        if (repeatable && transientFailure(e, o.ok) && Date.now() - t0 < 30_000) {
+          await sleep(delay);
+          delay = Math.min(Math.round(delay * 1.6), 4000);
+          continue;
+        }
+        throw nameRequest(e, method, path);
       }
     }
   }
 
-  /** GET a binary resource (a PDF): status, headers and the exact bytes (the JSON-oriented `get` would decode them as text). */
-  async getBytes(path: string, o: { headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<{ status: number; headers: Headers; bytes: Buffer }> {
+  /**
+   * GET a binary resource (a PDF): status, headers and the exact bytes (the JSON-oriented `get` would decode them as text). Like a
+   * person pressing the button again it retries what an overloaded or restarting edge answers (429, 502, 503, 504, a dropped
+   * connection) for up to `patienceMs`; every failed attempt is listed in `retried` ("503:CARD_RESTORING", "502", "error:fetch failed"),
+   * so a caller can tell a card that was served at once from one that needed help.
+   */
+  async getBytes(path: string, o: { headers?: Record<string, string>; timeoutMs?: number; patienceMs?: number } = {}): Promise<{ status: number; headers: Headers; bytes: Buffer; retried: string[] }> {
     const headers: Record<string, string> = { ...this.fixedHeaders, ...(o.headers ?? {}) };
     if (this.token) headers.authorization = `Bearer ${this.token}`;
-    const res = await fetch(this.base + path, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 60_000) });
-    return { status: res.status, headers: res.headers, bytes: Buffer.from(await res.arrayBuffer()) };
+    const patience = o.patienceMs ?? 30_000;
+    const t0 = Date.now();
+    const retried: string[] = [];
+    let delay = 300;
+    for (;;) {
+      try {
+        const res = await fetch(this.base + path, { headers, signal: AbortSignal.timeout(o.timeoutMs ?? 60_000) });
+        const bytes = Buffer.from(await res.arrayBuffer());
+        if (![429, 502, 503, 504].includes(res.status) || Date.now() - t0 > patience) return { status: res.status, headers: res.headers, bytes, retried };
+        const code = (res.headers.get('content-type') ?? '').includes('json') ? (() => { try { return JSON.parse(bytes.toString('utf8'))?.error?.code; } catch { return undefined; } })() : undefined;
+        retried.push(code ? `${res.status}:${code}` : String(res.status));
+      } catch (e) {
+        if (Date.now() - t0 > patience) throw e;
+        retried.push(`error:${String((e as Error)?.message ?? e).slice(0, 40)}`);
+      }
+      await sleep(delay);
+      delay = Math.min(Math.round(delay * 1.6), 3000);
+    }
   }
 }
 
@@ -168,7 +215,7 @@ class Patient extends Http {
         return await super.req<T>(method, path, o);
       } catch (e) {
         const transient = e instanceof HttpError ? [429, 502, 503, 504].includes(e.status) : /fetch failed|ECONNRESET|ECONNREFUSED|socket|timeout|timed out|aborted/i.test(String(e));
-        if (!transient || Date.now() - t0 > 90_000) throw e;
+        if (!transient || Date.now() - t0 > 90_000) throw nameRequest(e, method, path);
         await sleep(delay);
         delay = Math.min(Math.round(delay * 1.6), 4000);
       }
@@ -176,10 +223,17 @@ class Patient extends Http {
   }
 }
 const patients = new WeakMap<object, Patient>();
+const anonymousClients = new WeakMap<object, Patient>();
 /** The patient admin client of this scenario's stack. */
 export const adm = (ctx: ScenarioCtx): Http => {
   let p = patients.get(ctx.stack);
   if (!p) patients.set(ctx.stack, (p = new Patient(ctx.stack.base, ctx.stack.admin.token, 'admin')));
+  return p;
+};
+/** The same patience for the public, unauthenticated endpoints (QR check, public lookups). */
+export const anonymous = (ctx: ScenarioCtx): Http => {
+  let p = anonymousClients.get(ctx.stack);
+  if (!p) anonymousClients.set(ctx.stack, (p = new Patient(ctx.stack.base, undefined, 'anon')));
   return p;
 };
 
@@ -669,6 +723,7 @@ export interface CentreRecord {
   centreId: string;
   name: string;
   district: string;
+  address: string;
   status: string;
   seatsPerShift: number;
   groundSeats: number;
@@ -705,6 +760,24 @@ export async function exportAssignments(ctx: ScenarioCtx, filter: { centreId?: s
   }
   return out;
 }
+
+/** Ids of the applicants the allocation service reports as unseated (capacity or accessibility), paged. */
+export async function exportUnallocated(ctx: ScenarioCtx): Promise<string[]> {
+  const out: string[] = [];
+  let cursor: string | undefined;
+  for (;;) {
+    const r = await adm(ctx).get(`/api/v1/exams/${ctx.examId}/allocation/unallocated`, { query: { limit: 5000, cursor } });
+    out.push(...(r.body.items as Array<{ candidateId: string }>).map((i) => i.candidateId));
+    if (!r.body.nextCursor) break;
+    cursor = r.body.nextCursor as string;
+  }
+  return out;
+}
+
+/* what the independent oracle (oracle-allocation.ts) needs, from what the platform exports */
+export const toOracleApplicant = (a: ApplicantRecord): OracleApplicant => ({ candidateId: a.candidateId, rollNo: a.rollNo, submittedAt: a.submittedAt ?? '', prefs: a.districtPrefs, groundFloor: a.needs.groundFloor, scribe: a.needs.scribe });
+export const toOracleCentre = (c: CentreRecord): OracleCentre => ({ centreId: c.centreId, district: c.district, status: c.status, seatsPerShift: c.seatsPerShift, groundSeats: c.groundSeats, scribeSlots: c.scribeSlots });
+export const toOracleSeat = (s: AssignmentRecord): OracleSeat & { assignmentVersion: number } => ({ candidateId: s.candidateId, centreId: s.centreId, shift: s.shift, seatNo: s.seatNo, ground: s.ground, scribe: s.scribe, fallback: s.fallback, assignmentVersion: s.assignmentVersion });
 
 /** The digest the allocation service publishes for a list of assignments, computed independently from the exported rows. */
 export function assignmentsDigest(rows: ReadonlyArray<Pick<AssignmentRecord, 'candidateId' | 'centreId' | 'shift' | 'seatNo'>>): string {
@@ -828,9 +901,9 @@ export async function cardHistory(ctx: ScenarioCtx, candidateId: string): Promis
   return (await adm(ctx).get(`/api/v1/exams/${ctx.examId}/cards/candidates/${candidateId}`)).body;
 }
 
-/** What the public QR check says about a token (no authentication; the body carries no personal data). */
-export async function verifyToken(ctx: ScenarioCtx, token: string): Promise<{ valid: boolean; status: string; cardVersion?: number; reason?: string; invalidatedAt?: string; centre?: { name: string; district: string }; shift?: unknown }> {
-  return (await ctx.stack.anon.get(`/api/v1/verify/${encodeURIComponent(token)}`)).body;
+/** What the public QR check says about a token (no authentication; the body carries no personal data). Waits out a restarting edge. */
+export async function verifyToken(ctx: ScenarioCtx, token: string): Promise<{ valid: boolean; status: string; cardVersion?: number; reason?: string; invalidatedAt?: string; centre?: { name: string; district: string }; shift?: { label: string; date: string; startTime: string } }> {
+  return (await anonymous(ctx).get(`/api/v1/verify/${encodeURIComponent(token)}`)).body;
 }
 
 /** The lookup read model's own counts (cards by state, runs, ...): independent of the admit card service. */
@@ -838,7 +911,12 @@ export async function readModelStatus(ctx: ScenarioCtx): Promise<any> {
   return (await adm(ctx).get(`/api/v1/exams/${ctx.examId}/readmodel/status`)).body;
 }
 
-export async function cardSummary(ctx: ScenarioCtx): Promise<{ cards: Record<'QUEUED' | 'ISSUED' | 'SUPERSEDED' | 'WITHDRAWN', number>; live: number; queued: { waiting: number; parkedFailed: number; urgentWaiting: number } }> {
+export async function cardSummary(ctx: ScenarioCtx): Promise<{
+  cards: Record<'QUEUED' | 'ISSUED' | 'SUPERSEDED' | 'WITHDRAWN', number>;
+  live: number;
+  queued: { waiting: number; parkedFailed: number; urgentWaiting: number };
+  runs: { open: number; total: number };
+}> {
   return (await adm(ctx).get(`/api/v1/exams/${ctx.examId}/cards/summary`)).body;
 }
 
@@ -921,20 +999,26 @@ export async function releaseCards(ctx: ScenarioCtx): Promise<{ runId: string; a
 
 /** Waits for the card run to finish and for `expected` cards to be ISSUED. Logs progress. */
 export async function waitForCards(ctx: ScenarioCtx, o: { runId?: string; expected: number; timeoutMs?: number }): Promise<CardRunView | undefined> {
-  const timeout = o.timeoutMs ?? Math.max(180_000, o.expected * 40);
+  const timeout = o.timeoutMs ?? Math.max(240_000, o.expected * 120);
   let lastLog = 0;
-  await until(
-    `${o.expected} admit cards ISSUED`,
-    async () => {
-      const s = await cardSummary(ctx);
-      if (Date.now() - lastLog > 5000) {
-        lastLog = Date.now();
-        ctx.log(`cards issued ${s.cards.ISSUED}/${o.expected} (queued ${s.cards.QUEUED})`);
-      }
-      return s.cards.ISSUED >= o.expected && s.cards.QUEUED === 0 ? s : false;
-    },
-    { timeoutMs: timeout, everyMs: 500 },
-  );
+  let seen = '';
+  try {
+    await until(
+      `${o.expected} admit cards ISSUED`,
+      async () => {
+        const s = await cardSummary(ctx);
+        seen = `${s.cards.ISSUED} issued, ${s.cards.QUEUED} queued, ${s.queued.parkedFailed} parked failed, ${s.runs.open} run(s) still open`;
+        if (Date.now() - lastLog > 5000) {
+          lastLog = Date.now();
+          ctx.log(`cards issued ${s.cards.ISSUED}/${o.expected} (queued ${s.cards.QUEUED})`);
+        }
+        return s.cards.ISSUED >= o.expected && s.cards.QUEUED === 0 ? s : false;
+      },
+      { timeoutMs: timeout, everyMs: 500 },
+    );
+  } catch (e) {
+    throw new Error(`${errMsg(e)} (last seen: ${seen || 'nothing'})`, { cause: e });
+  }
   if (!o.runId) return undefined;
   return until(
     `card run ${o.runId} completes`,
@@ -944,6 +1028,36 @@ export async function waitForCards(ctx: ScenarioCtx, o: { runId?: string; expect
     },
     { timeoutMs: 60_000, everyMs: 300 },
   );
+}
+
+/* ======================================================================================== notifications (platform inbox + vendor ground truth) */
+
+/** The notification the platform keeps for "admit card version v of this candidate" (the documented dedupe key is `card:<candidate>:v<n>`). */
+export const cardNoticeId = (candidateId: string, version: number): string => uuidv5(`notif:card:${candidateId}:v${version}`);
+
+export interface InboxNotice {
+  id: string;
+  kind: string;
+  text: string;
+  state: 'PENDING' | 'REACHED' | string;
+  createdAt: string;
+  reachedAt: string | null;
+  reachedChannel: 'SMS' | 'WHATSAPP' | 'INAPP' | null;
+  channels: Array<{ channel: 'SMS' | 'WHATSAPP' | 'INAPP'; state: string; sentAt: string | null; receiptAt: string | null }>;
+}
+
+/** The candidate's own in-app inbox: every notification addressed to them with the channels tried so far. */
+export async function inboxOf(who: Http, examId: string): Promise<InboxNotice[]> {
+  return (await who.get(`/api/v1/exams/${examId}/notifications/me`, { query: { limit: 200 } })).body.notifications as InboxNotice[];
+}
+
+/**
+ * Client references (`<notification id>:<channel>`) of the messages a vendor simulator REALLY delivered to one phone number: the
+ * ground truth of "who was reached", independent of what the platform believes. Silently dropped messages are not in it.
+ */
+export async function vendorDelivered(ctx: ScenarioCtx, vendor: 'sms-vendor' | 'whatsapp-vendor', phone: string): Promise<string[]> {
+  const r = await ctx.stack.sim(vendor).get(`/_delivered/${encodeURIComponent(phone)}`);
+  return (r.messages as Array<{ clientRef: string }>).map((m) => m.clientRef);
 }
 
 /* ======================================================================================== simulators, clock, chaos */
@@ -1083,9 +1197,12 @@ export async function forEachHistoryEvent(ctx: ScenarioCtx, types: readonly stri
   return count;
 }
 
-/** Messages a process has handled while armed (the kernel counter is cumulative: arm relative to it). */
-export async function chaosState(ctx: ScenarioCtx, target: string): Promise<{ handled: number; crashAfter: number | null; paused: boolean }> {
-  return (await ctx.stack.chaos.call(target, 'state')) as { handled: number; crashAfter: number | null; paused: boolean };
+/**
+ * One cheap look at a worker process: its own chaos endpoint answers (no fan-out to every service, unlike `componentInstance`), with the
+ * instance id of the process, how many messages it has handled while armed (the kernel counter is cumulative: arm relative to it) and its state.
+ */
+export async function chaosState(ctx: ScenarioCtx, target: string): Promise<{ instance?: string; handled: number; crashAfter: number | null; paused: boolean }> {
+  return (await ctx.stack.chaos.call(target, 'state')) as { instance?: string; handled: number; crashAfter: number | null; paused: boolean };
 }
 
 /**

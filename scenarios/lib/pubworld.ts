@@ -19,10 +19,12 @@ import dns from 'node:dns/promises';
 import { existsSync, readFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { DISTRICTS, SIM_PORTS } from '@ph/contracts';
+import { DISTRICTS, SERVICE_PORTS, SIM_PORTS, serviceUrl } from '@ph/contracts';
 import { Rng, errMsg, sleep } from '@ph/kernel';
-import { buildSheetBatch } from '../../simulators/scan-hub/generate';
+import { answersFor } from '../../simulators/scan-hub/generate';
+import type { SheetSpec } from '../../simulators/scan-hub/generate';
 import { Http, HttpError, Stack, until } from './http';
+import type { ReqOpts, Res } from './http';
 import { normalise, rankMerit, scoreSheet, selectByPreference } from './oracle';
 import type { KeyEntry, NormSpec } from './oracle';
 import type { ScenarioCtx } from './runner';
@@ -49,6 +51,69 @@ export const pct = (sorted: number[], p: number): number => (sorted.length === 0
 export const round1 = (x: number): number => Math.round(x * 10) / 10;
 export const secondsSince = (t0: number): number => round1((Date.now() - t0) / 1000);
 
+/**
+ * A client that waits out what a shared, overloaded or restarting platform causes: 429 from the per-address budget of the edge, 502/503/504
+ * from a replica that is restarting, resets and timeouts. Used for SETUP and for repeatable reads. Scenario assertions about an outage use a
+ * strict client (plain `Http`) instead, which fails at once.
+ */
+export class PatientHttp extends Http {
+  constructor(
+    base: string,
+    token: string | undefined,
+    label = 'patient',
+    private readonly budgetMs = 300_000,
+  ) {
+    super(base, token, label);
+  }
+  override as(token: string, label = 'user'): PatientHttp {
+    return new PatientHttp(this.base, token, label, this.budgetMs);
+  }
+  override async req<T = any>(method: string, path: string, o: ReqOpts = {}): Promise<Res<T>> {
+    const t0 = Date.now();
+    let delay = 400;
+    for (;;) {
+      try {
+        return await super.req<T>(method, path, o);
+      } catch (e) {
+        const transient = e instanceof HttpError ? [429, 502, 503, 504].includes(e.status) : /fetch failed|ECONNRESET|ECONNREFUSED|socket|timeout|timed out|aborted/i.test(String(e));
+        if (!transient || Date.now() - t0 > this.budgetMs) throw e;
+        await sleep(delay);
+        delay = Math.min(Math.round(delay * 1.6), 4000);
+      }
+    }
+  }
+}
+
+/** The same stack with patient admin and anonymous clients (clock, simulator and chaos controls then wait out transient failures too). */
+export function patientStack(stack: Stack): Stack {
+  const s = new Stack(stack.base);
+  s.admin = new PatientHttp(stack.base, stack.admin.token, 'admin');
+  (s as { anon: Http }).anon = new PatientHttp(stack.base, undefined, 'anon');
+  return s;
+}
+
+/**
+ * Where a CROWD knocks. The public edge limits one address to RATE_LIMIT_PER_MIN (6,000/min) and never believes a client-supplied
+ * X-Forwarded-For, so one test machine cannot be a crowd through it. The component built for the crowd is the lookup service (stateless
+ * replicas behind a load balancer, read model + Redis), which does see each visitor's own address: when it is reachable the crowd
+ * goes there directly (CROWD_LOOKUP_URL, then the stack's URL for it, then localhost:8110); CROWD_TARGET=gateway forces the edge.
+ * Whatever the target, the publication gate is evaluated by the lookup service on every request, so the answers are the same.
+ */
+export async function crowdBase(stack: Pick<Stack, 'base'>): Promise<{ base: string; direct: boolean }> {
+  if ((process.env.CROWD_TARGET ?? 'auto') !== 'gateway') {
+    const candidates = [process.env.CROWD_LOOKUP_URL, serviceUrl('lookup'), `http://localhost:${SERVICE_PORTS.lookup}`].filter((u): u is string => Boolean(u));
+    for (const u of candidates) {
+      try {
+        const r = await fetch(`${u.replace(/\/$/, '')}/healthz`, { signal: AbortSignal.timeout(2500) });
+        if (r.ok) return { base: u.replace(/\/$/, ''), direct: true };
+      } catch {
+        /* not reachable from here */
+      }
+    }
+  }
+  return { base: stack.base, direct: false };
+}
+
 /** A pass/fail check over MANY items that records one line with the first few offenders (scenarios must not drown the report). */
 export function checkAll(ctx: Pick<ScenarioCtx, 'check'>, name: string, problems: string[], total: number): boolean {
   return ctx.check(`${name} (${total - Math.min(total, problems.length)}/${total})`, problems.length === 0, { problems: problems.length, first: problems.slice(0, 5) });
@@ -64,6 +129,7 @@ export async function simUrlForPlatform(name: string, port: number): Promise<str
   const override = process.env[`SERVICE_URL_${name.toUpperCase().replace(/-/g, '_')}`];
   if (override) return override.replace(/\/$/, '');
   if (process.env.SERVICE_HOST_MODE === 'localhost') return `http://localhost:${port}`;
+  if (process.env.SCENARIO_PROCESS_CONTROL === 'compose') return `http://${name}:${port}`;
   try {
     await dns.lookup(name);
     return `http://${name}:${port}`;
@@ -72,13 +138,7 @@ export async function simUrlForPlatform(name: string, port: number): Promise<str
   }
 }
 
-/** Base URL this process can use to talk to a component directly (only for fixtures that are not behind the gateway, like the legacy consumer). */
-export async function directUrl(name: string, port: number): Promise<string> {
-  return simUrlForPlatform(name, port);
-}
-
 export const DEPT_SIM_PORT = SIM_PORTS['department-endpoint'];
-export const LEGACY_CONSUMER_PORT = 8206;
 
 export type ProcessControl = { kind: 'dev-stack'; script: string } | { kind: 'compose' } | { kind: 'none' };
 
@@ -133,21 +193,31 @@ export async function waitHealthy(stack: Stack, names: string[], timeoutMs = 90_
  * Returns the undo function (idempotent). Chaos is global to the shared stack: keep the window short.
  */
 export async function stopServices(ctx: ScenarioCtx, targets: string[], mode: 'chaos' | 'process' = (process.env.SCENARIO_STOP_MODE as 'chaos' | 'process') ?? 'chaos'): Promise<{ undo: () => Promise<void>; mode: 'chaos' | 'process' }> {
-  const stack = ctx.stack;
+  const stack = patientStack(ctx.stack);
   const pc = detectProcessControl();
   const effective: 'chaos' | 'process' = mode === 'process' && pc.kind !== 'none' ? 'process' : 'chaos';
   if (mode === 'process' && effective === 'chaos') ctx.log('no process manager found (dev-stack supervisor / docker compose): falling back to chaos pause');
-  const components = [...new Set(targets.map((t) => t.replace(/-worker$/, '')))];
+  const components = [...new Set(pc.kind === 'compose' ? targets : targets.map((t) => t.replace(/-worker$/, '')))];
   let stopped = false;
   const undo = async () => {
     if (!stopped) return;
-    stopped = false;
     if (effective === 'process') {
       await startComponents(components, pc);
-      await waitHealthy(stack, components);
+      await waitHealthy(stack, components, 240_000);
     } else {
-      for (const t of targets) await stack.chaos.resume(t).catch(() => undefined);
+      // never leave the shared stack paused: resume, then read the state back
+      for (const t of targets) {
+        await until(
+          `${t} is resumed`,
+          async () => {
+            await stack.chaos.resume(t);
+            return ((await stack.chaos.call(t, 'state')) as { paused?: boolean }).paused === false;
+          },
+          { timeoutMs: 180_000, everyMs: 1000 },
+        );
+      }
     }
+    stopped = false;
   };
   ctx.onCleanup(undo);
   stopped = true;
@@ -197,12 +267,18 @@ export interface Roles {
 
 export interface World {
   ctx: ScenarioCtx;
+  /** the scenario's stack with a PATIENT admin client (waits out 429/5xx/timeouts of a shared platform); the unchanged one is `ctx.stack` */
   stack: Stack;
   examId: string;
   /** seed tag of the generated data (people, answers, key, seats) */
   tag: string;
   n: number;
+  /** staff clients that wait out transient failures (setup, repeatable reads) */
   roles: Roles;
+  /** the same staff identities with plain clients that fail at once: for assertions about an outage */
+  strict: Roles;
+  /** where mass lookups go (the lookup service directly, one source address per visitor; the edge when that is not reachable) */
+  crowd: { base: string; direct: boolean };
   cands: Candidate[];
   byRoll: Map<string, Candidate>;
   /** answer key by shift (1-based): entries "B", "AC" or "!" */
@@ -227,15 +303,21 @@ export interface WorldOptions {
 
 export const DISTRICT_CODES = DISTRICTS.map((d) => d.code);
 
-/** Tokens of the staff roles a scenario acts as (minted by the admin in demo mode). */
-export async function mintRoles(stack: Stack): Promise<Roles> {
+/** Tokens of the staff roles a scenario acts as (minted by the admin in demo mode): patient clients and plain (strict) ones. */
+export async function mintRoles(stack: Stack): Promise<{ roles: Roles; strict: Roles }> {
+  const mint = async (claims: { role: string; sub: string }) => (await stack.admin.post<{ token: string }>('/api/v1/auth/mint', claims)).body.token;
   const [controller, keyExpert, resultsOfficer, helpdesk] = await Promise.all([
-    stack.mint({ role: 'controller', sub: 'scn-controller' }),
-    stack.mint({ role: 'key_expert', sub: 'scn-key-expert' }),
-    stack.mint({ role: 'results_officer', sub: 'scn-results-officer' }),
-    stack.mint({ role: 'helpdesk', sub: 'scn-helpdesk' }),
+    mint({ role: 'controller', sub: 'scn-controller' }),
+    mint({ role: 'key_expert', sub: 'scn-key-expert' }),
+    mint({ role: 'results_officer', sub: 'scn-results-officer' }),
+    mint({ role: 'helpdesk', sub: 'scn-helpdesk' }),
   ]);
-  return { controller, keyExpert, resultsOfficer, helpdesk };
+  const patient = (t: string, label: string) => new PatientHttp(stack.base, t, label);
+  const plain = (t: string, label: string) => new Http(stack.base, t, label);
+  return {
+    roles: { controller: patient(controller, 'controller'), keyExpert: patient(keyExpert, 'key_expert'), resultsOfficer: patient(resultsOfficer, 'results_officer'), helpdesk: patient(helpdesk, 'helpdesk') },
+    strict: { controller: plain(controller, 'controller'), keyExpert: plain(keyExpert, 'key_expert'), resultsOfficer: plain(resultsOfficer, 'results_officer'), helpdesk: plain(helpdesk, 'helpdesk') },
+  };
 }
 
 export function defaultVacancies(n: number): number {
@@ -258,19 +340,24 @@ export async function timed<T>(world: Pick<World, 'timings'>, label: string, fn:
  * and every sheet travels through the scan-hub simulator -> scanning (OMR) -> scoring like a real one.
  */
 export async function createWorld(ctx: ScenarioCtx, o: WorldOptions): Promise<World> {
-  const { stack, examId } = ctx;
+  const stack = patientStack(ctx.stack);
+  const { examId } = ctx;
   const n = o.n;
   const tag = o.tag ?? `pw-${ctx.seed}-${n}`;
-  const roles = await mintRoles(stack);
-  const world: World = { ctx, stack, examId, tag, n, roles, cands: [], byRoll: new Map(), key: {}, keyVersion: 1, posts: [], departments: [], specs: new Map([[1, {}]]), timings: {} };
+  const { roles, strict } = await mintRoles(stack);
+  const crowd = await crowdBase(stack);
+  const world: World = { ctx, stack, examId, tag, n, roles, strict, crowd, cands: [], byRoll: new Map(), key: {}, keyVersion: 1, posts: [], departments: [], specs: new Map([[1, {}]]), timings: {} };
 
   await ctx.step(`create exam ${examId} and seed ${n} applicants`, async () => {
     // the short name is part of every message text: unique per exam, so the vendors' (recipient, text) duplicate counters never see two exams as one
-    await stack.admin.post('/api/v1/exams', { id: examId, name: `ParikshaHub scenario exam ${examId}`, shortName: examId.toUpperCase().slice(0, 40) });
+    const created = await stack.admin.post('/api/v1/exams', { id: examId, name: `ParikshaHub scenario exam ${examId}`, shortName: examId.toUpperCase().slice(0, 40) }, { ok: [409] });
+    // a retried request after a lost answer: the first attempt created the exam
+    if (created.status === 409) await stack.admin.get(`/api/v1/exams/${examId}`);
     const centres = Math.min(450, Math.max(6, Math.round(n / 40)));
     const districts = DISTRICT_CODES.slice(0, Math.min(30, Math.max(3, Math.round(centres / 3))));
-    for (let start = 0; start < n; start += 100_000) {
-      await stack.admin.post(`/api/v1/exams/${examId}/applications/seed`, { count: Math.min(100_000, n - start), startIndex: start, seed: tag, districts }, { timeoutMs: 900_000 });
+    const seedBatch = 25_000;
+    for (let start = 0; start < n; start += seedBatch) {
+      await stack.admin.post(`/api/v1/exams/${examId}/applications/seed`, { count: Math.min(seedBatch, n - start), startIndex: start, seed: tag, districts }, { timeoutMs: 900_000 });
     }
     const raw: Array<{ candidateId: string; rollNo: string; name: string; dob: string; postPrefs: string[]; submittedAt: string; needs: { groundFloor: boolean; scribe: boolean } }> = [];
     let cursor: string | undefined;
@@ -287,7 +374,15 @@ export async function createWorld(ctx: ScenarioCtx, o: WorldOptions): Promise<Wo
   await ctx.step('centres and a deterministic FULL allocation', async () => {
     const centres = Math.min(450, Math.max(6, Math.round(n / 40)));
     const districts = Math.min(30, Math.max(3, Math.round(centres / 3)));
+    // every hand-off is an event: the allocation service must know the exam and hold every applicant before a run starts, or it
+    // would legitimately seat the (partial) population it sees
+    await until('the allocation service knows the exam', async () => ((await stack.admin.get(`/api/v1/exams/${examId}/allocation/summary`, { query: { centres: 'false' } })).body.shifts?.length ? true : false), { timeoutMs: 60_000, everyMs: 250 });
     await stack.admin.post(`/api/v1/exams/${examId}/allocation/centres/generate`, { seed: tag, centres, districts, targetCandidates: n }, { timeoutMs: 120_000 });
+    await until(
+      `the allocation service ingested ${n} applicants`,
+      async () => ((await stack.admin.get(`/api/v1/exams/${examId}/allocation/summary`, { query: { centres: 'false' } })).body.applicants.active >= n ? true : false),
+      { timeoutMs: Math.max(180_000, n * 2), everyMs: n > 20_000 ? 2000 : 500 },
+    );
     const run = await roles.controller.post(`/api/v1/exams/${examId}/allocation/runs`, { kind: 'FULL', seed: tag });
     await until(
       'allocation run completes',
@@ -319,29 +414,45 @@ export async function createWorld(ctx: ScenarioCtx, o: WorldOptions): Promise<Wo
   });
 
   await ctx.step(`${n} sheets uploaded by scan hubs, read by OMR and scored`, async () => {
-    const plan = buildSheetBatch({ examId: tag, rollNos: world.cands.map((c) => ({ rollNo: c.rollNo, shift: c.shift })), seed: tag });
-    for (const c of world.cands) c.responses = plan.expected[c.rollNo]!.responses;
     const hubs = Math.min(30, Math.max(1, Math.ceil(n / 1500)));
     const sim = stack.sim('scan-hub');
-    const jobs: string[] = [];
-    for (let h = 0; h < hubs; h++) {
-      const slice = plan.sheets.filter((_, i) => i % hubs === h);
-      if (slice.length === 0) continue;
+    const byHub = Array.from({ length: hubs }, (): SheetSpec[] => []);
+    world.cands.forEach((c, i) => {
+      c.responses = answersFor(tag, tag, c.rollNo);
+      byHub[i % hubs]!.push({ rollNo: c.rollNo, shift: c.shift, responses: c.responses });
+    });
+    // Keep each control-plane request under the simulator's 2 MiB JSON body limit.
+    const sheetsPerBatch = 8000;
+    const uploadDeadline = Date.now() + Math.max(1_800_000, n * 100);
+    const uploads = await Promise.allSettled(byHub.map(async (sheets, h) => {
+      if (!sheets.length) return;
       const hubId = `H${String(h + 1).padStart(2, '0')}`;
-      const token = (await stack.admin.post<{ token: string }>('/api/v1/auth/mint', { role: 'hub', sub: `hub-${hubId}`, hubId })).body.token;
-      const job = await sim.post('/_control/jobs', { examId, hubId, token, batchId: `${examId}-${hubId}`, expectedSheets: slice.length, sheets: slice, chunkBytes: 65_536, concurrency: 12, seed: tag });
-      jobs.push(job.jobId);
-    }
-    await until(
-      'scan-hub jobs finish',
-      async () => {
-        const reps = await Promise.all(jobs.map((j) => sim.get(`/_control/jobs/${j}`)));
-        const failed = reps.find((r) => r.state === 'FAILED');
-        if (failed) throw new Error(`scan hub job failed: ${JSON.stringify(failed.errors?.slice(0, 3))}`);
-        return reps.every((r) => r.done) ? reps : false;
-      },
-      { timeoutMs: 1_800_000, everyMs: 500 },
-    );
+      for (let start = 0; start < sheets.length; start += sheetsPerBatch) {
+        const slice = sheets.slice(start, start + sheetsPerBatch);
+        const batchId = `${examId}-${hubId}-${start / sheetsPerBatch + 1}`;
+        for (let attempt = 1; ; attempt++) {
+          const token = (await stack.admin.post<{ token: string }>('/api/v1/auth/mint', { role: 'hub', sub: `hub-${hubId}`, hubId })).body.token;
+          const { jobId } = await sim.post('/_control/jobs', { examId, hubId, token, batchId, expectedSheets: slice.length, sheets: slice, chunkBytes: 65_536, concurrency: 12, seed: tag });
+          let report;
+          try {
+            do {
+              if (Date.now() > uploadDeadline) throw new Error(`scan hub ${hubId} did not complete ${batchId} before the upload deadline`);
+              report = await sim.get(`/_control/jobs/${jobId}`);
+              if (!report.done) await sleep(n > 20_000 ? 2000 : 500);
+            } while (!report.done);
+          } catch (error) {
+            await sim.post(`/_control/jobs/${jobId}/cancel`, {}).catch((cancelError) => ctx.log(`could not cancel ${batchId}: ${errMsg(cancelError)}`));
+            throw error;
+          }
+          if (report.state === 'DONE' && report.errors?.length === 0) break;
+          if (attempt >= 6 || Date.now() > uploadDeadline) throw new Error(`scan hub ${hubId} could not complete ${batchId}: ${JSON.stringify(report.errors?.slice(0, 3))}`);
+          // Retrying the same batch resumes incomplete uploads and skips stored sheets.
+          ctx.log(`scan hub ${hubId} will retry ${batchId} (attempt ${attempt + 1}): ${String(report.errors?.[0]).slice(0, 120)}`);
+        }
+      }
+    }));
+    const uploadFailures = uploads.flatMap((result) => result.status === 'rejected' ? [errMsg(result.reason)] : []);
+    if (uploadFailures.length) throw new Error(`sheet uploads failed: ${uploadFailures.join('; ')}`);
     await until(
       'every sheet is scored against key v1',
       async () => {
@@ -489,7 +600,7 @@ export async function finaliseKey(world: World, version = world.keyVersion): Pro
       const s = await world.roles.resultsOfficer.get(`/api/v1/exams/${world.examId}/scoring/summary`);
       return s.body.finalKeyVersion === version && s.body.pendingScoring === 0;
     },
-    { timeoutMs: 120_000, everyMs: 200 },
+    { timeoutMs: 300_000, everyMs: 300 },
   );
 }
 
@@ -547,7 +658,15 @@ export interface StagedRevision {
  */
 export async function stageRevision(world: World, o: { normRunId: string; publishAt: string; reason?: string }): Promise<StagedRevision> {
   const t0 = Date.now();
-  const r = await world.roles.resultsOfficer.post<Manifest & { blockers?: string[] }>(`/api/v1/exams/${world.examId}/results/revisions`, { normRunId: o.normRunId, publishAt: o.publishAt, ...(o.reason ? { reason: o.reason } : {}) }, { ok: [409, 422] });
+  const post = () => world.roles.resultsOfficer.post<Manifest & { blockers?: string[]; error?: { code?: string; details?: { blockers?: string[] } } }>(`/api/v1/exams/${world.examId}/results/revisions`, { normRunId: o.normRunId, publishAt: o.publishAt, ...(o.reason ? { reason: o.reason } : {}) }, { ok: [409, 422] });
+  let r = await post();
+  // The marks travel from scoring to the results service as events. Staged right after the normalisation, the preflight may still be counting them
+  // ("MARKS_INCOMPLETE: 0 of 200 received"): that is the gate doing its job, so wait for the events and ask again (any other refusal is final).
+  const marksStillComing = (b: typeof r.body): boolean => b?.error?.code === 'PREFLIGHT_FAILED' && (b.error.details?.blockers ?? []).length > 0 && (b.error.details?.blockers ?? []).every((x) => x.startsWith('MARKS_INCOMPLETE'));
+  for (let i = 0; i < 240 && r.status === 409 && marksStillComing(r.body); i++) {
+    await sleep(1000);
+    r = await post();
+  }
   if (r.status !== 202) throw new Error(`staging refused (${r.status}): ${JSON.stringify(r.body).slice(0, 600)}`);
   const revision = r.body.revision;
   const manifest = await until(
@@ -765,6 +884,8 @@ export interface BurstOptions {
   pauseMs?: number;
   /** stop after this many requests in total (0 = until untilMs) */
   maxRequests?: number;
+  /** also stop as soon as this says so (checked before every request): lets a stream run until it has seen enough answers, however slow the platform is */
+  stop?: () => boolean;
   /** offsets the pseudo visitor addresses so concurrent bursts never share one */
   visitorBase?: number;
 }
@@ -780,7 +901,7 @@ export async function burst(o: BurstOptions, onResult: (r: RawLookup, c: Candida
   const wrongDob = (dob: string): string => (dob.slice(0, 4) === '1990' ? '1991' : '1990') + dob.slice(4);
   await Promise.all(
     Array.from({ length: o.concurrency }, async () => {
-      while (Date.now() < o.untilMs && (!o.maxRequests || seq < o.maxRequests)) {
+      while (Date.now() < o.untilMs && (!o.maxRequests || seq < o.maxRequests) && !o.stop?.()) {
         const i = seq++;
         const c = order[i % order.length]!;
         let wrong = (o.wrongDobShare ?? 0) > 0 && i >= order.length && ((i * 2654435761) >>> 0) % 1000 < (o.wrongDobShare ?? 0) * 1000;
@@ -803,7 +924,7 @@ export async function sweep(base: string, examId: string, cands: Candidate[], co
   return pmap(cands, concurrency, (c, i) => lookupOnce(base, examId, c.rollNo, c.dob, { visitor: visitorAddress(visitorBase + i), sockets: concurrency + 8 }));
 }
 
-export function latencyStats(rs: RawLookup[]): { n: number; p50: number; p95: number; p99: number; max: number } {
+export function latencyStats(rs: ReadonlyArray<Pick<RawLookup, 'startMs' | 'endMs'>>): { n: number; p50: number; p95: number; p99: number; max: number } {
   const l = rs.map((r) => r.endMs - r.startMs).sort((a, b) => a - b);
   return { n: l.length, p50: pct(l, 50), p95: pct(l, 95), p99: pct(l, 99), max: l[l.length - 1] ?? 0 };
 }
@@ -811,9 +932,13 @@ export function latencyStats(rs: RawLookup[]): { n: number; p50: number; p95: nu
 /* --------------------------------------------------------------------------------------------- platform probes */
 
 /** Keys matching a pattern in the platform's Redis (read-only), or null when Redis is not reachable from here. Used to prove "nothing is cached while the gate is closed". */
-export async function redisKeys(pattern: string): Promise<string[] | null> {
+export async function redisKeys(pattern: string, stackBase: string): Promise<string[] | null> {
+  const base = new URL(stackBase);
+  const defaultStack = ['localhost', '127.0.0.1'].includes(base.hostname) && base.port === '8080';
+  const redisUrl = process.env.REDIS_URL ?? (defaultStack ? 'redis://localhost:6379' : null);
+  if (!redisUrl) return null;
   const { default: Redis } = await import('ioredis');
-  const r = new Redis(process.env.REDIS_URL ?? 'redis://localhost:6379', { lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 1500, retryStrategy: () => null });
+  const r = new Redis(redisUrl, { lazyConnect: true, maxRetriesPerRequest: 1, connectTimeout: 1500, retryStrategy: () => null });
   r.on('error', () => undefined);
   try {
     await r.connect();
@@ -873,15 +998,37 @@ export async function campaignOf(world: World, revision: number): Promise<any | 
   return (await world.roles.resultsOfficer.get(`/api/v1/exams/${world.examId}/notifications/campaigns/${c.id}`)).body;
 }
 
+/**
+ * Waits until the campaign of a revision is COMPLETE. `timeoutMs` is how long it may go WITHOUT PROGRESS (any change of its counters: sent, delivered,
+ * fallen back, reached): a slow, starved machine is not a failure, a campaign that stopped moving is. An absolute cap (45 minutes, or three times
+ * the stall budget when that is longer) still ends the wait.
+ */
 export async function waitCampaignComplete(world: World, revision: number, timeoutMs: number): Promise<any> {
-  return until(
-    `notification campaign of revision ${revision} completes`,
-    async () => {
+  const capMs = Math.max(45 * 60_000, 3 * timeoutMs);
+  const t0 = Date.now();
+  let lastMove = t0;
+  let signature = '';
+  let lastErr: unknown;
+  let seen: any = null;
+  for (;;) {
+    try {
       const c = await campaignOf(world, revision);
-      return c && c.state === 'COMPLETE' ? c : false;
-    },
-    { timeoutMs, everyMs: 500 },
-  );
+      seen = c;
+      if (c && c.state === 'COMPLETE') return c;
+      const sig = c ? JSON.stringify([c.state, c.reached, c.pending, c.fallbacks, c.targets, c.actual]) : 'no campaign yet';
+      if (sig !== signature) {
+        signature = sig;
+        lastMove = Date.now();
+      }
+    } catch (e) {
+      lastErr = e;
+    }
+    const now = Date.now();
+    const state = seen ? `state ${seen.state}, reached ${seen.reached}, pending ${seen.pending}` : 'no campaign';
+    if (now - lastMove > timeoutMs) throw new Error(`no progress for ${Math.round(timeoutMs / 1000)}s waiting for: notification campaign of revision ${revision} completes (${state})${lastErr ? ` (last error: ${(lastErr as Error).message})` : ''}`);
+    if (now - t0 > capMs) throw new Error(`timed out after ${Math.round(capMs / 1000)}s waiting for: notification campaign of revision ${revision} completes (${state}; it was still making progress)`);
+    await sleep(1000);
+  }
 }
 
 /** The window the capacity planner is given so that the exam asks for the brief's 500 messages/second at any size (9 lakh in 30 minutes = 1,800 s). */
@@ -1096,7 +1243,7 @@ export async function verifyLookups(
 ): Promise<{ problems: string[]; docs: Map<string, LookupBody>; total: number }> {
   const max = o.max ?? 30_000;
   const cands = world.cands.length <= max ? world.cands : world.ctx.rng.shuffle([...world.cands]).slice(0, max);
-  const rs = await sweep(world.stack.base, world.examId, cands, o.concurrency ?? 48, o.visitorBase ?? 20_000_000);
+  const rs = await sweep(world.crowd.base, world.examId, cands, o.concurrency ?? 48, o.visitorBase ?? 20_000_000);
   const problems: string[] = [];
   const docs = new Map<string, LookupBody>();
   rs.forEach((r, i) => {
@@ -1277,9 +1424,9 @@ export function adhocCtx(stack: Stack, examId: string, seed: string, scale: stri
     seed,
     scale,
     rng: new Rng(`adhoc:${seed}`),
-    pick: (sizes) => {
+    pick: (sizes, { useCandidateCount = true } = {}) => {
       const explicit = Number(scale);
-      if (Number.isFinite(explicit) && explicit > 0) return Math.max(1, Math.round(explicit));
+      if (useCandidateCount && Number.isFinite(explicit) && explicit > 0) return Math.max(1, Math.round(explicit));
       return (sizes as Record<string, number>)[scale] ?? sizes.tiny;
     },
     log,

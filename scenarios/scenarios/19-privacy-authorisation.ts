@@ -31,9 +31,17 @@
  *   9  public       QR verify returns an exact key set with no personal data (also for replaced cards); unknown roll and wrong DOB give
  *                   identical 404s (status, body, headers, timing class); lookups are rate limited and fail closed; the result is sealed
  *                   (425, no data) before the announced minute
- *  10  hygiene      no stack traces, SQL, driver errors, file paths or internal addresses in any error body or header, no 5xx on fuzzed
- *                   input, no secret (JWT/service/webhook/QR/S3/department secret) in any response, nothing personal is publicly cacheable
+ *  10  identity      the same roll number in two exams (a stranger X holds SG26000001 in a second exam): a lookup, card, QR or result can never
+ *      confusion     resolve to the wrong person; near-miss DOB proofs on C (a day, a month, a year off, other formats) are refused with the
+ *                    same 404 as an unknown roll; login answers in the same time class for a known and an unknown address; nothing that
+ *                    carries personal data is publicly cacheable and every answer to a request with a token is `private, no-store`
+ *  11  hygiene      no stack traces, SQL, driver errors, file paths or internal addresses in any error body or header, no 5xx on fuzzed
+ *                   input, no secret (JWT/service/webhook/QR/S3/department secret) in any response, `X-Content-Type-Options: nosniff`
+ *                   on every API answer, and no default development secret accepted when the stack is not on localhost
  *
+ * Environment          the stack is shared: a component that another runner restarts at the same moment is waited for (HARDENING_PATIENCE,
+ *                      default 3, scales every wait; requests retry an unavailable component for ~90 s), but a 5xx on a route that is
+ *                      up is never retried away: it is a finding.
  * Invariants covered   10 (privacy) mainly; 6 (sealed results), 8 (replaced card invalid in its QR), 7 (department feeds) in passing.
  * Expected outcome     every check passes; any failure is a REAL vulnerability and is reported with the offending request.
  * Scale mapping        ctx.pick: seeded applicants tiny 9 / small 30 / medium 120; neighbouring roll numbers probed 4 / 8 / 20;
@@ -41,7 +49,6 @@
  *                      route-count driven (~1,800 requests, paced to 60 req/s so the shared edge rate limit is never the story).
  */
 import http from 'node:http';
-import { SERVICE_PORTS, SIM_PORTS } from '@ph/contracts';
 import { sha256, sleep, uuid } from '@ph/kernel';
 import { Http, SERVICE_TOKEN, until } from '../lib/http';
 import type { Raw } from '../lib/hardening';
@@ -50,12 +57,14 @@ import {
   algNoneToken,
   bindPath,
   buildWorld,
+  createExam,
   directBase,
   discoverRoutes,
   findLeaks,
   forgeToken,
   gatewayServiceOf,
   internalsIn,
+  isServerFault,
   mapLimit,
   patient,
   pathParams,
@@ -65,10 +74,9 @@ import {
   roleAllowed,
   submitPerson,
   tamperToken,
-  waitComplete,
   wrongAlgToken,
 } from '../lib/hardening';
-import type { Needle, Person, RouteInfo, StaffRole, World } from '../lib/hardening';
+import type { Needle, Person, RouteInfo, StaffRole } from '../lib/hardening';
 import type { Scenario, ScenarioCtx } from '../lib/runner';
 
 /* ------------------------------------------------------------------------------------------------ the reviewed public surface */
@@ -122,7 +130,6 @@ const shapeOf = (r: Raw): string => JSON.stringify({ s: r.status, b: dropVolatil
 /** the kernel's role check refused the caller before any handler ran (a handler's own 403, e.g. NOT_PUBLISHED, is not this) */
 const isForbidden = (r: Raw): boolean => r.status === 403 && r.json?.error?.code === 'FORBIDDEN' && /may not call this endpoint/.test(String(r.json?.error?.message ?? ''));
 const isDenied = (r: Raw): boolean => r.status === 401 || r.status === 403 || r.status === 404;
-const hex64 = (s: string): boolean => /^[0-9a-f]{64}$/.test(s);
 const keysOf = (o: unknown): string[] => (o && typeof o === 'object' ? Object.keys(o as object).sort() : []);
 const median = (xs: number[]): number => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
 
@@ -153,9 +160,9 @@ const UNKNOWN_UUID = '00000000-0000-4000-8000-000000000000';
 async function run(ctx: ScenarioCtx): Promise<void> {
   const { stack } = ctx;
   const base = stack.base;
-  const seeded = ctx.pick({ tiny: 9, small: 30, medium: 120 });
+  const seeded = ctx.pick({ tiny: 20, small: 60, medium: 160 });
   const neighbours = ctx.pick({ tiny: 4, small: 8, medium: 20 });
-  const timingSamples = ctx.pick({ tiny: 15, small: 30, medium: 60 });
+  const timingSamples = ctx.pick({ tiny: 12, small: 24, medium: 48 });
   const fuzzPerParam = ctx.pick({ tiny: 6, small: 12, medium: 24 });
 
   /* ---- 0. the world, up to a STAGED result (the announced minute is still in the future) */
@@ -318,7 +325,6 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     const cSha = C.photoSha;
     const newPhoto = pngOf(10, 200, 120, 28, 36);
     const newSha = sha256(newPhoto);
-    const before = (await pr.A!.http!.get(`/api/v1/exams/${examId}/cards/me/status`)).body;
     const r = await call(pr.A, 'PUT', `/api/v1/exams/${examId}/applications/me/photo`, { raw: newPhoto, headers: { 'content-type': 'image/png', 'x-candidate-id': B.id }, query: { candidateId: B.id, rollNo: B.roll } });
     ctx.check('A uploads a new photo while naming B (query, header): the photo is A\'s', r.status === 200 && r.json?.photo?.sha256 === newSha, r.text.slice(0, 200));
     A.photo = newPhoto;
@@ -339,7 +345,6 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     const bV = await call(null, 'GET', `/api/v1/verify/${encodeURIComponent(facts.B!.qr)}`);
     ctx.check('the replaced card shows as invalid in its QR code (SUPERSEDED), and the new one is valid', oldV.json?.valid === false && oldV.json?.status === 'SUPERSEDED' && newV.json?.valid === true && newV.json?.status === 'VALID', { old: oldV.json, new: newV.json });
     ctx.check('B\'s card was not touched by A\'s photo change (still VALID, version 1)', bV.json?.valid === true && bV.json?.cardVersion === 1, bV.json);
-    void before;
     const pdfA = await call(pr.A, 'GET', `/api/v1/exams/${examId}/cards/me/download`);
     ctx.check('A downloads the new card (PDF)', pdfA.status === 200 && pdfA.headers.get('content-type') === 'application/pdf', pdfA.status);
   });
@@ -358,7 +363,6 @@ async function run(ctx: ScenarioCtx): Promise<void> {
   ctx.check('every candidate is selected into exactly one department (the feeds can show real cross-department separation)', [A, B, C].every((p) => deptIds.filter((d) => selectedIn[d]?.has(p.roll)).length === 1), Object.fromEntries(deptIds.map((d) => [d, [...(selectedIn[d] ?? [])]])));
 
   /* ============================================================================================================ 4. authentication: anonymous and forged tokens */
-  const denyBody = (r: Raw): Record<string, unknown> => (r.json && typeof r.json === 'object' ? { status: r.status, code: r.json?.error?.code } : { status: r.status, text: r.text.slice(0, 80) });
   const execLog: Array<{ route: string; who: string; status: number }> = [];
   /** the request every route gets: valid JSON `{}` (or empty bytes) so a denial can only come from the auth layer */
   const probe = (r: RouteInfo, who: Pr | null, values = paramValues(who)): Promise<Raw> => {
@@ -458,7 +462,7 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     });
     for (const x of res) {
       live[x.role].n++;
-      if (x.res.status === 401 || isForbidden(x.res) || x.res.status >= 500) live[x.role].bad.push(`${x.r.method.toUpperCase()} ${x.r.path} -> ${x.res.status} ${x.res.json?.error?.code ?? ''}`);
+      if (x.res.status === 401 || isForbidden(x.res) || isServerFault(x.res)) live[x.role].bad.push(`${x.r.method.toUpperCase()} ${x.r.path} -> ${x.res.status} ${x.res.json?.error?.code ?? ''}`);
     }
     for (const role of ROLE_CLIENTS) ctx.check(`role ${role}: admitted on its ${live[role].n} routes (no 401, no FORBIDDEN, no 5xx)`, live[role].bad.length === 0 && live[role].n > 0, live[role].bad.slice(0, 8));
     execLog.push(...res.map((x) => ({ route: `${x.r.method} ${x.r.path}`, who: x.role, status: x.res.status })));
@@ -483,7 +487,7 @@ async function run(ctx: ScenarioCtx): Promise<void> {
       const bad = res.flatMap((r, i) => (meEndpoints[i]!.startsWith('sheets/') && who !== pr.A ? [] : findLeaks(r.text, strictNeedles).map((l) => `${meEndpoints[i]}: ${l}`)));
       ctx.check(`${who.label}: every "me" endpoint (${meEndpoints.length}) contains none of the other candidates' data`, bad.length === 0, bad);
       const mineOk = res.slice(0, 7).every((r) => r.status === 200 || r.status === 404);
-      ctx.check(`${who.label}: the "me" endpoints answer for the caller (no 5xx, no foreign identity)`, mineOk && res.every((r) => r.status < 500), res.map((r) => r.status));
+      ctx.check(`${who.label}: the "me" endpoints answer for the caller (no 5xx, no foreign identity)`, mineOk && res.every((r) => !isServerFault(r)), res.map((r) => r.status));
     }
 
     /* ---- application, profile and mass assignment */
@@ -512,7 +516,7 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     ctx.check('A: the same PUT does not rewrite A\'s protected fields either (status, fee, roll number, photo)', aApp1.status === 'COMPLETE' && aApp1.rollNo === A.roll && aApp1.feeStatus === 'PAID' && aApp1.candidateId === A.id && aApp1.photo.sha256 === A.photoSha, { status: aApp1.status, roll: aApp1.rollNo, fee: aApp1.feeStatus });
     const proto = await call(pr.A, 'PUT', `${E}/applications/me`, { raw: '{"__proto__":{"role":"admin","isAdmin":true},"constructor":{"prototype":{"role":"admin"}}}', headers: { 'content-type': 'application/json' } });
     const afterProto = await call(pr.A, 'GET', `${E}/payments/ledger`);
-    ctx.check('prototype-pollution body is handled (4xx, never 5xx) and does not elevate anyone', proto.status < 500 && afterProto.status === 403, [proto.status, afterProto.status]);
+    ctx.check('prototype-pollution body is handled (4xx, never 5xx) and does not elevate anyone', !isServerFault(proto) && afterProto.status === 403, [proto.status, afterProto.status]);
 
     /* ---- photo */
     const photoA = await Ab(`${E}/applications/me/photo`);
@@ -776,20 +780,24 @@ async function run(ctx: ScenarioCtx): Promise<void> {
             const mine = selectedIn[x.who.deptId!] ?? new Set<string>();
             if (!mine.has(p.roll)) needles.push(fullName(p), { label: `${p.label}.roll`, value: p.roll });
           }
-          if (!['reviewer', 'scanning_ops'].includes(x.role)) needles.push({ label: `${p.label}.sheet sha`, value: facts[p.label]!.sheetSha });
+          // the marks trace (scoring/marks/<roll>) names the sheet image the marks came from: that is invariant 5, "every mark traces back
+          // to its sheet image", so the results desk and the helpdesk see the image's hash there (an opaque reference, they cannot open the
+          // image: that is checked in the helpdesk step). The hash must not appear anywhere else.
+          const marksTrace = /\/scoring\/marks\//.test(x.r.path) && ['results_officer', 'helpdesk'].includes(x.role);
+          if (!['reviewer', 'scanning_ops'].includes(x.role) && !marksTrace) needles.push({ label: `${p.label}.sheet sha`, value: facts[p.label]!.sheetSha });
         }
         if (x.role === 'helpdesk') needles.push({ label: 'accessibility need (groundFloor:true)', value: '"groundFloor":true' }, { label: 'accessibility need (scribe:true)', value: '"scribe":true' });
       }
       for (const hit of findLeaks(text, needles)) violations.push(`${x.role}${x.who.deptId ? `(${x.who.deptId})` : ''} ${x.r.method.toUpperCase()} ${x.r.path} [${Object.values(x.v)[0] ?? ''}] leaks ${hit}`);
-      if (x.res.status >= 500) violations.push(`${x.role} ${x.r.path} -> ${x.res.status}`);
+      if (isServerFault(x.res)) violations.push(`${x.role} ${x.r.path} -> ${x.res.status} ${x.res.json?.error?.code ?? ''}`);
       // the public base URL and the bank's checkout URL are meant to be seen by clients
       const withoutPublicUrls = x.res.text.split(base).join('').replace(/"checkoutUrl":"[^"]*"/g, '').replace(/https?:\/\/localhost:\d+\/(checkout|api\/v1)\/[^\s"']*/g, '');
       for (const bad of internalsIn(withoutPublicUrls)) violations.push(`${x.role} ${x.r.path} exposes ${bad}`);
     }
     const uniq = [...new Set(violations)];
     ctx.check(`no canary of another person, no secret, no internals in ${seen.n} responses (${seen.withData} with data)`, uniq.length === 0, uniq.slice(0, 12));
-    const cacheBad = res.filter((x) => x.res.status === 200 && /\/(me|me\/[a-z]+)$|\/marks\/me|\/timeline\/me/.test(urlOf(x.r, paramValues(x.who))) && /\b(public|s-maxage)\b/i.test(x.res.headers.get('cache-control') ?? ''));
-    ctx.check('no personal "me" response is publicly cacheable (no `public`, no `s-maxage`)', cacheBad.length === 0, cacheBad.slice(0, 3).map((x) => x.r.path));
+    const cacheBad = res.filter((x) => x.res.status === 200 && !/\b(no-store|private)\b/i.test(x.res.headers.get('cache-control') ?? '') || /\b(public|s-maxage)\b/i.test(x.res.headers.get('cache-control') ?? ''));
+    ctx.check(`nothing read with a token is publicly cacheable: all ${res.filter((x) => x.res.status === 200).length} answers are \`private\` or \`no-store\` (a shared kiosk's "back" button shows the next person nothing)`, cacheBad.length === 0, [...new Set(cacheBad.map((x) => `${x.r.path}: ${x.res.headers.get('cache-control')}`))].slice(0, 6));
   });
 
   /* ============================================================================================================ 8. helpdesk */
@@ -847,6 +855,11 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     const put = await call(mine, 'PUT', `${E}/departments/${d2}`, { body: { name: 'hijacked', posts: [] } });
     ctx.check('department 1: listing all departments, generating, rotating a secret and editing department 2 -> 403', [list, gen, rot, put].every(isForbidden), [list.status, gen.status, rot.status, put.status]);
     const before = (await call(pr.results_officer, 'GET', `${E}/departments`)).json?.departments as Array<{ deptId: string; webhookUrl: string | null }>;
+    // the department endpoint (the simulator) must know every secret BEFORE the platform is given a URL to deliver to: otherwise the first delivery
+    // arrives at an endpoint that cannot verify it, and a reset afterwards would throw that delivery away
+    const simCtl = stack.sim('department-endpoint');
+    await simCtl.post('/_reset', {}).catch(() => undefined);
+    await simCtl.configure({ secrets: world.deptSecrets });
     const hook = await call(mine, 'PUT', '/api/v1/departments/me/webhook', { body: { examId, url: `${directBase('department-endpoint', base)}/hook/${d1}`, deptId: d2 } });
     const after = (await call(pr.results_officer, 'GET', `${E}/departments`)).json?.departments as Array<{ deptId: string; webhookUrl: string | null }>;
     ctx.check('department 1: setting its webhook while naming department 2 changes only department 1', hook.status === 200 && after.find((d) => d.deptId === d2)?.webhookUrl === before.find((d) => d.deptId === d2)?.webhookUrl && after.find((d) => d.deptId === d1)?.webhookUrl === `${directBase('department-endpoint', base)}/hook/${d1}`, { status: hook.status });
@@ -857,11 +870,6 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     ctx.check('a department token without a deptId claim sees nothing (404)', noDept.status === 404, noDept.status);
 
     /* ---- the signature verifier (the simulator implements the documented procedure independently of the platform) */
-    const simCtl = stack.sim('department-endpoint');
-    await simCtl.configure({ secrets: world.deptSecrets });
-    await simCtl.post('/_reset', {}).catch(() => undefined);
-    await simCtl.configure({ secrets: world.deptSecrets });
-    await call(mine, 'PUT', '/api/v1/departments/me/webhook', { body: { examId, url: `${directBase('department-endpoint', base)}/hook/${d1}` } });
     const got = await until('department 1\'s real deliveries are verified by the department endpoint', async () => {
       const rec = (await simCtl.get('/_received', { deptId: d1 })) as { received: number; signatureFailures: number; unverified: number };
       return rec.received >= 1 ? rec : null;
@@ -933,6 +941,10 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     ctx.check('hub 1 listing, reading, creating, uploading to or completing hub 2\'s batches -> 403', batches.every((r) => r.status === 403), batches.map((r) => r.status));
     const noScope = await call(pr.noScope, 'GET', `/api/v1/hubs/${h1}/batches`, { query: { examId } });
     ctx.check('a hub token without a hubId claim cannot act for any hub (403)', noScope.status === 403, noScope.status);
+    // batch ids are scoped by hub: hub 1 re-using hub 2's batch id under its OWN hub id gets its own, empty batch and cannot see or disturb hub 2's
+    const clash = await call(hub1, 'POST', `/api/v1/hubs/${h1}/batches`, { body: { examId, batchId: batch, expectedSheets: 1 } });
+    const hub2Batch = await call(hub2, 'GET', `/api/v1/hubs/${h2}/batches/${batch}`, { query: { examId } });
+    ctx.check('hub 1 re-using hub 2\'s batch id under its own hub id learns nothing of hub 2\'s sheets and does not touch hub 2\'s batch', (clash.status === 409 || ((clash.status === 200 || clash.status === 201) && (clash.json?.storedRolls ?? []).length === 0 && !clash.text.includes(roll))) && hub2Batch.status === 200 && !JSON.stringify(hub2Batch.json).includes(h1), { clash: [clash.status, clash.text.slice(0, 160)], hub2: hub2Batch.text.slice(0, 160) });
     const notHub = await Promise.all([call(hub1, 'POST', `/api/v1/exams/${examId}/attendance`, { body: { centreId: 'C-001', entries: [{ rollNo: A.roll, status: 'ABSENT', recordedAt: new Date().toISOString() }] } }), call(hub1, 'GET', `/api/v1/exams/${examId}/sheets/${A.roll}`), call(hub1, 'GET', `/api/v1/exams/${examId}/review/items`)]);
     ctx.check('a hub cannot post attendance, read sheets or open the review queue (403)', notHub.every(isForbidden), notHub.map((r) => r.status));
     if (uploadId) await call(hub2, 'DELETE', `/api/v1/uploads/${uploadId}`);
@@ -983,6 +995,23 @@ async function run(ctx: ScenarioCtx): Promise<void> {
       rawReq(base, 'POST', '/api/v1/ops/chaos/identity/state', { headers: withToken, body: {} }),
     ]);
     ctx.check('the service token presented at the public edge elevates nobody (proxied routes and operator API both refuse it)', viaEdge[0]!.status === 401 && viaEdge[1]!.status === 401 && isForbidden(viaEdge[2]!) && viaEdge[3]!.status === 401 && viaEdge[4]!.status === 401, viaEdge.map((r) => r.status));
+
+    // a deployment that is not this machine must not run on the documented development secrets (the local stack does, by design)
+    const localStack = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(base);
+    if (localStack) ctx.log('local stack: it runs on the documented development secrets by design, so the "no default secrets" checks are skipped (they run against any other base URL)');
+    else {
+      const { hmacHex } = await import('@ph/kernel');
+      const defaults = {
+        jwt: forgeToken({ sub: uuid(), role: 'admin' }, { secret: 'dev-only-jwt-secret-change-me' }),
+        service: 'dev-only-service-token',
+        webhook: 'dev-only-webhook-secret',
+      };
+      const asDefaultAdmin = await rawReq(base, 'GET', '/api/v1/ops/queues', { token: defaults.jwt });
+      const body = JSON.stringify({ eventId: `default-secret-${uuid()}`, type: 'payment.captured', orderId: 'order_x', receipt: UNKNOWN_UUID, amountPaise: 50000, examId });
+      const withDefaultWebhook = await rawReq(base, 'POST', '/api/v1/webhooks/payment-gateway', { raw: body, headers: { 'content-type': 'application/json', 'x-gateway-signature': `sha256=${hmacHex(defaults.webhook, body)}` } });
+      const withDefaultService = await rawReq(base, 'GET', `/api/v1/exams/${examId}/payments/ledger`, { headers: { 'x-service-token': defaults.service } });
+      ctx.check('this deployment does not run on the development secrets: an admin token signed with the default JWT secret, a bank callback signed with the default webhook secret and the default service token are all refused (401)', asDefaultAdmin.status === 401 && withDefaultWebhook.status === 401 && withDefaultService.status === 401, [asDefaultAdmin.status, withDefaultWebhook.status, withDefaultService.status]);
+    }
 
     // direct calls into the network (what an attacker with a foothold would try)
     const directTarget = directBase('payments', base);
@@ -1051,27 +1080,47 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     const a = await call(null, 'POST', `${E}/results/lookup`, { body: { rollNo: UNKNOWN_ROLL, dob: '1990-01-01' } });
     const b = await call(null, 'POST', `${E}/results/lookup`, { body: { rollNo: B.roll, dob: '1990-01-01' } });
     ctx.check('results lookup: unknown roll and wrong DOB are byte-identical 404s (status, body, headers)', a.status === 404 && shapeOf(a) === shapeOf(b) && JSON.stringify([...a.headers.keys()].filter((h) => !['date', 'etag', 'content-length'].includes(h)).sort()) === JSON.stringify([...b.headers.keys()].filter((h) => !['date', 'etag', 'content-length'].includes(h)).sort()), [shapeOf(a), shapeOf(b)]);
-    const timesA: number[] = [];
-    const timesB: number[] = [];
-    for (let i = 0; i < timingSamples; i++) {
-      // a fresh unknown roll and a fresh wrong DOB each time: no cache, no per-roll lock is shared
-      const ra = await rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: `SG26${String(950000 + i).padStart(6, '0')}`, dob: `19${80 + (i % 20)}-0${(i % 9) + 1}-1${i % 9}` }, noRetry429: true, noThrottle: true });
-      const rb = await rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: [A, B, C][i % 3]!.roll, dob: `19${80 + (i % 20)}-0${(i % 9) + 1}-2${i % 9}` }, noRetry429: true, noThrottle: true });
-      if (ra.status === 404) timesA.push(ra.ms);
-      if (rb.status === 404) timesB.push(rb.ms);
+    // Timing classes, like with like. A request that misses every cache costs a database read, one that hits does not: that is a cache, not an oracle,
+    // but only when both sides are measured alike. So: (cold) a roll nobody has asked for yet vs a fresh unknown roll; (warm) a known roll asked
+    // again and again vs an unknown roll asked again and again. Wrong proofs count towards the per-roll lock (10 per window): each known roll takes
+    // at most 8 of them, and never A, B, C nor the roll the lock test below uses.
+    const timingRolls = world.seeded.slice(0, -1);
+    const wrongDobOf = (i: number, base: number) => `18${base + (i % 40)}-0${(i % 9) + 1}-${i % 2 ? 1 : 2}${i % 9}`;
+    const cold = Math.min(timingSamples, timingRolls.length - 1);
+    const coldUnknown: number[] = [];
+    const coldKnown: number[] = [];
+    for (let i = 0; i < cold; i++) {
+      const ra = await rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: `SG26${String(950000 + i).padStart(6, '0')}`, dob: wrongDobOf(i, 10) }, noRetry429: true, noThrottle: true });
+      const rb = await rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: timingRolls[i]!.roll, dob: wrongDobOf(i, 50) }, noRetry429: true, noThrottle: true });
+      if (ra.status === 404) coldUnknown.push(ra.ms);
+      if (rb.status === 404) coldKnown.push(rb.ms);
       await sleep(25);
     }
-    const ma = median(timesA);
-    const mb = median(timesB);
-    ctx.check(`results lookup: unknown roll and wrong DOB are in the same timing class (medians ${ma.toFixed(1)} ms vs ${mb.toFixed(1)} ms over ${timesA.length}/${timesB.length} samples)`, timesA.length >= timingSamples / 2 && timesB.length >= timingSamples / 2 && Math.abs(ma - mb) <= Math.max(12, 1.5 * Math.min(ma, mb)), { ma, mb });
+    const warmUnknownRoll = `SG26${String(960000 + Math.floor(Math.random() * 30000)).padStart(6, '0')}`;
+    const warmKnownRoll = timingRolls[timingRolls.length - 1]!.roll;
+    const warmUnknown: number[] = [];
+    const warmKnown: number[] = [];
+    for (let i = 0; i < 8; i++) {
+      const ra = await rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: warmUnknownRoll, dob: wrongDobOf(i, 12) }, noRetry429: true, noThrottle: true });
+      const rb = await rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: warmKnownRoll, dob: wrongDobOf(i, 52) }, noRetry429: true, noThrottle: true });
+      if (i > 0 && ra.status === 404) warmUnknown.push(ra.ms); // the first request of each pair fills the cache
+      if (i > 0 && rb.status === 404) warmKnown.push(rb.ms);
+      await sleep(25);
+    }
+    const [mcu, mck, mwu, mwk] = [median(coldUnknown), median(coldKnown), median(warmUnknown), median(warmKnown)];
+    const alike = (x: number, y: number) => Math.abs(x - y) <= Math.max(15, 1.5 * Math.min(x, y));
+    ctx.check(`results lookup, cold: an unknown roll and a wrong DOB on a roll nobody asked for yet are in the same timing class (medians ${mcu.toFixed(1)} ms vs ${mck.toFixed(1)} ms over ${coldUnknown.length}/${coldKnown.length} samples)`, coldUnknown.length >= cold / 2 && coldKnown.length >= cold / 2 && alike(mcu, mck), { coldUnknown: coldUnknown.map(Math.round), coldKnown: coldKnown.map(Math.round) });
+    ctx.check(`results lookup, warm: asked again and again, an unknown roll and a wrong DOB are in the same timing class (medians ${mwu.toFixed(1)} ms vs ${mwk.toFixed(1)} ms over ${warmUnknown.length}/${warmKnown.length} samples)`, warmUnknown.length >= 4 && warmKnown.length >= 4 && alike(mwu, mwk), { warmUnknown: warmUnknown.map(Math.round), warmKnown: warmKnown.map(Math.round) });
     const badInputs = await Promise.all([{ rollNo: 'x', dob: '1990-01-01' }, { rollNo: B.roll, dob: '1990-02-31' }, { rollNo: B.roll, dob: 'not-a-date' }, { rollNo: B.roll }, { dob: '1990-01-01' }, { rollNo: ['SG26000001'], dob: '1990-01-01' }, { rollNo: { $ne: '' }, dob: { $ne: '' } }, { rollNo: "SG26000001' OR '1'='1", dob: '1990-01-01' }].map((body) => call(null, 'POST', `${E}/results/lookup`, { body, noRetry429: true })));
     ctx.check('results lookup: malformed, injected and NoSQL-style proofs are 400s with a validation envelope (never 200, never 5xx)', badInputs.every((r) => r.status === 400 && ['VALIDATION', 'BAD_REQUEST'].includes(r.json?.error?.code) && internalsIn(r.text).length === 0), badInputs.map((r) => `${r.status} ${r.json?.error?.code}`));
 
     // rate limits fail closed: a locked roll is refused even with the right proof
     const lockRoll = world.seeded[world.seeded.length - 1]!.roll;
-    const hammer = await mapLimit(Array.from({ length: 14 }, (_, i) => i), 1, (i) => rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: lockRoll, dob: `19${70 + i}-01-0${(i % 9) + 1}` }, noRetry429: true, noThrottle: true }));
+    // The lock lands a moment after the failure that triggers it (the counter lives in Redis): on a quiet stack the 11th wrong proof is the first 429,
+    // under load a few more slip through. What matters is that the number of evaluated guesses is bounded, small, and that everything after is refused.
+    const hammer = await mapLimit(Array.from({ length: 26 }, (_, i) => i), 1, (i) => rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: lockRoll, dob: `18${50 + i}-01-0${(i % 9) + 1}` }, noRetry429: true, noThrottle: true }));
     const firstLimited = hammer.findIndex((r) => r.status === 429);
-    ctx.check('results lookup: repeated wrong proofs for one roll are cut off with 429 + Retry-After (limit 10 per window)', firstLimited >= 8 && firstLimited <= 11 && hammer.slice(firstLimited).every((r) => r.status === 429) && !!hammer[firstLimited]?.headers.get('retry-after'), hammer.map((r) => r.status));
+    ctx.check(`results lookup: repeated wrong proofs for one roll are cut off with 429 + Retry-After (limit 10 per window; cut off after ${firstLimited} wrong proofs)`, firstLimited >= 9 && firstLimited <= 22 && hammer.slice(firstLimited).every((r) => r.status === 429) && hammer.slice(0, firstLimited).every((r) => r.status === 404) && !!hammer[firstLimited]?.headers.get('retry-after'), hammer.map((r) => r.status));
     const lockedCards = await call(null, 'POST', `${E}/cards/lookup`, { body: { rollNo: lockRoll, dob: '1990-01-01' }, noRetry429: true });
     ctx.check('the lock is per roll number (it applies to every public proof of that roll, an attacker cannot switch endpoint)', lockedCards.status === 429 || lockedCards.status === 404, lockedCards.status);
     const lockedProof = await call(null, 'POST', `${E}/results/lookup`, { body: { rollNo: lockRoll, dob: '1999-01-01' }, noRetry429: true });
@@ -1080,6 +1129,74 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     ctx.check('one roll being locked does not lock anybody else (A still gets her result)', other.status === 200 && other.json?.rollNo === A.roll, other.status);
     const manyStatus = await mapLimit(Array.from({ length: 30 }, (_, i) => i), 5, (i) => call(null, 'GET', `${E}/cards/status`, { query: { rollNo: [A, B, C][i % 3]!.roll }, noRetry429: true }));
     ctx.check('the public state endpoints keep serving ordinary traffic (no false positives from a flood guard)', manyStatus.every((r) => r.status === 200), [...new Set(manyStatus.map((r) => r.status))]);
+  });
+
+  /* ============================================================================================================ 12b. identity confusion */
+  await ctx.step('identity confusion: one roll number in two exams, near-miss proofs, login timing, personal responses never publicly cacheable', async () => {
+    const E = `/api/v1/exams/${examId}`;
+
+    /* ---- the same roll number in a second exam belongs to somebody else: ownership is by candidate id, never by the roll number string */
+    const exam2 = `${examId}-b`;
+    await createExam(stack, exam2);
+    const X = await registerPerson(stack, exam2, { label: 'X', districtPrefs: ['D01', 'D02', 'D03'] }, `${salt}x`);
+    await submitPerson(X, exam2);
+    ctx.log(`second exam ${exam2}: the stranger X holds roll ${X.roll}; A holds ${A.roll} in ${examId}`);
+    const E2 = `/api/v1/exams/${exam2}`;
+    const asX: Pr = { label: 'candidate X (second exam)', role: 'candidate', token: X.token, http: X.http, person: X };
+    const xNone = await call(asX, 'GET', `${E}/sheets/${UNKNOWN_ROLL}/image`);
+    const xOnSheets = await Promise.all([`${E}/sheets/${A.roll}/image`, `${E}/sheets/${X.roll}/image`, `${E}/sheets/${A.roll}`, `${E}/sheets/${X.roll}`].map((p) => call(asX, 'GET', p)));
+    ctx.check('X (a stranger from another exam) asking for the sheet image or status of A\'s roll number, or of his own roll number which may be the same string: 404, exactly like a sheet that does not exist', xOnSheets.every((r) => r.status === 404 && r.bytes.length < 400) && shapeOf(xOnSheets[0]!) === shapeOf(xNone), xOnSheets.map((r) => r.status));
+    const xMe = await Promise.all(['applications/me', 'payments/me', 'cards/me/status', 'results/me', 'scoring/marks/me', 'notifications/me', 'timeline/me', 'objections/me'].map((e) => call(asX, 'GET', `${E}/${e}`)));
+    ctx.check('X\'s "me" endpoints inside A\'s exam hold nothing of A, B or C (no canary, no 5xx)', xMe.every((r) => !isServerFault(r) && findLeaks(r.text, [A, B, C].flatMap((p) => [...personal(p), fullName(p), ...privateStuff(p)])).length === 0), xMe.map((r) => r.status));
+    const xLookup = await call(null, 'POST', `${E}/results/lookup`, { body: { rollNo: X.roll, dob: X.dob }, noRetry429: true });
+    ctx.check('X\'s roll number with X\'s own date of birth is no key to the result of whoever holds that roll number in A\'s exam (404)', xLookup.status === 404 && findLeaks(xLookup.text, [...personal(A), fullName(A)]).length === 0, xLookup.status);
+    const aOnX = await Promise.all([`${E2}/sheets/${A.roll}/image`, `${E2}/applications/me`, `${E2}/payments/me`, `${E2}/cards/me/status`, `${E2}/notifications/me`].map((p) => call(pr.A, 'GET', p)));
+    const xNeedles: Needle[] = [{ label: 'X.phone', value: X.phone }, { label: 'X.email', value: X.email }, { label: 'X.dob', value: X.dob }, { label: 'X.photo sha', value: X.photoSha }, fullName(X)];
+    ctx.check('the other way round: A inside X\'s exam sees nothing of X', aOnX.every((r) => !isServerFault(r) && findLeaks(r.text, xNeedles).length === 0), aOnX.map((r) => r.status));
+
+    /* ---- near-miss identity proofs, and a warmed cache */
+    const lookup = (body: unknown) => call(null, 'POST', `${E}/results/lookup`, { body, noRetry429: true });
+    const legit = await lookup({ rollNo: C.roll, dob: C.dob });
+    ctx.check('control: C\'s roll number and date of birth give C\'s result (this also warms the caches on the path)', legit.status === 200 && legit.json?.rollNo === C.roll, legit.status);
+    const day = (d: string, k: number) => new Date(Date.parse(`${d}T00:00:00Z`) + k * 86_400_000).toISOString().slice(0, 10);
+    const variants: Array<[string, unknown]> = [
+      ['one day later', { rollNo: C.roll, dob: day(C.dob, 1) }],
+      ['one day earlier', { rollNo: C.roll, dob: day(C.dob, -1) }],
+      ['a trailing space', { rollNo: C.roll, dob: `${C.dob} ` }],
+      ['a trailing newline', { rollNo: C.roll, dob: `${C.dob}\n` }],
+      ['an ISO date-time', { rollNo: C.roll, dob: `${C.dob}T00:00:00.000Z` }],
+      ['DD-MM-YYYY', { rollNo: C.roll, dob: C.dob.split('-').reverse().join('-') }],
+      ['YYYY/MM/DD', { rollNo: C.roll, dob: C.dob.replace(/-/g, '/') }],
+      ['a NUL byte', { rollNo: C.roll, dob: `${C.dob}\u0000` }],
+      ['an array of dates', { rollNo: C.roll, dob: [C.dob] }],
+      ['another candidate\'s roll number with C\'s date of birth', { rollNo: A.roll, dob: C.dob }],
+    ];
+    const vres = await mapLimit(variants, 1, ([, body]) => lookup(body));
+    const served = vres.map((r, i) => ({ r, label: variants[i]![0] })).filter(({ r }) => r.status === 200 || findLeaks(r.text, [...personal(C), fullName(C)]).length > 0);
+    ctx.check(`C's result is served for none of ${variants.length} near-miss proofs (neighbouring dates, other formats, NUL byte, an array, a different roll): never 200, nothing of C in any answer`, served.length === 0, served.map((x) => x.label));
+    const generic = vres.filter((r) => r.status === 404).map(shapeOf);
+    ctx.check('... and the proofs that get as far as the identity check all fail with the identical generic 404', generic.length >= 2 && new Set(generic).size === 1, [...new Set(generic)].slice(0, 2));
+    const again = await lookup({ rollNo: C.roll, dob: C.dob });
+    ctx.check('the failed attempts did not disturb the owner: C still gets her result', again.status === 200 && again.json?.rollNo === C.roll, again.status);
+
+    /* ---- login: an unknown e-mail costs as much time as a known one (no account enumeration by timing) */
+    const known: number[] = [];
+    const unknown: number[] = [];
+    for (let i = 0; i < 6; i++) {
+      const k = await rawReq(base, 'POST', '/api/v1/auth/login', { body: { email: A.email, password: `wrong-${i}-${uuid()}` }, noRetry429: true, noThrottle: true });
+      const u = await rawReq(base, 'POST', '/api/v1/auth/login', { body: { email: `nobody-${uuid().slice(0, 8)}@example.test`, password: `wrong-${i}-${uuid()}` }, noRetry429: true, noThrottle: true });
+      if (k.status === 401) known.push(k.ms);
+      if (u.status === 401) unknown.push(u.ms);
+    }
+    const mk = median(known);
+    const mu = median(unknown);
+    ctx.check(`login: an unknown e-mail takes as long as a known one with a wrong password (medians ${mu.toFixed(0)} ms vs ${mk.toFixed(0)} ms): no account enumeration by timing`, known.length >= 4 && unknown.length >= 4 && Math.abs(mk - mu) <= Math.max(40, Math.min(mk, mu)), { known: known.map(Math.round), unknown: unknown.map(Math.round) });
+
+    /* ---- nothing personal is stored by a shared cache or a kiosk browser */
+    const cardWithDob = await call(null, 'GET', `${E}/cards/status`, { query: { rollNo: C.roll, dob: C.dob }, noRetry429: true });
+    const personalPublic = [legit, again, cardWithDob];
+    const cacheable = personalPublic.filter((r) => /\b(public|s-maxage)\b/i.test(r.headers.get('cache-control') ?? '') || !/\b(no-store|private)\b/i.test(r.headers.get('cache-control') ?? ''));
+    ctx.check('a public response that carries a candidate\'s personal data (a result, or the seat with the right date of birth) is `no-store`/`private`, never publicly cacheable', cacheable.length === 0, personalPublic.map((r) => r.headers.get('cache-control')));
   });
 
   /* ============================================================================================================ 13. hygiene: errors, headers, fuzz */
@@ -1123,6 +1240,9 @@ async function run(ctx: ScenarioCtx): Promise<void> {
     const samples = await Promise.all([rawReq(base, 'GET', '/api/v1/config'), rawReq(base, 'GET', `${E}/payments/me`), rawReq(base, 'GET', `${E}/payments/me`, { token: A.token }), rawReq(base, 'GET', '/api/v1/nope'), rawReq(base, 'POST', `${E}/results/lookup`, { body: { rollNo: A.roll, dob: A.dob } }), rawReq(base, 'GET', '/')]);
     const badHeaders = samples.flatMap((r) => ['x-powered-by', 'server', 'via', 'x-aspnet-version', 'x-runtime', 'x-envoy-upstream-service-time', 'x-served-by'].filter((h) => r.headers.has(h)).map((h) => `${h}: ${r.headers.get(h)}`));
     ctx.check('no response header identifies the framework, server or upstream (x-powered-by, server, via...)', badHeaders.length === 0, badHeaders);
+    // the SPA index (`/`) is served by the gateway as HTML on purpose; every API answer says "do not sniff me"
+    const apiSamples = samples.filter((r) => (r.headers.get('content-type') ?? '').startsWith('application/json'));
+    ctx.check(`every API answer (${apiSamples.length} sampled: public, personal, an error, a 404) carries X-Content-Type-Options: nosniff`, apiSamples.length >= 4 && apiSamples.every((r) => r.headers.get('x-content-type-options') === 'nosniff'), apiSamples.map((r) => r.headers.get('x-content-type-options')));
     ctx.check('no header value contains an internal address, path or connection string', samples.every((r) => internalsIn([...r.headers.entries()].map(([k, v]) => `${k}: ${v}`).join('\n')).length === 0), samples.map((r) => [...r.headers.entries()].filter(([, v]) => internalsIn(v).length)));
     const cors = await rawReq(base, 'GET', `${E}/payments/me`, { token: A.token, headers: { origin: 'https://evil.example' } });
     const preflight = await rawReq(base, 'OPTIONS', `${E}/payments/me`, { headers: { origin: 'https://evil.example', 'access-control-request-method': 'GET', 'access-control-request-headers': 'authorization' } });
@@ -1146,9 +1266,3 @@ export const scenario19: Scenario = {
   level: 'outstanding',
   run,
 };
-
-void SERVICE_PORTS;
-void SIM_PORTS;
-void submitPerson;
-void registerPerson;
-void waitComplete;

@@ -12,7 +12,9 @@
  *   The sheets are uploaded and read before any key exists; key v1 starts the first scoring pass (a chunked saga) and the automatic provisional
  *   normalisation. Then key v2 REVISES it: one answer changed and one also-accepted option in shift 1, one answer changed and one question dropped
  *   in shift 2; shift 3's paper is untouched. v2 is announced, every sheet is re-scored, normalisation is recomputed, and v2 is finalised and run
- *   as the FINAL normalisation.
+ *   as the FINAL normalisation. (A key version is scored in full: every sheet gets its score at v2, unaffected ones with the very same raw marks, so
+ *   "unaffected" shows as a zero raw delta and an explanation without reasons, not as a missing score.) Last, a result is staged for v2 and the board
+ *   forces one more correction (v3) over the final key: the staged result is withdrawn by the system and the gate shuts again.
  *
  * Checked against the independent oracle (own scoring, own BigInt normalisation, own explanation), for EVERY sheet
  *   v1 and v2 raw marks (correct / wrong / blank / bonus) and normalised marks equal the oracle exactly (round half up at 2 dp); the statistics per
@@ -21,36 +23,44 @@
  *   names exactly the changed questions that moved THEIR marks (kind, key before / after, what they answered, the change it caused), the deltas add up
  *   to the raw delta and point at the marks of the earlier run; candidates see the same through GET scoring/marks/me, with a trace to the sheet
  *   image (SHA-256 of the image the hub rendered), key version, spec version and norm run; every sheet was scored once per key version by exactly
- *   as many chunk messages as there are chunks; the FINAL run over v2 equals the oracle and consumed the same input as the provisional one.
+ *   as many chunk messages as there are chunks; the FINAL run over v2 equals the oracle and consumed the same input as the provisional one, and its
+ *   marks trace to image, key and spec; invariant 6: staging a result is refused (with the reasons) before the key is final, with a provisional run, and
+ *   once the key moved on after the final run; it is accepted only for the final key scored everywhere and normalised for good.
  *
  * Invariants covered: 4 (scored once per key version), 5 (every mark traces to image, key version, normalisation version), 6 (the final run
- * is made only over a final key; candidates see no final mark before publication).
+ * is made only over a final key; no result before every sheet is scored against the final key; candidates see no final mark before publication).
  * Scale (sheets): tiny 90 | small 900 | medium 3,000 | large 12,000 | full 300,000 (3 lakh, the brief's number; at the simulator's render rate
  * of ~100 sheets/s the upload alone takes about an hour).
  */
 import type { Scenario } from '../lib/runner';
 import {
+  GATE_CODES_OF_THE_MARKS,
   chooseRevision,
   diffMarks,
   diffStats,
   finaliseKey,
   imageShaOf,
   ledgerEvents,
+  listRevisions,
   marksOfRun,
   oracleNormalise,
   oracleRaw,
   oracleSheets,
+  candidateTokensOf,
   patient,
   publishRevision,
   rate,
   requestNormRun,
   scoreFirstKey,
+  settleGate,
   sheetView,
+  stageRevision,
   verifyExplanations,
   waitNormRun,
   waitRescoreRun,
 } from '../lib/scanworld';
-import type { PublishedMark } from '../lib/scanworld';
+import type { GateAnswer, PublishedMark } from '../lib/scanworld';
+import { until } from '../lib/http';
 import { mapPool } from '../lib/world';
 
 export const scenario10: Scenario = {
@@ -164,7 +174,7 @@ export const scenario10: Scenario = {
       const affected = m2.marks.filter((m) => m.explain && m.explain.rawDeltaX100 !== 0);
       const others = m2.marks.filter((m) => m.explain && m.explain.rawDeltaX100 === 0);
       const chosen = [...affected.slice(0, 12), ...others.slice(0, 4)];
-      const tokens = await w.stack.candidateTokens(chosen.map((m) => m.candidateId));
+      const tokens = await candidateTokensOf(w, chosen.map((m) => m.candidateId));
       const wrong: Array<{ rollNo: string; what: string }> = [];
       for (const m of chosen) {
         const mine = (await patient(() => tokens.get(m.candidateId)!.get(`${exam}/scoring/marks/me`))).body as {
@@ -187,9 +197,38 @@ export const scenario10: Scenario = {
       ctx.check(`${chosen.length} candidates (affected and unaffected) see their raw history, the reasons, the normalised mark and its trace`, wrong.length === 0, wrong.slice(0, 5));
     });
 
+    /* ------------------------------------------------------------ invariant 6: the gate stays shut until the FINAL key is scored everywhere */
+    await ctx.step('invariant 6: a result cannot be staged before the key is final and every sheet is scored against it', async () => {
+      const notFinal = await requestNormRun(w, { keyVersion: 2, final: true });
+      ctx.check(
+        'a FINAL normalisation of a key that is not final is refused, with the reason',
+        notFinal.status === 409 && notFinal.body?.error?.code === 'FINAL_NORMALISATION_REFUSED' && (notFinal.body.reasons as string[]).some((r) => r.includes('finalised')),
+        notFinal,
+      );
+      const superseded = await requestNormRun(w, { keyVersion: 1, final: true });
+      ctx.check(
+        '... and so is a FINAL normalisation of the superseded version 1 (results are built on the newest key only)',
+        superseded.status === 409 && (superseded.body.reasons as string[]).some((r) => r.includes('not the latest')),
+        superseded,
+      );
+      const early = await stageRevision(w);
+      ctx.check(
+        'staging a result revision is refused by the publication gate: no final key, the normalisation on offer is provisional',
+        early.status === 409 && early.body?.error?.code === 'PREFLIGHT_FAILED' && early.codes.includes('NO_FINAL_KEY') && early.codes.includes('NORM_RUN_NOT_FINAL'),
+        early,
+      );
+      ctx.eq('nothing was staged', (await listRevisions(w)).length, 0);
+    });
+
     /* ------------------------------------------------------------ finality */
     await ctx.step('v2 is finalised and the FINAL normalisation equals the oracle and the provisional run', async () => {
       await finaliseKey(w, 2);
+      const unnormalised = await stageRevision(w);
+      ctx.check(
+        'the key is final but there is no FINAL normalisation yet: the gate is still shut (the run on offer is provisional), and it does not claim anything is unscored',
+        unnormalised.status === 409 && unnormalised.codes.includes('NORM_RUN_NOT_FINAL') && !unnormalised.codes.includes('NO_FINAL_KEY') && !unnormalised.codes.includes('PENDING_SCORING'),
+        unnormalised,
+      );
       const req = await requestNormRun(w, { keyVersion: 2, final: true });
       ctx.eq('the FINAL normalisation is accepted (final key, everything scored, scanning complete)', req.status, 202);
       const fin = await waitNormRun(w, 2, { final: true, normRunId: req.body.normRunId });
@@ -198,6 +237,43 @@ export const scenario10: Scenario = {
       ctx.eq('one final mark per sheet, none twice', [mf.marks.length, mf.duplicates], [n, 0]);
       const bad = diffMarks(mf.marks, raw2, norm2);
       ctx.check('every final mark equals the oracle', bad.length === 0, bad.slice(0, 5));
+      // invariant 5 on the marks that will be published: image (key and SHA-256 of what the hub rendered), key version, normalisation spec version and run
+      const traced = n > 400 ? mf.marks.filter((_, i) => i % Math.ceil(n / 400) === 0) : mf.marks;
+      const wrongTrace = traced.filter((m) => !m.imageKey || m.imageSha256 !== imageShaOf(spec.get(m.rollNo)!, 'scan-hub'));
+      ctx.check(`every final mark traces to its sheet image, key v2 and normalisation spec v1 (${traced.length} checked)`, wrongTrace.length === 0 && fin.keyVersion === 2 && fin.specVersion === 1 && fin.final, { run: fin, wrong: wrongTrace.slice(0, 3).map((m) => m.rollNo) });
+
+      // the gate opens when (and only when) the marks are final: whatever else it may still say, it no longer says anything about scoring or scanning
+      const settled = (a: GateAnswer) => a.status === 202 || !a.codes.some((c) => GATE_CODES_OF_THE_MARKS.has(c));
+      const open = await settleGate(w, settled);
+      ctx.check('with the final key scored everywhere and the FINAL normalisation done, no blocker about the marks remains (a revision is staged for a minute nobody can see yet)', settled(open), open);
+    });
+
+    /* ------------------------------------------------------------ last year's failure: the key moves again after the final normalisation */
+    await ctx.step('a result is staged for key v2, then the board corrects one more answer: the staged result is withdrawn by itself and the gate shuts until v3 is final and scored everywhere', async () => {
+      const staged = await until('a revision can be staged for the final key v2', async () => {
+        const a = await stageRevision(w);
+        return a.status === 202 ? a : a.codes.some((c) => GATE_CODES_OF_THE_MARKS.has(c)) ? undefined : a;
+      }, { timeoutMs: 120_000, everyMs: 1500 });
+      ctx.check('the gate let the final result through (staged for a minute nobody can see yet)', staged.status === 202 && staged.revision !== undefined, staged);
+
+      // a late correction of one answer in the shift the first revision never touched; v2 is final, so the board has to force it (the finalisation stays on record)
+      let q = ctx.rng.int(1, w.questions);
+      while (rev.next[untouchedShift]![q - 1]!.length !== 1) q = (q % w.questions) + 1;
+      const entry = rev.next[untouchedShift]![q - 1]!;
+      const v3 = await publishRevision(w, [{ shift: untouchedShift, q, answers: ['A', 'B', 'C', 'D'].find((o) => o !== entry)! }], 'Late correction of one answer after the final normalisation', { force: true });
+      ctx.eq('the correction is version 3 (v2 stays on record as final)', v3.version, 3);
+
+      const withdrawn = await until('the staged revision is withdrawn by the results service', async () => {
+        const r = (await listRevisions(w)).find((x) => x.revision === staged.revision);
+        return r?.status === 'WITHDRAWN' ? r : undefined;
+      }, { timeoutMs: 120_000, everyMs: 1000 });
+      const manifest = (await patient(() => w.staff.results.get(`${exam}/results/revisions/${staged.revision}`))).body as { status: string; withdrawReason: string | null; visible: boolean };
+      ctx.check('the revision built on v2 is WITHDRAWN, with the reason, and is not visible', withdrawn.status === 'WITHDRAWN' && !manifest.visible && /newer answer-key version \(v3\)/.test(manifest.withdrawReason ?? ''), manifest);
+      const shut = await stageRevision(w);
+      ctx.check('the gate is shut again: v2 is final but v3 is the newest key, and nothing is scored against v3 for good yet', shut.status === 409 && shut.codes.some((c) => ['FINAL_KEY_NOT_LATEST', 'KEY_STATE_LAGGING', 'NORM_RUN_WRONG_KEY', 'NORM_RUN_STALE', 'PENDING_SCORING', 'RESCORE_RUNNING'].includes(c)), shut);
+      ctx.check('no revision is staged or live', (await listRevisions(w)).every((r) => r.status === 'WITHDRAWN'), await listRevisions(w));
+      await waitRescoreRun(w, 3);
+      await waitNormRun(w, 3, { final: false, eligible: n });
     });
   },
 };

@@ -22,22 +22,28 @@
  *     Y  PRESENT (device time 60) arrives BEFORE the older ABSENT (device time 15)   the late older entry is stale: never flagged
  *     Y2 ABSENT (15) arrives, then PRESENT (60)                     flagged, then cleared: same final state as Y whatever the arrival order
  *   Late batches are shuffled, one is re-sent in full, one entry is for a roll of another centre and one for an unknown roll.
+ *   M  one more PRESENT candidate whose sheet is missing from the night's upload (lost in transit): coverage must name it, nothing final may happen
+ *      until the hub finds and uploads it.
  *
  * Checked
  *   per entry verdicts (APPLIED / UPDATED / STALE / REJECTED + reason) equal an independent last-write-wins model fed with the same arrival
  *   order; the final attendance of every cast member (read from the `attendance.recorded` history) equals the model; flags before and after the
- *   late batches are exactly the model's; the flagged sheets are out of scoring (eligibility, normalisation, candidate view); each cleared
- *   sheet has exactly one score, equal to the oracle; `sheet.flagged` / `sheet.cleared` were announced once per transition; two normalisation
- *   runs (before / after) cover exactly the eligible sheets, differ in input digest and equal the oracle.
+ *   late batches are exactly the model's; the flagged sheets are out of scoring (eligibility, normalisation, and no marks shown to anybody, the candidate
+ *   included); each cleared sheet has exactly one score, equal to the oracle; `sheet.flagged` / `sheet.cleared` were announced once per transition;
+ *   two normalisation runs (before / after) cover exactly the eligible sheets, differ in input digest and equal the oracle; invariant 6: while a
+ *   sheet is missing and the sheet of a candidate marked absent waits for a decision, the FINAL normalisation and the publication gate are refused
+ *   (naming both), once the sheet arrives and the person decides both follow, and the final marks equal the oracle.
  *
- * Invariants covered: 4 (scored once), 6 (a flagged sheet is not part of any result input).
+ * Invariants covered: 4 (scored once; a lost sheet is noticed), 6 (a flagged sheet is not part of any result input, and sheets must be accounted for before anything final).
  * Scale (g per group / sheets): tiny 2/60 | small 8/300 | medium 40/1,500 | large 150/6,000 | full 800/20,000.
  */
 import type { Scenario } from '../lib/runner';
 import {
+  GATE_CODES_OF_THE_MARKS,
   createWorld,
   diffMarks,
   examNow,
+  finaliseKey,
   hubBatches,
   isoOf,
   ledgerEvents,
@@ -46,6 +52,8 @@ import {
   oracleNormalise,
   oracleRaw,
   oracleSheets,
+  candidateTokensOf,
+  mintToken,
   patient,
   planSheets,
   postAttendance,
@@ -55,13 +63,16 @@ import {
   reviewItems,
   runHubJobs,
   scanSummary,
+  settleGate,
   settleScoring,
   sortedRolls,
+  stageRevision,
+  tryReq,
   waitNormRun,
   waitScored,
   waitSheetsProcessed,
 } from '../lib/scanworld';
-import type { AttendanceEntry, Cand } from '../lib/scanworld';
+import type { AttendanceEntry, Cand, GateAnswer } from '../lib/scanworld';
 import { advanceExamClock, mapPool } from '../lib/world';
 import { until } from '../lib/http';
 
@@ -162,7 +173,9 @@ export const scenario15: Scenario = {
       await sendBatch('1', early);
     });
 
-    const uploaders = w.cands.filter((c) => group.get(c.rollNo) !== 'G');
+    // one more present candidate whose sheet never comes with the night's upload (lost in transit): the platform must notice, and it arrives late
+    const lost = normal[0]!;
+    const uploaders = w.cands.filter((c) => group.get(c.rollNo) !== 'G' && c !== lost);
     const plan = planSheets(w, uploaders);
     await ctx.step(`the hubs upload ${uploaders.length} sheets (the centre's own attendance is still missing for some)`, async () => {
       const reports = await runHubJobs(w, hubBatches(w, plan.sheets, { prefix: 'night' }).map((b) => ({ ...b, concurrency: 8, chunkBytes: 8192 })));
@@ -183,12 +196,13 @@ export const scenario15: Scenario = {
       const sample = flaggedNow.slice(0, Math.min(8, flaggedNow.length));
       const views = await mapPool(sample, 8, async (r) => (await patient(() => w.staff.results.get(`${exam}/scoring/marks/${r}`))).body);
       ctx.check(
-        'a flagged sheet is out of the marks: not eligible, flagged ABSENT_CONFLICT, no normalised mark in any run',
-        views.every((v) => v.sheet.eligible === false && v.sheet.flagReason === 'ABSENT_CONFLICT' && v.marks.length === 0),
+        'a flagged sheet is NOT scored as far as anybody can tell: not eligible, flagged ABSENT_CONFLICT, no raw marks, no normalised mark in any run',
+        views.every((v) => v.sheet.eligible === false && v.sheet.flagReason === 'ABSENT_CONFLICT' && v.marks.length === 0 && v.rawHistory.length === 0),
         views.map((v) => ({ roll: v.rollNo, eligible: v.sheet.eligible, flag: v.sheet.flagReason, raw: v.rawHistory.length, marks: v.marks.length })),
       );
-      const withRaw = views.filter((v) => v.rawHistory.length > 0).length;
-      if (withRaw > 0) ctx.log(`NOTE: scoring still lists a raw score for ${withRaw} of ${views.length} flagged sheets (sheet.read was handled before sheet.flagged); they are ineligible and part of no normalisation input`);
+      const owners = await candidateTokensOf(w, sample.map((r) => w.byRoll.get(r)!.candidateId));
+      const own = await mapPool(sample, 8, async (r) => tryReq(() => owners.get(w.byRoll.get(r)!.candidateId)!.get(`${exam}/scoring/marks/me`)));
+      ctx.check('... and the candidate whose sheet is flagged is shown no marks either (404 NO_MARKS)', own.every((r) => r.status === 404 && r.body?.error?.code === 'NO_MARKS'), own.map((r) => ({ status: r.status, code: r.body?.error?.code })));
     });
 
     // normalisation over what is eligible NOW (flagged sheets are not part of the input)
@@ -268,7 +282,7 @@ export const scenario15: Scenario = {
 
     /* ------------------------------------------------------------ reviewers decide the two sheets that stay flagged */
     await ctx.step('a reviewer accepts the sheet of A (attendance corrected) and rejects the sheet of R (voided)', async () => {
-      const reviewer = await w.stack.mint({ role: 'reviewer', sub: 'reviewer-15', name: 'Reviewer 15' });
+      const reviewer = await mintToken(w, { role: 'reviewer', sub: 'reviewer-15', name: 'Reviewer 15' });
       const items = await reviewItems(w, { kind: 'ABSENT_CONFLICT', state: 'UNRESOLVED' });
       const itemOf = new Map(items.map((i) => [i.rollNo, i.id]));
       await mapPool(rollsOf('A'), 8, (r) => patient(() => reviewer.post(`${exam}/review/items/${itemOf.get(r)}/resolve`, { decision: 'ACCEPT_SHEET', note: 'candidate sat the exam (invigilator confirmed)' })));
@@ -289,12 +303,12 @@ export const scenario15: Scenario = {
       ctx.check(`each of the ${castEligible.length} cast sheets that ended up eligible has exactly one score (key v1), equal to the oracle`, bad.length === 0, bad.slice(0, 3).map(({ r, v }) => ({ r, eligible: v.sheet.eligible, history: v.rawHistory.length })));
       const z = await patient(() => w.staff.results.get(`${exam}/scoring/marks/${cast.Z[0]!.rollNo}`));
       ctx.check(
-        'Z (flagged after being scored) is out of the marks now: not eligible, flagged ABSENT_CONFLICT, and only the run from before the flag ever carried a mark of it',
-        z.body.sheet.eligible === false && z.body.sheet.flagReason === 'ABSENT_CONFLICT' && z.body.marks.every((m: { normRunId: string }) => m.normRunId === run1.normRunId),
+        'Z (flagged after being scored) is out of the marks now: not eligible, flagged ABSENT_CONFLICT, no raw marks shown, and only the run from before the flag ever carried a mark of it',
+        z.body.sheet.eligible === false && z.body.sheet.flagReason === 'ABSENT_CONFLICT' && z.body.rawHistory.length === 0 && z.body.marks.every((m: { normRunId: string }) => m.normRunId === run1.normRunId),
         z.body,
       );
       const rr = await patient(() => w.staff.results.get(`${exam}/scoring/marks/${cast.R[0]!.rollNo}`));
-      ctx.check('R (rejected by the reviewer) is voided and has no marks', rr.body.sheet.voided === true && rr.body.marks.length === 0, rr.body.sheet);
+      ctx.check('R (rejected by the reviewer) is voided and has no marks, raw or normalised', rr.body.sheet.voided === true && rr.body.marks.length === 0 && rr.body.rawHistory.length === 0, rr.body.sheet);
 
       const flagged = await ledgerEvents<{ rollNo: string }>(w, ['sheet.flagged']);
       const clearedEv = await ledgerEvents<{ rollNo: string }>(w, ['sheet.cleared']);
@@ -332,6 +346,54 @@ export const scenario15: Scenario = {
       const s = await scanSummary(w);
       const normalPresent = normal.length + (g * 7); // P L S T Y Y2 present + A corrected by the reviewer
       ctx.eq('the attendance counts: everybody else and P, L, S, T, Y, Y2, A present; G, R, Z absent', [s.attendance.present, s.attendance.absent], [normalPresent, 3 * g]);
+    });
+
+    /* ------------------------------------------------------------ invariant 6: a flagged sheet has to be decided before anything final */
+    await ctx.step('a sheet is missing and the sheet of Z is still flagged: the final key cannot be normalised for good, nor a result staged, until the sheet arrives and a person decides; then both follow', async () => {
+      await finaliseKey(w, 1);
+      const cov = (await scanSummary(w)).coverage;
+      ctx.check('a present candidate whose sheet never arrived is noticed (nothing is lost silently)', cov.presentWithoutSheet === 1 && cov.reasons.some((r) => r.includes('have no sheet')), cov);
+      const refused = await requestNormRun(w, { keyVersion: 1, final: true });
+      ctx.check(
+        'a FINAL normalisation is refused while a sheet is missing and sheets of absent candidates wait for a decision, and says so',
+        refused.status === 409 &&
+          refused.body?.error?.code === 'FINAL_NORMALISATION_REFUSED' &&
+          (refused.body.reasons as string[]).some((r) => r.includes('absent')) &&
+          (refused.body.reasons as string[]).some((r) => r.includes('have no sheet')),
+        refused,
+      );
+      const closed = await stageRevision(w);
+      ctx.check(
+        'the publication gate is shut for the same reasons (SCANNING_INCOMPLETE: a missing sheet, the sheets of absent candidates)',
+        closed.status === 409 && closed.codes.includes('SCANNING_INCOMPLETE') && closed.blockers.some((b) => b.includes('absent')) && closed.blockers.some((b) => b.includes('have no sheet')),
+        closed,
+      );
+
+      // the missing sheet turns up (the hub found it): scored like any other
+      const planLost = planSheets(w, [lost]);
+      const [late] = await runHubJobs(w, hubBatches(w, planLost.sheets, { prefix: 'found' }).map((b) => ({ ...b, concurrency: 1 })));
+      ctx.check('the hub uploads the missing sheet', late!.state === 'DONE' && late!.errors.length === 0 && late!.uploaded === 1, late);
+      await waitSheetsProcessed(w, uploaders.length + 1);
+
+      const reviewer = await mintToken(w, { role: 'reviewer', sub: 'reviewer-15z', name: 'Reviewer 15' });
+      const open = await reviewItems(w, { kind: 'ABSENT_CONFLICT', state: 'UNRESOLVED' });
+      ctx.eq('only the sheets of Z are waiting', sortedRolls(open.map((i) => i.rollNo)), sortedRolls(rollsOf('Z')));
+      await mapPool(open, 8, (it) => patient(() => reviewer.post(`${exam}/review/items/${it.id}/resolve`, { decision: 'REJECT_SHEET', note: 'the desk confirms the candidate was absent' })));
+
+      const sheetsF = [...oracleSheets(w, plan, e2), ...oracleSheets(w, planLost, [lost.rollNo])];
+      const rawF = oracleRaw(sheetsF, key);
+      const req = await until('the FINAL normalisation is accepted once scanning is complete', async () => {
+        const r = await requestNormRun(w, { keyVersion: 1, final: true });
+        return r.status === 202 ? r : undefined;
+      }, { timeoutMs: 120_000, everyMs: 1000 });
+      const fin = await waitNormRun(w, 1, { final: true, normRunId: req.body.normRunId });
+      ctx.eq('it covers exactly the sheets that are eligible (Z and R are out, the found sheet is in)', fin.eligible, sheetsF.length);
+      const mf = await marksOfRun(w, fin.normRunId);
+      const badF = diffMarks(mf.marks, rawF, oracleNormalise(sheetsF, rawF));
+      ctx.check('every final mark equals the oracle', mf.duplicates === 0 && badF.length === 0, { duplicates: mf.duplicates, bad: badF.slice(0, 5) });
+      const settled = (a: GateAnswer) => a.status === 202 || !a.codes.some((c) => GATE_CODES_OF_THE_MARKS.has(c));
+      const opened = await settleGate(w, settled);
+      ctx.check('the gate no longer names the marks or scanning (a revision is staged for a minute nobody can see yet, and taken back)', settled(opened), opened);
     });
   },
 };

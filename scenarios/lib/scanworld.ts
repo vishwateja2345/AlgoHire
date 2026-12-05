@@ -14,7 +14,7 @@
  *
  * Sheet content is a pure function of (dataSeed, roll number): the same seed uploads the same images whatever the exam id is.
  */
-import { DISTRICTS, EXAM_FACTS } from '@ph/contracts';
+import { DISTRICTS, EXAM_FACTS, SERVICES } from '@ph/contracts';
 import { Rng, chunk, errMsg, sleep } from '@ph/kernel';
 import { buildSheetBatch, renderSheet, sha256Hex } from '../../simulators/scan-hub/generate';
 import type { BatchPlan, ExpectedSheet, SheetSpec } from '../../simulators/scan-hub/generate';
@@ -23,7 +23,7 @@ import type { Stack } from './http';
 import { normalise, scoreSheet } from './oracle';
 import type { KeyEntry, NormResult } from './oracle';
 import type { ScenarioCtx } from './runner';
-import { createExam, exportAssignments, exportCentres, generateCentres, mapPool, runAllocation, seedApplicants } from './world';
+import { Client, componentHealth, createExam, exportAssignments, exportCentres, generateCentres, mapPool, runAllocation, seedApplicants } from './world';
 
 export const QUESTIONS = EXAM_FACTS.questionsPerShift;
 export const OPTIONS = EXAM_FACTS.options;
@@ -53,13 +53,36 @@ export async function patient<T>(fn: () => Promise<T>, attempts = 8, everyMs = 7
   throw last;
 }
 
-/** statuses that are an answer, not an error, when we want to inspect the refusal */
-export async function tryReq<T = any>(fn: () => Promise<{ status: number; body: T }>): Promise<{ status: number; body: T }> {
-  try {
-    return await fn();
-  } catch (e) {
-    if (e instanceof HttpError) return { status: e.status, body: e.body as T };
-    throw e;
+/**
+ * The same identity as a patient client (the framework's `Client`): it shares one pacing budget (the public edge allows one address about 100
+ * requests a second and answers 429 beyond that; on a fast stack a scenario's own bursts, or the scenario before it, use that budget up) and waits
+ * out a 429 / a restarting component instead of failing the step.
+ */
+const polite = (h: Http): Http => new Client(h.base, h.token, h.label);
+
+/** Tokens come from the identity service, which a fault of another scenario on the shared stack may be restarting right now: ask again. */
+export const mintToken = (w: { stack: Stack }, claims: Parameters<Stack['mint']>[0]): Promise<Http> => patient(async () => polite(await w.stack.mint(claims)), 20, 1000);
+export const candidateTokensOf = (w: { stack: Stack }, candidateIds: string[]): Promise<Map<string, Http>> =>
+  patient(async () => new Map([...(await w.stack.candidateTokens(candidateIds))].map(([id, h]) => [id, polite(h)] as const)), 20, 1000);
+
+/** statuses that are an infrastructure answer, not a verdict (a service being restarted, the gateway shedding load): worth asking again */
+const INFRA_STATUSES = new Set([429, 502, 503, 504]);
+
+/**
+ * Returns the answer of a request whatever its status (a refusal is data: 409 / 422 ...), but does not mistake a service that is being
+ * restarted (502 / 503 / 504, 429, a reset connection) for an answer: scenarios inject faults on a stack that other scenarios share, so the
+ * same request is asked again a few times before such a status is reported.
+ */
+export async function tryReq<T = any>(fn: () => Promise<{ status: number; body: T }>, attempts = 12): Promise<{ status: number; body: T }> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof HttpError) {
+        if (!INFRA_STATUSES.has(e.status) || i >= attempts) return { status: e.status, body: e.body as T };
+      } else if (i >= attempts) throw e;
+      await sleep(Math.min(3000, 400 * i));
+    }
   }
 }
 
@@ -77,7 +100,7 @@ export interface Staff {
 }
 
 export async function mintStaff(stack: Stack): Promise<Staff> {
-  const m = (role: string, sub: string) => stack.mint({ role, sub, name: `scenario ${role}` });
+  const m = (role: string, sub: string) => patient(async () => polite(await stack.mint({ role, sub, name: `scenario ${role}` })), 20, 1000);
   const [reviewer, scanningOps, keyExpert, results, finance, controller, helpdesk] = await Promise.all([
     m('reviewer', 'reviewer-s1'),
     m('scanning_ops', 'scan-ops-s1'),
@@ -87,7 +110,7 @@ export async function mintStaff(stack: Stack): Promise<Staff> {
     m('controller', 'controller-s1'),
     m('helpdesk', 'helpdesk-s1'),
   ]);
-  return { admin: stack.admin, reviewer, scanningOps, keyExpert, results, finance, controller, helpdesk };
+  return { admin: polite(stack.admin), reviewer, scanningOps, keyExpert, results, finance, controller, helpdesk };
 }
 
 /* ------------------------------------------------------------------------------------------ the world */
@@ -183,6 +206,8 @@ export async function createWorld(ctx: ScenarioCtx, o: WorldOptions): Promise<Wo
     genExamId: `gen-${dataSeed}`,
   };
   if (o.waitForScanning !== false) await waitSeatsKnown(world);
+  // whatever the scenario does to the stack, the platform invariants are judged on a stack that has settled
+  settleStackBeforeInvariants(world);
   return world;
 }
 
@@ -230,7 +255,7 @@ const centreTokens = new Map<string, Http>();
 export async function centreToken(w: World, centreId: string): Promise<Http> {
   const key = `${w.examId}:${centreId}`;
   let t = centreTokens.get(key);
-  if (!t) centreTokens.set(key, (t = await w.stack.mint({ role: 'centre', centreId, sub: `centre-${centreId}`, name: `centre ${centreId}` })));
+  if (!t) centreTokens.set(key, (t = await mintToken(w, { role: 'centre', centreId, sub: `centre-${centreId}`, name: `centre ${centreId}` })));
   return t;
 }
 
@@ -295,8 +320,8 @@ export async function publishFirstKey(w: World, key: KeySet, extra: { objectionD
   return r.body as { version: number };
 }
 
-/** A revised version through point changes; REVISED versions also decide every FILED objection. */
-export async function publishRevision(w: World, changes: KeyChange[], reason: string, extra: { objectionDeadline?: string } = {}): Promise<{ version: number; changes: Array<{ shift: number; q: number; before: string; after: string }>; decisions: { decided: number; upheld: number; rejected: number } | null }> {
+/** A revised version through point changes; REVISED versions also decide every FILED objection. `force` publishes over a FINAL version (the finalisation stays on record). */
+export async function publishRevision(w: World, changes: KeyChange[], reason: string, extra: { objectionDeadline?: string; force?: boolean } = {}): Promise<{ version: number; changes: Array<{ shift: number; q: number; before: string; after: string }>; decisions: { decided: number; upheld: number; rejected: number } | null }> {
   const r = await patient(() => w.staff.keyExpert.post(`/api/v1/exams/${w.examId}/keys/versions`, { changes, reason, status: 'REVISED', ...extra }));
   return r.body as any;
 }
@@ -383,9 +408,11 @@ export const hubIdOf = (n: number): string => `HUB-${pad(n, 2)}`;
  * machine that runs many scenarios and load tests can give the hubs an address of their own).
  */
 export async function startHubJob(w: World, b: HubJobBody): Promise<string> {
-  const hub = await w.stack.mint({ role: 'hub', hubId: b.hubId, sub: `hub-${b.hubId}`, name: `scan hub ${b.hubId}` });
+  const hub = await mintToken(w, { role: 'hub', hubId: b.hubId, sub: `hub-${b.hubId}`, name: `scan hub ${b.hubId}` });
   const platformUrl = process.env.SCENARIO_HUB_PLATFORM_URL;
-  const r = await patient(() => w.stack.sim('scan-hub').post('/_control/jobs', { examId: w.examId, token: hub.token, chunkBytes: 4096, autoResume: true, concurrency: 4, ...(platformUrl ? { platformUrl } : {}), ...b }));
+  // a hub over a poor network is patient: a service that is being restarted (by a fault of this scenario or of another one on the shared stack) takes
+  // seconds, and the simulator's default of 12 retries would give up on it
+  const r = await patient(() => w.stack.sim('scan-hub').post('/_control/jobs', { examId: w.examId, token: hub.token, chunkBytes: 4096, autoResume: true, concurrency: 4, maxRetries: 60, ...(platformUrl ? { platformUrl } : {}), ...b }));
   return (r as { jobId: string }).jobId;
 }
 
@@ -449,7 +476,7 @@ export interface ScanSummary {
   coverage: { complete: boolean; reasons: string[]; presentCount: number; absentCount: number; sheetsStored: number; presentWithoutSheet: number; readPending: number; unreadableOpen: number; corruptOpen: number; flaggedOpen: number; conflictOpen: number; notAllocatedOpen: number; voided: number; presentAwaitingRescan: number };
 }
 
-export const scanSummary = async (w: World): Promise<ScanSummary> => (await w.staff.scanningOps.get(`/api/v1/exams/${w.examId}/scanning/summary`)).body as ScanSummary;
+export const scanSummary = async (w: World): Promise<ScanSummary> => (await patient(() => w.staff.scanningOps.get(`/api/v1/exams/${w.examId}/scanning/summary`))).body as ScanSummary;
 
 export interface ScoringSummary {
   sheets: { known: number; read: number; eligible: number; ineligible: number; flagged: number; voided: number; unscorableResponses: number };
@@ -614,8 +641,22 @@ export interface PublishedMark {
   };
 }
 
-/** Every mark of a normalisation run as announced in `marks.published` (read from the ledger: one entry per sheet, ordered by roll number). */
-export async function marksOfRun(w: World, normRunId: string): Promise<{ marks: PublishedMark[]; events: number; duplicates: number }> {
+/**
+ * Every mark of a normalisation run as announced in `marks.published` (read from the ledger: one entry per sheet, ordered by roll number).
+ * The ledger is a consumer like any other and may lag a moment behind the scoring service that says the run is DONE: wait (up to `timeoutMs`)
+ * until it holds as many marks as the run has eligible sheets, then report whatever it holds (a mismatch is the caller's check to fail).
+ */
+export async function marksOfRun(w: World, normRunId: string, o: { timeoutMs?: number } = {}): Promise<{ marks: PublishedMark[]; events: number; duplicates: number }> {
+  const eligible = ((await patient(() => w.staff.results.get(`/api/v1/exams/${w.examId}/scoring/normalisation/runs/${normRunId}`))).body as NormRunView).eligible;
+  const t0 = Date.now();
+  for (;;) {
+    const r = await readMarksOfRun(w, normRunId);
+    if (eligible === null || r.marks.length >= eligible || Date.now() - t0 > (o.timeoutMs ?? 120_000)) return r;
+    await sleep(1000);
+  }
+}
+
+async function readMarksOfRun(w: World, normRunId: string): Promise<{ marks: PublishedMark[]; events: number; duplicates: number }> {
   const evs = await ledgerEvents<{ normRunId: string; keyVersion: number; specVersion: number; final: boolean; items: PublishedMark[] }>(w, ['marks.published']);
   const marks = new Map<string, PublishedMark>();
   let events = 0;
@@ -631,10 +672,15 @@ export async function marksOfRun(w: World, normRunId: string): Promise<{ marks: 
   return { marks: [...marks.values()].sort((a, b) => (a.rollNo < b.rollNo ? -1 : 1)), events, duplicates };
 }
 
-/** Compares the platform's per-sheet raw and normalised marks with the oracle; returns the mismatches (empty = identical). */
+/**
+ * Compares the platform's per-sheet raw and normalised marks with the oracle; returns the mismatches (empty = identical).
+ * It is a comparison of two SETS: a sheet the oracle scored that has no published mark is a mismatch too (an empty list of marks is not "identical").
+ */
 export function diffMarks(marks: PublishedMark[], raw: Map<string, ReturnType<typeof scoreSheet>>, norm: NormResult): Array<{ rollNo: string; field: string; platform: unknown; oracle: unknown }> {
   const bad: Array<{ rollNo: string; field: string; platform: unknown; oracle: unknown }> = [];
+  const seen = new Set<string>();
   for (const m of marks) {
+    seen.add(m.rollNo);
     const r = raw.get(m.rollNo);
     if (!r) {
       bad.push({ rollNo: m.rollNo, field: 'unexpected sheet', platform: m.rawX100, oracle: null });
@@ -652,6 +698,7 @@ export function diffMarks(marks: PublishedMark[], raw: Map<string, ReturnType<ty
     for (const [field, platform, oracle] of checks) if (platform !== oracle) bad.push({ rollNo: m.rollNo, field, platform, oracle });
     if (bad.length > 25) break;
   }
+  if (bad.length <= 25) for (const [rollNo, r] of raw) if (!seen.has(rollNo)) bad.push({ rollNo, field: 'missing mark', platform: null, oracle: r.rawX100 });
   return bad;
 }
 
@@ -922,6 +969,9 @@ export function verifyExplanations(a: {
     for (const r of reasons) out.kinds[r.kind] = (out.kinds[r.kind] ?? 0) + 1;
     if (out.bad.length > 20) break;
   }
+  // a sheet whose mark was never published has no explanation to verify: that is a failure, not an empty list
+  const explained = new Set(a.marks.map((m) => m.rollNo));
+  if (out.bad.length <= 20) for (const s of a.sheets) if (!explained.has(s.rollNo)) out.bad.push({ rollNo: s.rollNo, what: 'no mark was published for this sheet' });
   return out;
 }
 
@@ -965,6 +1015,36 @@ export async function alerts(w: World): Promise<Alert[]> {
   return ((await patient(() => w.staff.admin.get(`/api/v1/exams/${w.examId}/notifications/alerts`, { query: { limit: 500 } }))).body as { alerts: Alert[] }).alerts;
 }
 
+/* ------------------------------------------------------------------------------------------ the stack, between faults */
+
+/**
+ * The runner ends every scenario by asking EVERY service for its invariants, and a service that does not answer counts as a failure. Faults are real
+ * and the stack is shared (a restart caused by this scenario's own kill, or by another scenario's chaos, may still be going on): wait (bounded) until all
+ * services answer their health check again, so that the check that follows judges the data and not a restart in progress. Returns who is still down.
+ */
+export async function waitServicesUp(w: World, timeoutMs = 120_000): Promise<string[]> {
+  const services: readonly string[] = SERVICES.filter((s) => s !== 'gateway');
+  const t0 = Date.now();
+  for (;;) {
+    let down: string[];
+    try {
+      down = (await componentHealth(w.ctx)).filter((c) => services.includes(c.name) && !c.ok).map((c) => c.name);
+    } catch {
+      down = ['(the ops API)'];
+    }
+    if (down.length === 0 || Date.now() - t0 > timeoutMs) return down;
+    await sleep(1000);
+  }
+}
+
+/** Registers the wait above as the scenario's last act before the platform invariants are checked. */
+export function settleStackBeforeInvariants(w: World): void {
+  w.ctx.finalChecks(async () => {
+    const down = await waitServicesUp(w);
+    if (down.length > 0) w.ctx.log(`NOTE: still down before the invariant check: ${down.join(', ')}`);
+  });
+}
+
 export const errText = errMsg;
 
 /* ------------------------------------------------------------------------------------------ small shared helpers for scenarios */
@@ -981,10 +1061,18 @@ export function oracleSheets(w: World, plan: BatchPlan, rolls: Iterable<string>)
   return [...rolls].map((rollNo) => ({ rollNo, shift: w.byRoll.get(rollNo)!.shift, responses: plan.expected[rollNo]!.responses }));
 }
 
-/** The scanned image as a person looks at it (binary: `Http` only does text). */
+/** The scanned image as a person looks at it (binary: `Http` only does text). A service that is being restarted is asked again. */
 export async function fetchImage(w: World, as: Http, rollNo: string): Promise<{ status: number; bytes: Buffer }> {
-  const res = await fetch(`${as.base}/api/v1/exams/${w.examId}/sheets/${rollNo}/image`, { headers: { authorization: `Bearer ${as.token}` }, signal: AbortSignal.timeout(30_000) });
-  return { status: res.status, bytes: Buffer.from(await res.arrayBuffer()) };
+  for (let i = 1; ; i++) {
+    try {
+      const res = await fetch(`${as.base}/api/v1/exams/${w.examId}/sheets/${rollNo}/image`, { headers: { authorization: `Bearer ${as.token}` }, signal: AbortSignal.timeout(30_000) });
+      const bytes = Buffer.from(await res.arrayBuffer());
+      if (!INFRA_STATUSES.has(res.status) || i >= 8) return { status: res.status, bytes };
+    } catch (e) {
+      if (i >= 8) throw e;
+    }
+    await sleep(Math.min(3000, 400 * i));
+  }
 }
 
 /** Asks the results desk for a normalisation run; the answer is returned whatever its status (a refusal is data). */
@@ -997,3 +1085,74 @@ export async function finaliseKey(w: World, version: number): Promise<void> {
   await patient(() => w.staff.keyExpert.post(`/api/v1/exams/${w.examId}/keys/versions/${version}/finalise`, {}));
   await until(`scoring knows key v${version} is final`, async () => (await scoringSummary(w)).finalKeyVersion === version, { timeoutMs: 120_000, everyMs: 500 });
 }
+
+/* ------------------------------------------------------------------------------------------ the publication gate (invariant 6) */
+
+/** What the results desk answered when asked to stage a result revision. */
+export interface GateAnswer {
+  status: number;
+  /** "CODE: message" lines of a refusal (409 PREFLIGHT_FAILED) */
+  blockers: string[];
+  /** the codes alone: NO_FINAL_KEY, PENDING_SCORING, NORM_RUN_NOT_FINAL, SCANNING_INCOMPLETE ... */
+  codes: string[];
+  /** the revision number when the gate was open (202) */
+  revision?: number;
+  body: any;
+}
+
+/**
+ * Invariant 6 at the boundary: asks the results officer to STAGE a result revision for a minute two days ahead of the exam clock. That is the
+ * publication gate ("a result is published only when every sheet has been scored against the final key"). A refusal is data, not an error: it
+ * names every reason. When the gate is open the revision is staged for a minute nobody can see yet; the caller takes it back with
+ * `withdrawRevision` so the exam is left as it was.
+ */
+export async function stageRevision(w: World, o: { normRunId?: string; reason?: string } = {}): Promise<GateAnswer> {
+  const publishAt = isoOf((await examNow(w)) + 2 * 86_400_000);
+  // a reason is mandatory for every revision after the first (a staged-and-withdrawn test revision still counts as a revision)
+  const r = await tryReq(() => w.staff.results.post(`/api/v1/exams/${w.examId}/results/revisions`, { publishAt, reason: 'scenario check of the publication gate', ...o }));
+  const blockers: string[] = Array.isArray(r.body?.blockers) ? r.body.blockers : [];
+  return { status: r.status, blockers, codes: blockers.map((b) => b.split(':')[0]!), revision: r.status === 202 ? (r.body.revision as number) : undefined, body: r.body };
+}
+
+export async function listRevisions(w: World): Promise<Array<{ revision: number; status: string; visible: boolean }>> {
+  return ((await patient(() => w.staff.results.get(`/api/v1/exams/${w.examId}/results/revisions`))).body as { revisions: Array<{ revision: number; status: string; visible: boolean }> }).revisions;
+}
+
+export async function withdrawRevision(w: World, revision: number, reason: string): Promise<void> {
+  await tryReq(() => w.staff.results.post(`/api/v1/exams/${w.examId}/results/revisions/${revision}/withdraw`, { reason }));
+}
+
+/**
+ * Asks the gate again and again until `ok(answer)` or the timeout (some blockers are transient: marks still arriving at the results service);
+ * a revision that got staged on the way is withdrawn at once. Returns the last answer either way, so the caller's check reports what was seen.
+ */
+export async function settleGate(w: World, ok: (a: GateAnswer) => boolean, timeoutMs = 120_000): Promise<GateAnswer> {
+  const t0 = Date.now();
+  for (;;) {
+    const a = await stageRevision(w);
+    if (a.revision !== undefined) await withdrawRevision(w, a.revision, 'scenario check: the gate was only being tested, nothing is to be published');
+    if (ok(a) || Date.now() - t0 > timeoutMs) return a;
+    await sleep(1500);
+  }
+}
+
+/** Gate codes that say "the marks are not final yet": scoring is incomplete, or the normalisation is not the final, fresh one. */
+export const SCORING_SIDE_CODES: ReadonlySet<string> = new Set([
+  'NO_FINAL_KEY',
+  'FINAL_KEY_NOT_LATEST',
+  'PENDING_SCORING',
+  'RESCORE_RUNNING',
+  'SCORING_UNREACHABLE',
+  'NO_NORM_RUN',
+  'NORM_RUN_NOT_DONE',
+  'NORM_RUN_NOT_FINAL',
+  'NORM_RUN_WRONG_KEY',
+  'NORM_RUN_STALE',
+  'NORM_RUN_MISMATCH',
+  'NORM_RUN_NOT_RECEIVED',
+  'MARKS_INCOMPLETE',
+  'KEY_STATE_LAGGING',
+]);
+
+/** Everything the publication gate can say about scoring and scanning (as opposed to application data or posts). */
+export const GATE_CODES_OF_THE_MARKS: ReadonlySet<string> = new Set([...SCORING_SIDE_CODES, 'SCANNING_INCOMPLETE', 'SCANNING_UNREACHABLE', 'SCANNING_COVERAGE_INVALID', 'SCORING_COVERAGE_INVALID']);

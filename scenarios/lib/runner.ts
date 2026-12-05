@@ -29,8 +29,8 @@ export interface ScenarioCtx {
   seed: string;
   scale: string;
   rng: Rng;
-  /** pick a size by scale: ctx.pick({ tiny: 200, small: 1000, medium: 5000, large: 20000, full: 900000 }) */
-  pick(sizes: Partial<Record<ScaleName, number>> & { tiny: number }): number;
+  /** Pick a size by scale. With a custom candidate count, settings can retain their tiny defaults. */
+  pick(sizes: Partial<Record<ScaleName, number>> & { tiny: number }, options?: { useCandidateCount?: boolean }): number;
   log(msg: string): void;
   step<T>(name: string, fn: () => Promise<T>): Promise<T>;
   /** soft assertion: records and continues so one run reports every violated invariant */
@@ -38,7 +38,7 @@ export interface ScenarioCtx {
   eq<T>(name: string, actual: T, expected: T): boolean;
   /** register undo actions (resume paused services, reset simulators, reset clock); always run, in reverse order */
   onCleanup(fn: () => Promise<void>): void;
-  /** extra end-of-scenario checks (simulator ground truth); run together with the platform invariants */
+  /** Extra end-of-scenario checks, run before restoring the simulator and worker settings. */
   finalChecks(fn: () => Promise<void>): void;
 }
 
@@ -78,9 +78,9 @@ export async function runScenario(stack: Stack, sc: Scenario, o: RunOptions): Pr
     seed: o.seed,
     scale: o.scale,
     rng,
-    pick: (sizes) => {
+    pick: (sizes, { useCandidateCount = true } = {}) => {
       const explicit = Number(o.scale);
-      if (Number.isFinite(explicit) && explicit > 0) return Math.max(1, Math.round(explicit));
+      if (useCandidateCount && Number.isFinite(explicit) && explicit > 0) return Math.max(1, Math.round(explicit));
       return (sizes as Record<string, number>)[o.scale] ?? sizes.tiny;
     },
     log: (m) => !o.quiet && out(`    ${m}`),
@@ -108,29 +108,47 @@ export async function runScenario(stack: Stack, sc: Scenario, o: RunOptions): Pr
   try {
     await sc.run(ctx);
     for (const f of finals) await f();
+  } catch (e) {
+    error = errMsg(e);
+    ctx.check('scenario completed without error', false, error);
+  } finally {
+    for (const cleanup of cleanups.reverse()) {
+      try {
+        await cleanup();
+      } catch (e) {
+        ctx.check('scenario restored the test environment', false, errMsg(e));
+      }
+    }
+  }
+
+  try {
     await ctx.step('verify every platform invariant', async () => {
       const inv = await waitForInvariants(stack, examId);
       ctx.check(`all ${inv.checked} service invariants hold`, inv.ok, { failed: inv.failed, unreachable: inv.unreachable });
       for (const f of inv.failed) ctx.check(`${f.service}: ${f.id} ${f.name}`, false, f.detail);
     });
   } catch (e) {
-    error = errMsg(e);
-    ctx.check('scenario completed without error', false, error);
-  } finally {
-    for (const c of cleanups.reverse()) await c().catch((e) => out(`    cleanup failed: ${errMsg(e)}`));
+    ctx.check('platform invariant check completed', false, errMsg(e));
   }
   const ok = !error && checks.every((c) => c.ok);
   return { id: sc.id, title: sc.title, examId, seed: o.seed, scale: o.scale, ok, durationMs: Date.now() - t0, checks, error, steps };
 }
 
-/** Invariants are evaluated against settled state: retry briefly while an in-flight handler finishes. */
-async function waitForInvariants(stack: Stack, examId: string) {
+/**
+ * Invariants are evaluated against settled state: retry briefly while an in-flight handler finishes. A service that is merely
+ * unreachable (another scenario on the shared stack has paused or is restarting it) is not a violated invariant: when that is the only
+ * problem keep asking for up to two minutes, so a verdict is given on a complete picture; a service that stays down still fails.
+ */
+export async function waitForInvariants(stack: Stack, examId: string) {
+  const t0 = Date.now();
   let last = await stack.invariants(examId);
-  for (let i = 0; i < 5 && !last.ok; i++) {
+  for (;;) {
+    if (last.ok) return last;
+    const onlyOutage = last.failed.length === 0 && last.unreachable.length > 0;
+    if (Date.now() - t0 > (onlyOutage ? 120_000 : 7_500)) return last;
     await sleep(1500);
     last = await stack.invariants(examId);
   }
-  return last;
 }
 
 function short(v: unknown): string {

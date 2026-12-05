@@ -21,6 +21,10 @@
  *           process v2 (not the downcast copy) and nobody's dead-letter queue holds a message of this exam; the ledger holds both versions of
  *           every event published during the window and none outside it; retiring v1 is REFUSED (409 VERSION_STILL_IN_USE naming the legacy consumer)
  *           while it is alive and SUCCEEDS once it is stopped (its presence expires); after retirement new events are v2 only and still processed.
+ *           The "process v2, not the downcast copy" check found a real bug (the copy shares the message id with the original, so whichever reached a
+ *           consumer's inbox first won, and the copy is lossy: half of the re-issued cards lost district and shift date in the lookup read model):
+ *           the relay now marks copies (x-downcast-from) and consumers that also bind the original ignore them. The notification text is checked for the
+ *           shift start time, a v2-only field, for the same reason.
  * Invariants 8 (every re-issued card replaced the old one everywhere: the old QR token shows invalid, the new one valid, with v2 fidelity) and
  *           9 (the re-issue notification is sent once per candidate on every path), plus every platform invariant at the end.
  * Scale     tiny 40 candidates, 6 per cohort (under two minutes: the contract step has to wait for the stopped consumer's registry presence, 45 s),
@@ -29,7 +33,7 @@
  */
 import { randomUUID } from 'node:crypto';
 import { sleep } from '@ph/kernel';
-import { checkAll, detectProcessControl, directUrl, ledgerCounts, pmap, startComponents, stopComponents, LEGACY_CONSUMER_PORT } from '../lib/pubworld';
+import { checkAll, detectProcessControl, ledgerCounts, patientStack, pmap, startComponents, stopComponents } from '../lib/pubworld';
 import type { Scenario } from '../lib/runner';
 import { until } from '../lib/http';
 import { buildSeatedWorld, cardHistory, exportApplicants, makePhoto, mintCandidates, releaseCards, verifyToken, waitForCards } from '../lib/world';
@@ -61,22 +65,16 @@ export const scenario17: Scenario = {
   invariants: [8, 9],
   level: 'outstanding',
   async run(ctx) {
-    const { stack } = ctx;
+    const stack = patientStack(ctx.stack); // the control plane and the read models of a shared platform answer slowly at times: wait it out
     const n = ctx.pick({ tiny: 40, small: 300, medium: 2000, large: 10_000, full: 900_000 });
-    const k = ctx.pick({ tiny: 6, small: 20, medium: 60, large: 120, full: 500 });
+    const k = Math.min(Math.floor(n / 2), ctx.pick({ tiny: 6, small: 20, medium: 60, large: 120, full: 500 }, { useCandidateCount: false }));
 
     /* ---------------------------------------------------------------- helpers over the control plane and the fixtures */
     const entry = async (): Promise<VersionsEntry> => ((await stack.admin.get<{ events: VersionsEntry[] }>('/api/v1/ops/event-versions')).body.events.find((e) => e.type === TYPE))!;
     const setDual = async (versions: number[]) => stack.admin.post('/api/v1/ops/event-versions/dual-publish', { type: TYPE, versions });
-    let legacyBase: string | null = null;
     const legacy = async (): Promise<LegacyState | null> => {
-      try {
-        legacyBase ??= await directUrl('legacy-consumer', LEGACY_CONSUMER_PORT);
-        const r = await fetch(`${legacyBase}/state`, { signal: AbortSignal.timeout(5000) });
-        return r.ok ? ((await r.json()) as LegacyState) : null;
-      } catch {
-        return null;
-      }
+      const r = await stack.admin.get<LegacyState>('/api/v1/ops/sim/legacy-consumer/state', { ok: [502, 503, 504] });
+      return r.status === 200 ? r.body : null;
     };
     const dlqHoldsThisExam = async (queue: string): Promise<number> => {
       const r = await stack.admin.get<{ messages: Array<{ body: unknown }> }>(`/api/v1/ops/dlq/${queue}`, { query: { limit: 100 }, ok: [404] });
@@ -84,19 +82,24 @@ export const scenario17: Scenario = {
     };
 
     // never leave the stack in a migration state: dual publishing off, the legacy consumer running
-    ctx.onCleanup(async () => void (await setDual([]).catch(() => undefined)));
+    ctx.onCleanup(async () => { await setDual([]); });
 
     /* ---------------------------------------------------------------- the world: seated candidates, admit cards issued (v2 only) */
     const world = await ctx.step(`build the world: ${n} seated candidates`, () => buildSeatedWorld(ctx, n, { forCards: true }));
     const people = await exportApplicants(ctx);
     const byId = new Map(people.map((p) => [p.candidateId, p]));
     await setDual([]);
-    const base = await entry();
-    ctx.check('the registry knows card.issued at v2 (current) with v1 history; dual publishing is off', base.current === 2 && base.versions.join() === '1,2' && base.dualPublish.length === 0, base);
     const consumersOf = (e: VersionsEntry) => e.consumers.map((c) => `${c.service}:${c.versions.join('/')}`).sort();
-    ctx.check('live consumers: lookup and notifications understand v1 and v2, the legacy consumer only v1', consumersOf(base).includes('legacy-consumer:1') && consumersOf(base).some((c) => c.startsWith('lookup:1/2')) && consumersOf(base).some((c) => c.startsWith('notifications:1/2')), consumersOf(base));
+    const complete = (e: VersionsEntry) => consumersOf(e).includes('legacy-consumer:1') && consumersOf(e).some((c) => c.startsWith('lookup:1/2')) && consumersOf(e).some((c) => c.startsWith('notifications:1/2'));
+    // consumers announce themselves every 10 s: the fixture may have been restarted by the previous run a moment ago
+    const base = await until('every card.issued consumer has announced itself in the registry', async () => {
+      const e = await entry();
+      return complete(e) ? e : false;
+    }, { timeoutMs: 90_000, everyMs: 2000 }).catch(() => entry());
+    ctx.check('the registry knows card.issued at v2 (current) with v1 history; dual publishing is off', base.current === 2 && base.versions.join() === '1,2' && base.dualPublish.length === 0, base);
+    ctx.check('live consumers: lookup and notifications understand v1 and v2, the legacy consumer only v1', complete(base), consumersOf(base));
     const l0 = await legacy();
-    if (!l0) ctx.log(`the legacy consumer fixture is not reachable from here (${legacyBase}); its ground truth is skipped`);
+    ctx.check('the legacy fixture reports its receipt and error counters', l0 !== null);
 
     const { runId } = await ctx.step('release the admit cards: v2 events only, nobody dual publishes', () => releaseCards(ctx));
     await waitForCards(ctx, { runId, expected: n });
@@ -170,9 +173,23 @@ export const scenario17: Scenario = {
           const rs = await pmap(cohort, 8, async (id) => ((await clients.get(id)!.get<{ notifications: Array<{ kind: string; text: string }> }>(`/api/v1/exams/${ctx.examId}/notifications/me`)).body.notifications.filter((x) => x.kind === 'CARD_REISSUED')));
           return rs.every((x) => x.length >= 1) ? rs : false;
         },
-        { timeoutMs: 90_000, everyMs: 700 },
+        { timeoutMs: 240_000, everyMs: 700 },
       );
-      ctx.check(`${label}: notifications (a v2 consumer) sent exactly one CARD_REISSUED per candidate, with the new centre and shift in the text`, notes.every((x) => x.length === 1 && x[0]!.text.includes('earlier card is invalid')), notes.filter((x) => x.length !== 1).length);
+      // the text names the shift's start time: a field that exists only in card.issued v2 (a message built from the downcast v1 copy would lack it)
+      const facts = await pmap(cohort, 8, async (id) => {
+        const live = (await cardHistory(ctx, id)).versions.find((v) => v.status === 'ISSUED');
+        const q = live ? await verifyToken(ctx, live.token) : null;
+        return { id, startTime: ((q?.shift as { startTime?: string } | undefined)?.startTime ?? '') as string };
+      });
+      const textBad = notes.flatMap((x, i) => {
+        const f = facts[i]!;
+        const t = x[0]?.text ?? '';
+        if (x.length !== 1) return [`${f.id}: ${x.length} CARD_REISSUED notifications`];
+        if (!t.includes('earlier card is invalid')) return [`${f.id}: the text does not say the earlier card is invalid: "${t}"`];
+        if (!f.startTime || !t.includes(f.startTime)) return [`${f.id}: the text lacks the shift start time "${f.startTime}" that only v2 carries: "${t}"`];
+        return [];
+      });
+      checkAll(ctx, `${label}: notifications (a v2 consumer) sent exactly one CARD_REISSUED per candidate, with the new shift time (a v2-only field) in the text`, textBad, cohort.length);
       const c1 = await ledgerCounts({ stack, examId: ctx.examId });
       const dv1 = (c1['card.issued.v1'] ?? 0) - (c0['card.issued.v1'] ?? 0);
       const dv2 = (c1['card.issued.v2'] ?? 0) - (c0['card.issued.v2'] ?? 0);
@@ -209,8 +226,9 @@ export const scenario17: Scenario = {
 
     /* ---------------------------------------------------------------- an old producer: a v1 message newer consumers must still read */
     await ctx.step('an un-upgraded producer publishes card.issued v1: the v2 consumers upcast it', async () => {
-      const mgmt = (process.env.RABBITMQ_MGMT_URL ?? 'http://localhost:15672').replace(/\/$/, '');
       const amqp = new URL(process.env.AMQP_URL ?? 'amqp://ph:ph@localhost:5672');
+      const mgmt = (process.env.RABBITMQ_MGMT_URL ?? `http://${amqp.hostname}:15672`).replace(/\/$/, '');
+      const vhost = encodeURIComponent(decodeURIComponent(amqp.pathname.slice(1)) || '/');
       const auth = Buffer.from(`${decodeURIComponent(amqp.username || 'ph')}:${decodeURIComponent(amqp.password || 'ph')}`).toString('base64');
       const before = (await world_readModel()).cardVersions;
       const lBefore = await legacy();
@@ -227,7 +245,7 @@ export const scenario17: Scenario = {
       };
       let routed: boolean | null = null;
       try {
-        const r = await fetch(`${mgmt}/api/exchanges/%2F/ph.events/publish`, {
+        const r = await fetch(`${mgmt}/api/exchanges/${vhost}/ph.events/publish`, {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Basic ${auth}` },
           body: JSON.stringify({ properties: { message_id: env.id, delivery_mode: 2, content_type: 'application/json' }, routing_key: 'card.issued.v1', payload: JSON.stringify(env), payload_encoding: 'string' }),
@@ -237,7 +255,7 @@ export const scenario17: Scenario = {
       } catch {
         routed = null;
       }
-      if (routed === null) return void ctx.log(`the broker's management API (${mgmt}) is not reachable from here: the old-producer step is skipped`);
+      if (!ctx.check('the broker management API answered the old-producer publish request', routed !== null, { managementUrl: mgmt })) return;
       ctx.check('the v1 message was routed to the queues that bind card.issued.v1', routed === true, { routed });
       const after = await until('the lookup read model applied the v1 message', async () => ((await world_readModel()).cardVersions > before ? world_readModel() : false), { timeoutMs: 30_000, everyMs: 500 });
       ctx.check('lookup (a v2 consumer) upcast the old-shape message and projected it (one more card version in its read model)', after.cardVersions === before + 1, { before, after: after.cardVersions });
@@ -266,10 +284,10 @@ export const scenario17: Scenario = {
     /* ---------------------------------------------------------------- stop the legacy consumer, then contract */
     const pc = detectProcessControl();
     if (pc.kind === 'none') {
-      ctx.log('no process manager (dev-stack supervisor / docker compose) is reachable from the runner: the legacy consumer cannot be stopped here, so the successful contract step is not exercised (set SCENARIO_PROCESS_CONTROL=compose|none)');
+      ctx.check('a process manager is available to stop the legacy consumer and verify retirement', false, 'Run on the stack host with SCENARIO_PROCESS_CONTROL=compose, or use the local development supervisor.');
     } else {
       ctx.onCleanup(async () => {
-        await startComponents(['legacy-consumer'], pc).catch(() => undefined);
+        await startComponents(['legacy-consumer'], pc);
       });
       await ctx.step(`the legacy consumer is stopped (${pc.kind}); the registry notices when its presence expires (45 s)`, async () => {
         await stopComponents(['legacy-consumer'], pc);
@@ -284,6 +302,9 @@ export const scenario17: Scenario = {
         ctx.check('retiring v1 now SUCCEEDS', r.status === 200 && r.body.retired === 1, r.body);
         const e = await entry();
         ctx.check('dual publishing of v1 is off and no consumer is bound to v1 any more', e.dualPublish.length === 0 && !e.consumers.some((c) => c.versions.includes(1) && !c.versions.includes(2)), e);
+        // a producer's relay reads the dual-publish setting at most once a second (libs/kernel/src/messaging/eventconfig.ts DualPublishCache): events
+        // published in the first second after the contract step may still carry the v1 copy, by design
+        await sleep(3_000);
       });
       const cC0 = await ledgerCounts({ stack, examId: ctx.examId });
       await ctx.step(`${k} more candidates replace their photo (cohort C): v2 only now, still processed everywhere`, async () => {

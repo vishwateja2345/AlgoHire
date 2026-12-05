@@ -28,9 +28,9 @@
  *   The twin exam runs up to `medium`; at large/full the determinism proof is the rerun + `verify` + digests.
  *   Measured numbers are printed (seating throughput, round counts, fallback share).
  */
+import { waitForInvariants } from '../lib/runner';
 import type { Scenario, ScenarioCtx } from '../lib/runner';
 import { auditAllocation } from '../lib/oracle-allocation';
-import type { OracleApplicant, OracleCentre, OracleSeat } from '../lib/oracle-allocation';
 import {
   assignmentsDigest,
   componentHealth,
@@ -40,31 +40,20 @@ import {
   exportApplicants,
   exportAssignments,
   exportCentres,
+  exportUnallocated,
   examOf,
   generateCentres,
   runAllocation,
   seedApplicants,
+  toOracleApplicant,
+  toOracleCentre,
+  toOracleSeat,
   waitComponentUp,
   waitForApplicants,
 } from '../lib/world';
-import type { ApplicantRecord, AssignmentRecord, CentreRecord } from '../lib/world';
+import type { AssignmentRecord } from '../lib/world';
 
-const toApplicant = (a: ApplicantRecord): OracleApplicant => ({ candidateId: a.candidateId, rollNo: a.rollNo, submittedAt: a.submittedAt ?? '', prefs: a.districtPrefs, groundFloor: a.needs.groundFloor, scribe: a.needs.scribe });
-const toCentre = (c: CentreRecord): OracleCentre => ({ centreId: c.centreId, district: c.district, status: c.status, seatsPerShift: c.seatsPerShift, groundSeats: c.groundSeats, scribeSlots: c.scribeSlots });
-const toSeat = (s: AssignmentRecord): OracleSeat => ({ candidateId: s.candidateId, centreId: s.centreId, shift: s.shift, seatNo: s.seatNo, ground: s.ground, scribe: s.scribe, fallback: s.fallback });
 const seatKey = (s: Pick<AssignmentRecord, 'centreId' | 'shift' | 'seatNo' | 'ground' | 'scribe' | 'fallback'>): string => `${s.centreId}|${s.shift}|${s.seatNo}|${s.ground}|${s.scribe}|${s.fallback}`;
-
-async function unseatedIds(ctx: ScenarioCtx): Promise<string[]> {
-  const out: string[] = [];
-  let cursor: string | undefined;
-  for (;;) {
-    const r = await ctx.stack.admin.get(`/api/v1/exams/${ctx.examId}/allocation/unallocated`, { query: { limit: 5000, cursor } });
-    out.push(...(r.body.items as Array<{ candidateId: string }>).map((i) => i.candidateId));
-    if (!r.body.nextCursor) break;
-    cursor = r.body.nextCursor as string;
-  }
-  return out;
-}
 
 export const scenario02: Scenario = {
   id: 2,
@@ -104,13 +93,13 @@ export const scenario02: Scenario = {
 
     /* ------------------------------------------------------------------ judge the result from the outside */
     const published = await ctx.step('export applicants, centres and assignments', async () => {
-      const [applicants, centres, assignments, unseated] = await Promise.all([exportApplicants(ctx), exportCentres(ctx), exportAssignments(ctx), unseatedIds(ctx)]);
+      const [applicants, centres, assignments, unseated] = await Promise.all([exportApplicants(ctx), exportCentres(ctx), exportAssignments(ctx), exportUnallocated(ctx)]);
       return { applicants, centres, assignments, unseated };
     });
     ctx.eq('every applicant was exported', published.applicants.length, n);
 
     const audit = await ctx.step('oracle audit: capacity, one seat each, accessibility, maximality, preference fairness, independent replay', async () =>
-      auditAllocation({ applicants: published.applicants.map(toApplicant), centres: published.centres.map(toCentre), shifts, seats: published.assignments.map(toSeat), reportedUnseated: published.unseated }),
+      auditAllocation({ applicants: published.applicants.map(toOracleApplicant), centres: published.centres.map(toOracleCentre), shifts, seats: published.assignments.map(toOracleSeat), reportedUnseated: published.unseated }),
     );
     const broken = (prefix: string): number => audit.violations.filter((x) => x.rule.startsWith(prefix)).reduce((s, x) => s + x.count, 0);
     const sample = (prefix: string) => audit.violations.filter((x) => x.rule.startsWith(prefix)).map((x) => ({ rule: x.rule, count: x.count, samples: x.samples }));
@@ -181,7 +170,7 @@ export const scenario02: Scenario = {
         for (const [roll, k] of byRollA) if (byRollB.get(roll) !== k) diff++;
         ctx.check(`twin exam: all ${byRollA.size} seats identical by roll number (centre, shift, seat, flags)`, diff === 0 && byRollA.size === byRollB.size, { differing: diff, a: byRollA.size, b: byRollB.size });
         ctx.eq('twin exam: same number of seats and unseated', [run.stats.assigned, run.stats.unallocated ?? 0], [first.run.stats.assigned, first.run.stats.unallocated ?? 0]);
-        const inv = await ctx.stack.invariants(twinCtx.examId);
+        const inv = await waitForInvariants(twinCtx.stack, twinCtx.examId);
         ctx.check('twin exam: every service invariant holds', inv.ok, { failed: inv.failed, unreachable: inv.unreachable });
       });
     }

@@ -7,11 +7,15 @@
  *  - no (centre, shift) holds more candidates than it has seats; seat numbers are unique and inside 1..capacity;
  *  - every ground-floor need sits on a ground-floor seat (1..groundSeats), every scribe need gets a scribe unit of its slot, and
  *    no slot serves more scribe needs than it has units;
- *  - nobody is left unseated while a usable seat exists (maximality);
+ *  - nobody is left unseated while a usable seat exists (maximality), and an accessibility need stays unmet only when no slot has
+ *    the ground-floor seat / scribe unit it needs free;
  *  - preference rank beats application time ("no justified envy"): if a general candidate holds a worse preference than
  *    another one of their districts, that district has no free seat and nobody who ranked it lower / applied later sits there;
  *  - the general lane is a pure function of (application order, preferences, district capacity left): the oracle replays it
  *    (rounds 1-3 by preference, round 4 to the district with the most free seats) and must reproduce every district.
+ *
+ * `auditCancellation` and `diffSeats` judge CHANGES of the board (a centre closes, a top-up, a capacity change): everybody the
+ * operation was not allowed to touch must hold the identical seat AND the identical assignment version.
  *
  * Marks and ids are plain data; nothing here talks to the platform.
  */
@@ -96,8 +100,9 @@ export interface AuditInput {
   /** applicants withdrawn after seating are not expected to hold a seat; ignore them (default none) */
   ignoreCandidates?: ReadonlySet<string>;
   /**
-   * replay the general lane from scratch (default true). Only valid for the result of a FULL run: after a cancellation or a
-   * top-up the seats are the product of several operations and the replay would not apply.
+   * judge the result as the product of ONE full run (default true): the general lane is replayed from scratch and preference rank must
+   * beat application time. Not valid after a cancellation or a top-up, where the seats are the product of several operations
+   * (false: structure and accessibility only; the changes themselves are judged by `auditCancellation` / `diffSeats`).
    */
   replayGeneral?: boolean;
 }
@@ -124,6 +129,7 @@ export function auditAllocation(input: AuditInput): AllocationAudit {
   const slotCount = new Map<string, number>();
   const slotSeatNos = new Map<string, Set<number>>();
   const slotScribe = new Map<string, number>();
+  const slotGround = new Map<string, number>();
   for (const s of seatOf.values()) {
     const c = centreById.get(s.centreId);
     if (!c) continue;
@@ -135,6 +141,7 @@ export function auditAllocation(input: AuditInput): AllocationAudit {
     slotSeatNos.set(k, nos);
     if (s.seatNo < 1 || s.seatNo > c.seatsPerShift) v.add('SEAT_NUMBER_RANGE: seat number outside 1..capacity', { slot: k, seatNo: s.seatNo, capacity: c.seatsPerShift });
     if (c.status === 'CANCELLED') v.add('CANCELLED_CENTRE: candidate seated in a cancelled centre', s);
+    if (s.seatNo >= 1 && s.seatNo <= c.groundSeats) slotGround.set(k, (slotGround.get(k) ?? 0) + 1);
     const a = applicantById.get(s.candidateId);
     if (a?.scribe) {
       slotScribe.set(k, (slotScribe.get(k) ?? 0) + 1);
@@ -146,8 +153,7 @@ export function auditAllocation(input: AuditInput): AllocationAudit {
   let free = 0;
   const freeByDistrict = new Map<string, number>();
   const capByDistrict = new Map<string, number>();
-  let groundSupply = 0;
-  let scribeSupply = 0;
+  const freeSlots: Array<{ freeSeats: number; freeGround: number; freeScribe: number }> = [];
   for (const c of input.centres) {
     if (c.status === 'CANCELLED') continue;
     for (const sh of input.shifts) {
@@ -159,21 +165,21 @@ export function auditAllocation(input: AuditInput): AllocationAudit {
       free += Math.max(0, c.seatsPerShift - used);
       capByDistrict.set(c.district, (capByDistrict.get(c.district) ?? 0) + c.seatsPerShift);
       freeByDistrict.set(c.district, (freeByDistrict.get(c.district) ?? 0) + Math.max(0, c.seatsPerShift - used));
-      groundSupply += c.groundSeats;
-      scribeSupply += c.scribeSlots;
+      freeSlots.push({ freeSeats: Math.max(0, c.seatsPerShift - used), freeGround: Math.max(0, c.groundSeats - (slotGround.get(slotKey(c.centreId, sh)) ?? 0)), freeScribe: Math.max(0, c.scribeSlots - scr) });
     }
   }
 
   /* ---------- maximality: nobody unseated while a usable seat exists */
   const unseated = applicants.filter((a) => !seatOf.has(a.candidateId));
   const needyUnseated = unseated.filter((a) => a.groundFloor || a.scribe);
-  const groundDemand = applicants.filter((a) => a.groundFloor).length;
-  const scribeDemand = applicants.filter((a) => a.scribe).length;
   for (const a of unseated) {
     if (!a.groundFloor && !a.scribe && free > 0) v.add('MAXIMALITY: general candidate unseated while seats are free', { candidateId: a.candidateId, free });
   }
-  const shortage = Math.max(0, groundDemand - groundSupply) + Math.max(0, scribeDemand - scribeSupply);
-  if (needyUnseated.length > shortage) v.add('ACCESSIBILITY_UNMET: needs unmet although the resources exist', { unmet: needyUnseated.length, shortage });
+  // a need may only stay unmet when NO slot has what the candidate needs free right now (a free ground-floor seat, a free scribe unit, or both in one slot)
+  for (const a of needyUnseated) {
+    const servable = freeSlots.some((s) => s.freeSeats > 0 && (!a.groundFloor || s.freeGround > 0) && (!a.scribe || s.freeScribe > 0));
+    if (servable) v.add('ACCESSIBILITY_UNMET: a need stays unmet although a slot has the ground-floor seat / scribe unit free', { candidateId: a.candidateId, groundFloor: a.groundFloor, scribe: a.scribe });
+  }
   if (input.reportedUnseated) {
     const reported = new Set(input.reportedUnseated);
     for (const a of unseated) if (!reported.has(a.candidateId)) v.add('UNSEATED_UNREPORTED: candidate has no seat and is not reported', a.candidateId);
@@ -204,7 +210,8 @@ export function auditAllocation(input: AuditInput): AllocationAudit {
       if (!cur || cmpKey(k, cur) > 0) maxKey.set(c.district, k);
     }
   }
-  for (const a of applicants) {
+  // the rounds only describe the result of ONE full run: after a cancellation or a top-up the seats are the product of several operations
+  for (const a of input.replayGeneral === false ? [] : applicants) {
     if (a.groundFloor || a.scribe) continue;
     const s = seatOf.get(a.candidateId);
     const seatedRank = s && centreById.get(s.centreId) ? rankIn(a, centreById.get(s.centreId)!.district) : 4;
@@ -367,4 +374,65 @@ export function auditCancellation(o: {
   }
   for (const id of afterBy.keys()) if (!beforeBy.has(id)) v.add('NEW_SEAT: a candidate who had no seat got one during the cancellation', id);
   return { ok: v.list().length === 0, violations: v.list(), moved, untouchedChecked: untouched };
+}
+
+/* ------------------------------------------------------------------------------------------------ nobody else moves */
+
+export interface SeatDiff {
+  ok: boolean;
+  violations: Violation[];
+  unchanged: number;
+  moved: number;
+  newlySeated: number;
+  lost: number;
+}
+
+type VersionedSeat = OracleSeat & { assignmentVersion?: number };
+
+/**
+ * Compares two states of the board and says whether the change is one the operation was allowed to make. Whatever is not named
+ * by a predicate must be IDENTICAL: same (centre, shift, seat) and - when both sides carry it - the same assignment version, so a
+ * row that was silently rewritten with equal values is a violation too (an untouched candidate gets no new card, no new notice).
+ *   mayMove(id)  the candidate may sit elsewhere afterwards (the occupants of a cancelled centre); a mover's version must grow by one
+ *   maySeat(id)  a candidate without a seat before may hold one now (late applicants, previously unplaced ones)
+ *   mayLose(id)  a seated candidate may have lost the seat (unplaced after a cancellation that left no usable seat)
+ */
+export function diffSeats(o: {
+  before: ReadonlyArray<VersionedSeat>;
+  after: ReadonlyArray<VersionedSeat>;
+  mayMove?: (id: string) => boolean;
+  maySeat?: (id: string) => boolean;
+  mayLose?: (id: string) => boolean;
+}): SeatDiff {
+  const v = new Acc();
+  const beforeBy = new Map(o.before.map((s) => [s.candidateId, s]));
+  const afterBy = new Map(o.after.map((s) => [s.candidateId, s]));
+  let unchanged = 0;
+  let moved = 0;
+  let lost = 0;
+  let newlySeated = 0;
+  for (const [id, b] of beforeBy) {
+    const a = afterBy.get(id);
+    if (!a) {
+      lost++;
+      if (!o.mayLose?.(id)) v.add('LOST_SEAT: a seated candidate lost the seat', { candidateId: id, was: b });
+      continue;
+    }
+    const same = a.centreId === b.centreId && a.shift === b.shift && a.seatNo === b.seatNo;
+    const versioned = a.assignmentVersion !== undefined && b.assignmentVersion !== undefined;
+    if (same) {
+      unchanged++;
+      if (versioned && a.assignmentVersion !== b.assignmentVersion) v.add('REWRITTEN: an untouched candidate got a new assignment version', { candidateId: id, before: b.assignmentVersion, after: a.assignmentVersion });
+    } else {
+      moved++;
+      if (!o.mayMove?.(id)) v.add('DISTURBED: a candidate who did not need to move was moved', { candidateId: id, before: b, after: a });
+      else if (versioned && a.assignmentVersion !== b.assignmentVersion! + 1) v.add('VERSION: a moved candidate\'s assignment version did not grow by exactly one', { candidateId: id, before: b.assignmentVersion, after: a.assignmentVersion });
+    }
+  }
+  for (const id of afterBy.keys()) {
+    if (beforeBy.has(id)) continue;
+    newlySeated++;
+    if (!o.maySeat?.(id)) v.add('NEW_SEAT: a candidate who had no seat got one', id);
+  }
+  return { ok: v.list().length === 0, violations: v.list(), unchanged, moved, newlySeated, lost };
 }
